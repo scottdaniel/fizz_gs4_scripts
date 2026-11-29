@@ -11,7 +11,8 @@
   the Emperor; this one stays in the first area and treats it as an ordinary hunting ground:
 
     1. At the Thirsty Penguin Inn, Parlour (3428): rests until mind is 50% and mana full (the
-       profile's rest-till settings), then ;Fizzleworth-prep here and the Voln symbols of Courage,
+       profile's rest-till settings), then ;Fizzleworth-prep here (which includes the scroll spell-up
+       while this runs, whatever `prep_scrollbuff` says) and the Voln symbols of Courage,
        Protection and Supremacy.
     2. The Base Camp bounty board, when there is something to do there (see TASKS).
     3. Down to the approach and up the chains into the Village.
