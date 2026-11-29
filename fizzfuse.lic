@@ -4,7 +4,7 @@
         game: gemstone
         tags: scroll infusion, infuse, unlock, runestone, scroll
     requires: Lich > 5.4.0
-     version: 2.7
+     version: 2.8
         note: Written with assistance from Claude (Anthropic).
 
 
@@ -143,6 +143,9 @@ Infuse!
           and draw silently failed. Hands are now cleared up front, and the
           free-a-hand retry skips the brush. Whatever was in your hands is
           remembered, stowed with "stow all", and picked back up afterward.
+        - Fixed rune-making leaving a bought smooth stone outside the infusesack (it was
+          sent to the default STOW container, and stayed there if a later step failed).
+          Rune-making gear now always goes back into the infusesack (2.8).
         - Added the infuse_safe setting (default true). When a struggling infusion asks
           you to nod, true keeps the old pause-and-confirm; false skips it and keeps
           trying (;vars set infuse_safe=false).
@@ -282,8 +285,9 @@ def make_rune (rune_name)
 	# Free a hand for a purchase without disturbing the rune brush (a blind
 	# "stow left" can stow the brush itself, after which every dip/draw fails).
 	free_hand = lambda do
-		held = [GameObj.right_hand, GameObj.left_hand].compact.find { |o| o.noun !~ /brush/ }
-		fput "stow ##{held.id}" if held
+		held = [GameObj.right_hand, GameObj.left_hand].compact.find { |o| o.noun !~ /brush/ && o.id.to_s =~ /\A\d+\z/ }
+		# whatever is held here is rune-making gear, so it belongs back in the infusesack
+		fput "put ##{held.id} in my #{UserVars.infusesack}" if held
 	end
 
 	# Called when the shop can't supply something (assigned below, once the hands
@@ -325,6 +329,9 @@ def make_rune (rune_name)
 		echo "Giving up on making the #{rune_name} rune - depositing the withdrawn money. The scroll is in your #{UserVars.infusesack}."
 		start_script('go2',['bank'])
 		wait_while {running?('go2')}
+		[GameObj.right_hand, GameObj.left_hand].compact.each do |item|
+			fput "put ##{item.id} in my #{UserVars.infusesack}" if item.id.to_s =~ /\A\d+\z/
+		end
 		fput "stow all"
 		fput "deposit all"
 		start_script('go2',[return_room])
@@ -379,7 +386,8 @@ def make_rune (rune_name)
 			stone = hand_item.call(/stone/)
 			if stone
 				stone_id = stone.id
-				fput "stow ##{stone_id}"
+				# into the infusesack, not a plain stow, so a later failure can't strand it elsewhere
+				fput "put ##{stone_id} in my #{UserVars.infusesack}"
 				sleep 1
 			end
 		else
@@ -408,8 +416,10 @@ def make_rune (rune_name)
 			else
 				stone_id = nil
 			end
-			fput "stow ##{stone_id}" if stone_id
-			fput "stow all" unless stone_id        # a leftover potion/stone from a failed attempt
+			# the blank stone, or the potion/stone left from a failed attempt: back in the infusesack
+			[GameObj.right_hand, GameObj.left_hand].compact.each do |item|
+				fput "put ##{item.id} in my #{UserVars.infusesack}" if item.id.to_s =~ /\A\d+\z/
+			end
 			sleep 1
 		else
 			echo "No aish'vrak potion for sale here - buying the premade runestone instead."
