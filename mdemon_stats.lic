@@ -1,0 +1,107 @@
+=begin
+      author: Fizzleworth
+        name: mdemon_stats
+        game: gemstone
+        tags: sorcerer, demon, minor summoning, statistics
+    requires: Lich > 5.14.2
+     version: 0.1
+        note: Written with assistance from Claude (Anthropic).
+
+  How long your minor demons take to come when called, added up from the trips that
+  mdemon_refresh records in data/<game>/<Char>/mdemon_trips.yaml.
+
+  Usage:
+    ;mdemon_stats         one line per demon, then one per archetype
+    ;mdemon_stats trips   every trip, oldest first
+
+  came      trips that ended with the demon beside you
+  typical   the middle one of those times
+  worst     the longest of them
+  slow      trips still waiting after a minute, whether or not it came in the end
+  no-show   the slow ones where it never came (dismissed, ran out, or you logged off first)
+  waited    all the time spent without it
+  A trip with a minute or more in a quiet room (locker vault, pawnshop...) is left out of every
+  column and counted underneath: mdemon_refresh sends no orders there, so the wait isn't the
+  demon's doing.
+=end
+
+require "yaml"
+
+module MdemonStats
+  def self.slow_seconds
+    60
+  end
+
+  def self.trips
+    path = File.join(DATA_DIR, XMLData.game, Char.name, "mdemon_trips.yaml")
+    return [] unless File.exist?(path)
+    Array(YAML.safe_load(File.read(path))).select { |t| t.is_a?(Hash) }
+  end
+
+  def self.span(seconds)
+    return "-" if seconds.nil?
+    s = seconds.round
+    return "#{s}s" if s < 60
+    return format("%dm%02ds", s / 60, s % 60) if s < 3600
+    format("%dh%02dm", s / 3600, (s % 3600) / 60)
+  end
+
+  def self.median(list)
+    return nil if list.empty?
+    sorted = list.sort
+    (sorted[(sorted.size - 1) / 2] + sorted[sorted.size / 2]) / 2.0
+  end
+
+  def self.came_times(list)
+    list.select { |t| t["outcome"] == "arrived" }.map { |t| t["seconds"].to_i }
+  end
+
+  def self.header(first)
+    format("%-52s %5s %5s %8s %8s %5s %7s %8s", first, "trips", "came", "typical", "worst", "slow", "no-show", "waited")
+  end
+
+  def self.row(label, list)
+    came = came_times(list)
+    slow = list.select { |t| t["seconds"].to_i > slow_seconds }
+    format("%-52s %5d %5d %8s %8s %5d %7d %8s", label[0, 52], list.size, came.size, span(median(came)), span(came.max),
+           slow.size, slow.count { |t| t["outcome"] != "arrived" }, span(list.sum { |t| t["seconds"].to_i }))
+  end
+
+  def self.demon_label(trip)
+    return "unknown (answers to #{trip['called']})" unless trip["demon"]
+    trip["called"] == trip["demon"] ? trip["demon"] : "#{trip['demon']} (#{trip['called']})"
+  end
+
+  def self.summary(all)
+    quiet, counted = all.partition { |t| t["quiet_seconds"].to_i >= slow_seconds }
+    out = ["Minor demon trips since #{all.map { |t| t['started'].to_s }.min[0, 10]}", "", header("demon")]
+    demons = counted.group_by { |t| [t["demon"], t["summoned"], (t["called"] unless t["demon"])] }
+    demons.each_value { |list| out << row(demon_label(list.last), list) }
+    out.push("", header("archetype"))
+    # quickest first; one that never came has no typical time and goes last
+    types = counted.group_by { |t| t["type"] || "unknown" }
+    types.sort_by { |_type, list| median(came_times(list)) || Float::INFINITY }.each { |type, list| out << row(type, list) }
+    out.push("", "Left out, a minute or more in a quiet room where no orders go out: #{quiet.size} trip(s).") unless quiet.empty?
+    out
+  end
+
+  def self.listing(all)
+    all.sort_by { |t| t["started"].to_s }.map do |t|
+      quiet = t["quiet_seconds"].to_i.positive? ? ", #{span(t['quiet_seconds'])} in a quiet room" : ""
+      format("%s %8s  %-10s %-52s %s", t["started"].to_s[5, 14], span(t["seconds"]), t["outcome"], demon_label(t)[0, 52],
+             "#{t['room_title']} (#{t['room']})#{quiet}")
+    end
+  end
+
+  def self.run(arg)
+    all = trips
+    if all.empty?
+      echo "No trips recorded yet. mdemon_refresh writes one each time your demon has to come back to you."
+      return
+    end
+    lines = arg.to_s.strip.downcase == "trips" ? listing(all) : summary(all)
+    Lich::Messaging.mono(lines.join("\n"), encode: true)
+  end
+end
+
+MdemonStats.run(Script.current.vars[1])

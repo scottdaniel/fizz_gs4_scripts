@@ -4,7 +4,7 @@
         game: gemstone
         tags: sorcerer, demon, minor summoning
     requires: Lich > 5.14.2
-     version: 0.8
+     version: 0.9
         note: Written with assistance from Claude (Anthropic).
 
   Keeps a Sorcerer's Minor Summoning (725) demon refreshed.
@@ -66,6 +66,13 @@
   been slow. "ok" = it came in time, "slow" = it ran past that, "never" = you left that room with
   it still missing, "longest" = the longest wait there. File: data/<game>/<Char>/mdemon_rooms.yaml,
   keyed by room id (with the room title and the date of the last event).
+  And a record of every trip with the demon that made it (0.9, Scott 11/28, for ;mdemon_stats):
+  data/<game>/<Char>/mdemon_trips.yaml, one entry each with the seconds, orders, outcome
+  ("arrived", "never came" = the demon was gone first, "unfinished" = this script stopped first),
+  starting room and the seconds spent in a quiet room, where no orders go out. A disguised demon
+  answers to its illusion ("wizened gnoll"), so the real one is read from the summon and illusion
+  lines and kept in mdemon_current.yaml. One summoned while this isn't running counts as unknown
+  once its illusion differs from the last one seen.
   It sends none at all while you stand in one of quiet_rooms (the locker vaults, the pawnshops,
   the Mist Harbor Firefly Villa merchant lounge and the Wayside Inn dining room, where
   Dreavenings are held; edit the list in the method).
@@ -89,6 +96,8 @@ module MdemonRefresh
   STUCK_WARN_MINUTES       = 10  # still "on its way" after this long: say once that it may be lost
   RETURN_REPLY = /already here!|acknowledges your order|interfering with your|You have no minor demon at this time/i
   DEMON_LINK   = %r{(?:[Bb]ut your|Your|your) <pushBold/><a exist="(\d+)" noun="([\w,'-]+)">([\w\-' ]+)</a><popBold/>}
+  SUMMON_LINE   = /you succeed in opening an interplanar rift from which you manage to pull (?:an? |some )?([^.!]+)[.!]/
+  ILLUSION_LINE = /You shift your gaze to your (.+?) and focus your energy upon creating the illusion/
   # No vakra runestone left: true = fuse a new one with fizzfuse (a bank + general store + alchemist trip,
   # then it walks back). With FUSE_ONLY_WHEN_RESTING_IN_TOWN it never starts that
   # mid-hunt -- it waits until you're resting in town. false = ask you to NOD first.
@@ -173,17 +182,152 @@ module MdemonRefresh
     end
   end
 
+  def self.start_trip(now)
+    @away_since = now
+    @trip_room = Room.current&.id.to_i
+    @trip_quiet = 0
+  end
+
   # The trip is over. When the demon arrived, say how long it took, once.
   def self.trip_over(now, arrived)
-    if arrived && @away_since
-      n = @orders_this_trip.to_i
-      echo "#{demon_label} is back after #{(now - @away_since).round} s (#{n} order#{n == 1 ? '' : 's'})."
-      waited = now - [@away_since, @room_since.to_f].max
-      record_room(Room.current&.id.to_i, @slow_logged ? :late : :ok, waited)
+    if @away_since
+      if arrived
+        n = @orders_this_trip.to_i
+        echo "#{demon_label} is back after #{(now - @away_since).round} s (#{n} order#{n == 1 ? '' : 's'})."
+        waited = now - [@away_since, @room_since.to_f].max
+        record_room(Room.current&.id.to_i, @slow_logged ? :late : :ok, waited)
+      end
+      record_trip(arrived ? "arrived" : "never came", now)
     end
+    forget_trip
+  end
+
+  def self.forget_trip
     @away_since = nil
     @orders_this_trip = 0
     @slow_logged = false
+  end
+
+  # --- every trip, and which demon made it (see the header; ;mdemon_stats adds them up) -------
+  # Same nouns as summond (gswiki). METHODS, so an edit applies the next time the script starts.
+  def self.archetype_nouns
+    {
+      "grik" => /\Agrik/, "imp" => /\Aimp\z/, "abyran" => /\Aabyran/, "grantris" => /\Agrantris/,
+      "igaesha" => /\A(?:haze|rouk|brume|haar|murk|nyle|mist|smoke|vapor|fog)\z/, "verlok" => /\Averlok/,
+      "aishan" => /\Aaishan/, "shien" => /\A(?:darkling|shadowling)/, "arashan" => /\Aarashan/
+    }
+  end
+
+  def self.demon_type(name)
+    noun = name.to_s.downcase.split.last.to_s
+    archetype_nouns.find { |_type, pattern| noun =~ pattern }&.first
+  end
+
+  def self.data_file(name)
+    File.join(DATA_DIR, XMLData.game, Char.name, name)
+  end
+
+  # Raises on a file it can't parse, so a damaged history is never written over.
+  def self.read_data(name, empty)
+    path = data_file(name)
+    return empty unless File.exist?(path)
+    data = YAML.safe_load(File.read(path))
+    raise "#{path} isn't what was expected" unless data.is_a?(empty.class)
+    data
+  end
+
+  def self.write_data(name, data)
+    path = data_file(name)
+    FileUtils.mkdir_p(File.dirname(path))
+    File.write("#{path}.tmp", data.to_yaml)
+    File.rename("#{path}.tmp", path)
+  end
+
+  # TELL MDEMON and the illusion line drop the summon line's first word: "shadowy black darkling"
+  # for "indistinct shadowy black darkling".
+  def self.same_demon?(summoned, name)
+    !name.to_s.empty? && summoned.to_s.end_with?(name.to_s)
+  end
+
+  # Runs on the game's output thread, so it only notes what it saw; the main loop does the rest.
+  def self.note_line(line)
+    return unless line.include?("manage to pull") || line.include?("creating the illusion")
+    text = line.gsub(/<[^>]*>/, "").strip
+    if (m = text.match(SUMMON_LINE))
+      @seen << [:summon, m[1].strip]
+    elsif (m = text.match(ILLUSION_LINE))
+      @seen << [:illusion, m[1].strip]
+    end
+  end
+
+  def self.note_demon_changes
+    while (event = @seen.shift)
+      kind, name = event
+      current = read_data("mdemon_current.yaml", {})
+      if kind == :summon
+        # still waiting for the old one: it is not coming now
+        if @away_since
+          record_trip("never came", Time.now.to_f)
+          forget_trip
+        end
+        current = { "name" => name, "since" => Time.now.strftime("%Y-%m-%d %H:%M") }
+        @demon_id = @demon_name = nil
+        @town_on_tried = false
+      elsif demon_type(name) && !same_demon?(current["name"], name)
+        current = { "name" => name }
+      end
+      current["look"] = nil   # whatever it answers to next is this demon
+      write_data("mdemon_current.yaml", current)
+    end
+  rescue StandardError => e
+    echo "note_demon_changes: #{e.class} #{e.message}"
+  end
+
+  # The first name a demon answers to after a summon or an illusion is remembered as its look.
+  def self.learn_look(called)
+    current = read_data("mdemon_current.yaml", {})
+    return if current["name"].nil? || current["look"]
+    write_data("mdemon_current.yaml", current.merge("look" => called))
+  rescue StandardError => e
+    echo "learn_look: #{e.class} #{e.message}"
+  end
+
+  # [real name, type, summoned at] for the demon that answers to `called`.
+  def self.identify(called)
+    current = read_data("mdemon_current.yaml", {})
+    if demon_type(called)
+      return [current["name"], demon_type(called), current["since"]] if same_demon?(current["name"], called)
+      return [called, demon_type(called), nil]
+    end
+    return [current["name"], demon_type(current["name"]), current["since"]] if current["name"] && [nil, called].include?(current["look"])
+
+    [nil, nil, nil]
+  end
+
+  # outcome: "arrived", "never came" or "unfinished" (see the header).
+  def self.record_trip(outcome, now)
+    name, type, since = identify(@demon_name.to_s)
+    trips = read_data("mdemon_trips.yaml", [])
+    trips << {
+      "started" => Time.at(@away_since).strftime("%Y-%m-%d %H:%M:%S"), "seconds" => (now - @away_since).round,
+      "orders" => @orders_this_trip.to_i, "outcome" => outcome, "type" => type, "demon" => name, "summoned" => since,
+      "called" => @demon_name, "room" => @trip_room, "room_title" => room_title(@trip_room),
+      "quiet_seconds" => @trip_quiet.to_i
+    }
+    write_data("mdemon_trips.yaml", trips)
+  rescue StandardError => e
+    echo "record_trip: #{e.class} #{e.message}"
+  end
+
+  def self.count_quiet_time
+    @trip_quiet = @trip_quiet.to_i + 1 if @away_since && quiet_rooms.include?(Room.current&.id.to_i)
+  end
+
+  def self.shut_down
+    DownstreamHook.remove("mdemon_refresh_trips")
+    return unless @away_since
+    record_trip("unfinished", Time.now.to_f)
+    forget_trip
   end
 
   # Every second from the main loop: the moment a demon we sent for shows up, say so.
@@ -281,9 +425,7 @@ module MdemonRefresh
   # also learns the demon's id from the reply, whatever illusion it is wearing.
   def self.call_demon_back
     unless Effects::Spells.active?(MINOR_SUMMONING_SPELL)
-      @away_since = nil   # no demon any more: a later one must not inherit this trip's clock
-      @orders_this_trip = 0
-      @slow_logged = false
+      trip_over(Time.now.to_f, false)   # no demon any more: a later one must not inherit this trip's clock
       return
     end
     return if checkdead || checkstunned
@@ -302,11 +444,12 @@ module MdemonRefresh
     if text =~ DEMON_LINK
       @demon_id = Regexp.last_match(1)
       @demon_name = Regexp.last_match(3)
+      learn_look(@demon_name)
     end
     @call_blocked = text =~ /interfering with your/i ? true : false
     @blocked_room = @call_blocked ? XMLData.room_id : nil
     if text =~ /acknowledges your order/i
-      @away_since ||= now
+      start_trip(now) unless @away_since
       @orders_this_trip = @orders_this_trip.to_i + 1
       report_trip_progress(now)
       town_on_if_stuck(now, text)
@@ -471,6 +614,15 @@ module MdemonRefresh
     @waiting = false
     @held_said = false
     @held_urgent = false
+    @trip_room = nil
+    @trip_quiet = 0
+    @demon_id = nil
+    @demon_name = nil
+    @seen = []
+    DownstreamHook.add("mdemon_refresh_trips", proc { |line|
+      MdemonRefresh.note_line(line)
+      line
+    })
     echo "MdemonRefresh started! Watching Minor Summoning (refresh buffer: #{REFRESH_THRESHOLD_MINUTES} min)."
     echo "Auto-fuse runestone: #{AUTO_FUSE_RUNESTONE}"
     echo "Stop with ;kill mdemon_refresh"
@@ -502,14 +654,19 @@ module MdemonRefresh
       end
 
       store_mana_while_resting
+      note_demon_changes
       call_demon_back
       CHECK_INTERVAL_SECONDS.times do
         sleep 1
+        note_demon_changes
         track_room
+        count_quiet_time
         note_arrival
       end
     end
   end
 end
+
+before_dying { MdemonRefresh.shut_down }
 
 MdemonRefresh.run
