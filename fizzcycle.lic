@@ -4,7 +4,7 @@
         game: gemstone
         tags: alchemy, guild, bigshot, hunting, afk
     requires: Lich > 5.14.2, bigshot, fizzarts, go2
-     version: 0.1
+     version: 0.2
         note: Written with assistance from Claude (Anthropic).
 
   Alternates guild work with single bigshot hunts, so the guild's waits are spent hunting
@@ -15,7 +15,10 @@
     2. Then to bigshot's resting room, where it waits for your mind, mana and spirit to reach
        the profile's rest-till settings (as bigshot's own rest would) and runs
        ;bigshot single: one hunt and the rest chores after it.
-    3. When the guild's wait is over, back to 1. Until then it hunts again.
+    3. When the guild's wait is over, back to 1. Until then it hunts again. A hunt that is still
+       going then, and has had 10 minutes, is sent home (bigshot finishes its fight first):
+       at level 86 minotaur warriors teach nothing, so the mind may never fill (11/28, the first
+       run was still hunting 32 minutes in, long after the guild's 15).
 
   It hunts whichever profile bigshot has loaded, and fizzarts uses its own saved ;fizzarts setup.
 
@@ -36,6 +39,7 @@
 module FizzCycle
   # Tunables are METHODS so an edit applies on the next start (constants survive in Lich).
   def self.craft_limit_seconds;  45 * 60; end
+  def self.min_hunt_seconds;     10 * 60; end # a hunt gets this long before the guild calls you home
   def self.invoker_wrap_seconds; 20 * 60; end # ask a running fizzarts to stop this close to a due visit
   def self.invoker_hold_seconds; 15 * 60; end # start nothing this close to one
   def self.retry_seconds;        30 * 60; end
@@ -158,16 +162,30 @@ module FizzCycle
     stop("couldn't walk to the resting room #{resting_room} (in #{room_id}).") unless room_id == resting_room
   end
 
+  # bigshot finishes its fight, walks home and does its rest chores, as when go4invoker calls it.
+  def self.call_home
+    say "the guild is ready: sending bigshot home."
+    $rest_reason = "the guild is ready." if $rest_reason.to_s.strip.empty?
+    $bigshot_should_rest = true
+  end
+
   def self.hunt
-    hunted = false
+    since = nil # when it first got to hunting
+    called = false
     say "hunting: ;bigshot single (profile #{setting('profile_current')})."
-    run_to_end("bigshot", "single") { hunted ||= $bigshot_status == :hunting }
+    run_to_end("bigshot", "single") do
+      next unless $bigshot_status == :hunting
+      since ||= Time.now
+      next if called || !craft_due? || Time.now - since < min_hunt_seconds
+      called = true
+      call_home
+    end
     sleep 1 while $go4invoker_away
     stop("you're dead.") if checkdead
     unless room_id == resting_room
       stop("bigshot ended in room #{room_id}, not the resting room #{resting_room}, so it looks like it was stopped.")
     end
-    @empty_hunts = hunted ? 0 : @empty_hunts + 1
+    @empty_hunts = since ? 0 : @empty_hunts + 1
     stop("#{@empty_hunts} bigshot runs in a row never got to hunting.") if @empty_hunts >= max_empty_hunts
   end
 
@@ -188,8 +206,10 @@ module FizzCycle
     end
 
     waiting = waiting_for
-    # After guild work it's the hunt's turn, unless bigshot wouldn't go out yet anyway.
-    if craft_due? && !(@hunt_next && waiting.nil?)
+    # After guild work it's the hunt's turn. Only a full mind sends you back to the guild instead
+    # (it drains there too); mana and spirit are rested for, or guild work with no waits (Guild
+    # Night vouchers) would drain your mana and never let a hunt start.
+    if craft_due? && !(@hunt_next && waiting&.first != :mind)
       @said = nil
       craft
       @hunt_next = true
