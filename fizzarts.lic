@@ -57,6 +57,10 @@
         minutes. Reps are paced 31 seconds apart (the game needs 30), and an
         audience is 4 points as the game counts it (Guild Masters 3, active members 2,
         anyone else 1) instead of upstream's 5.
+      - ;fizzarts alternate (what ;fizzcycle runs): instead of sitting out the guild's "come
+        back in N minutes" wait, it exits and sets $fizzarts_wait_until. Once $fizzarts_wrap_up
+        is set (or after "fizzarts finish") it exits at the next turn-in, setting
+        $fizzarts_turned_in.
 
     Alchemy script rewrite based on the original Tillman Alchemy script of DOOM!!!!!!1!!!11.
     Currently relies on the following scripts for full utilization:
@@ -5228,7 +5232,7 @@ module BlackArts
                   :note, :note_names, :sea_water_flask, :sea_water_vial, :bundled_herb, :ingredient_count, :correct_herb_count, :put_regex, :get_regex, :herb_doses,
                   :last_alchemy_buy, :alchemy_grind_history, :recipes, :consignment_list, :current_admin, :skin, :skin_number, :creature, :guild_skill, :locations, :ranks,
                   :need_empty_flask, :start_room, :start_town, :current_room, :no_forage, :mortar_check, :cauldron, :note_withdrawal, :note_refresh, :visited_towns,
-                  :west_guilds, :east_guilds, :all_guilds, :cities, :boundaries, :gld_skills, :shadow_container, :shadow_item, :demon_id, :demon_noun, :demon_name, :interactive, :paused
+                  :west_guilds, :east_guilds, :all_guilds, :cities, :boundaries, :gld_skills, :shadow_container, :shadow_item, :demon_id, :demon_noun, :demon_name, :interactive, :paused, :alternate
 
     def initialize(settings)
       @settings = settings
@@ -5254,6 +5258,7 @@ module BlackArts
       @demon_name = nil
       @interactive = false
       @paused = false
+      @alternate = false
       @settings[:no_magic] ||= []
       @settings[:guild_pause] = @settings[:guild_pause].to_i.positive? ? @settings[:guild_pause].to_i : 60
 
@@ -7348,7 +7353,8 @@ module BlackArts
       Guild.voucher_safety_reset if lines.any? { |l| l =~ /All done with that task/ } && !Guild.vouchers_paused?
 
       # Exit if Run one task and quit
-      if lines.any? { |l| l =~ /All done with that task/ } && BlackArts.data.settings[:once_and_done]
+      if lines.any? { |l| l =~ /All done with that task/ } && (BlackArts.data.settings[:once_and_done] || (BlackArts.data.alternate && $fizzarts_wrap_up))
+        $fizzarts_turned_in = true
         Guild.get_promoted(item, BlackArts.data.current_room.id) if lines.any? { |l| l =~ /Go find a Guild Master and get yourself promoted/ }
         respond
         Util.msg("info", " Task Complete. Exiting...")
@@ -7365,6 +7371,13 @@ module BlackArts
         respond
         Util.msg("info", " Seems you need to train more general alchemy before continuing with #{item}. Exiting...")
         respond
+        exit
+      end
+
+      if BlackArts.data.alternate && lines.any? { |l| l =~ /Come back in about (.*?) minute/i }
+        minutes = [Regexp.last_match(1).to_i, 1].max # "about a minute"
+        $fizzarts_wait_until = Time.now + (minutes * 60)
+        Util.msg("info", " The guild wants #{minutes} minute(s). Exiting so the time can be used.")
         exit
       end
 
@@ -10016,7 +10029,9 @@ BlackArts.data.mortar_check = true
 # Default to running guild tasks; ";fizzarts ia" does the same but asks about teach, learn and
 # audience Illusions tasks (BlackArts.data persists between runs, so set the flag every time)
 BlackArts.data.interactive = Script.current.vars[1].to_s =~ /\A(?:ia|interactive)\z/i ? true : false
-if Script.current.vars[1].nil? || BlackArts.data.interactive
+# ";fizzarts alternate" (for ;fizzcycle) exits at the guild's wait instead of sitting it out
+BlackArts.data.alternate = Script.current.vars[1].to_s =~ /\Aalternate\z/i ? true : false
+if Script.current.vars[1].nil? || BlackArts.data.interactive || BlackArts.data.alternate
   BlackArts::Util.msg("info", " Interactive mode: NOD to keep teach/learn/audience Illusions tasks, SHAKE to trade them.") if BlackArts.data.interactive
   BlackArts::Util.set_variables
   BlackArts::Util.set_hooks

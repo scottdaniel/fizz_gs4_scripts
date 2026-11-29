@@ -1,0 +1,238 @@
+=begin
+      author: Fizzleworth
+        name: fizzcycle
+        game: gemstone
+        tags: alchemy, guild, bigshot, hunting, afk
+    requires: Lich > 5.14.2, bigshot, fizzarts, go2
+     version: 0.1
+        note: Written with assistance from Claude (Anthropic).
+
+  Alternates guild work with single bigshot hunts, so the guild's waits are spent hunting
+  (Scott 11/28, who had been doing it by hand):
+
+    1. ;fizzarts alternate does guild tasks until the guild says to come back in N minutes. If
+       it is still going after 45 minutes it stops at its next turn-in.
+    2. Then to bigshot's resting room, where it waits for your mind, mana and spirit to reach
+       the profile's rest-till settings (as bigshot's own rest would) and runs
+       ;bigshot single: one hunt and the rest chores after it.
+    3. When the guild's wait is over, back to 1. Until then it hunts again.
+
+  It hunts whichever profile bigshot has loaded, and fizzarts uses its own saved ;fizzarts setup.
+
+  go4invoker: from 15 minutes before a visit that's due until it's over, nothing new starts and
+  you wait in the resting room; fizzarts is asked to stop at its next turn-in from 20 minutes
+  before. Nothing moves you while go4invoker is on its trip. While this runs, a ;go4invoker bigshot
+  watcher makes trips between hunts too. Both need to be the 11/28 or later copies.
+
+  It stops, saying why (and sending it to Discord through deadexit), if you die, it can't walk to
+  the resting room, bigshot ends anywhere else (you killed it, or something went wrong), or 3
+  bigshot runs in a row never get to hunting. fizzarts exiting for any other reason (an error,
+  nothing left to train) puts guild work off 30 minutes; after 3 in a row it only hunts.
+
+  Usage:  ;fizzcycle
+  Stop:   ;kill fizzcycle   (a fizzarts or bigshot already running carries on by itself)
+=end
+
+module FizzCycle
+  # Tunables are METHODS so an edit applies on the next start (constants survive in Lich).
+  def self.craft_limit_seconds;  45 * 60; end
+  def self.invoker_wrap_seconds; 20 * 60; end # ask a running fizzarts to stop this close to a due visit
+  def self.invoker_hold_seconds; 15 * 60; end # start nothing this close to one
+  def self.retry_seconds;        30 * 60; end
+  def self.max_craft_failures;   3; end
+  def self.max_empty_hunts;      3; end
+
+  def self.say(msg)
+    echo "[fizzcycle] #{msg}"
+  end
+
+  # The same state is only announced once.
+  def self.say_once(key, msg)
+    return if @said == key
+    @said = key
+    say(msg)
+  end
+
+  def self.stop(why)
+    $deadexit_notice = "fizzcycle stopped: #{why}"
+    say "stopping: #{why}"
+    exit
+  end
+
+  # --- bigshot's loaded profile -------------------------------------------------
+
+  def self.setting(name)
+    UserVars.op.is_a?(Hash) ? UserVars.op[name].to_s.strip : ""
+  end
+
+  def self.number(name, fallback)
+    setting(name) =~ /\A\d+\z/ ? setting(name).to_i : fallback
+  end
+
+  def self.resting_room
+    number("resting_room_id", 0)
+  end
+
+  def self.room_id
+    Room.current&.id.to_i
+  end
+
+  # What bigshot's own rest would still be waiting for ([key, words]), or nil.
+  def self.waiting_for
+    mind = number("rest_till_exp", 100)
+    return [:mind, "your mind to drop to #{mind}% (now #{percentmind}%)"] if percentmind > mind
+    mana = number("rest_till_mana", 0)
+    return [:mana, "mana to reach #{mana}% (now #{Char.percent_mana}%)"] if Char.percent_mana < mana
+    spirit = number("rest_till_spirit", 0)
+    return [:spirit, "spirit to reach #{spirit} (now #{Char.spirit})"] if Char.spirit < spirit
+    nil
+  end
+
+  # --- go4invoker ---------------------------------------------------------------
+
+  def self.invoker_due_within?(seconds)
+    return false unless Script.running?("go4invoker") && $go4invoker_next_visit
+    $go4invoker_next_visit - Time.now.to_i <= seconds
+  end
+
+  # --- the two halves -------------------------------------------------------------
+
+  def self.run_to_end(name, arg)
+    Script.start(name, arg)
+    deadline = Time.now + 10
+    sleep 0.1 until Script.running?(name) || Time.now > deadline
+    while Script.running?(name)
+      yield
+      sleep 1
+    end
+  end
+
+  def self.craft_due?
+    @craft_failures < max_craft_failures && Time.now >= @next_craft
+  end
+
+  def self.craft
+    $fizzarts_wait_until = nil
+    $fizzarts_turned_in = false
+    $fizzarts_wrap_up = false
+    say "guild work: starting ;fizzarts."
+    started = Time.now
+    run_to_end("fizzarts", "alternate") do
+      next if $fizzarts_wrap_up
+      why = if Time.now - started >= craft_limit_seconds then "it has had #{craft_limit_seconds / 60} minutes"
+            elsif invoker_due_within?(invoker_wrap_seconds) then "the invoker is due"
+            end
+      next unless why
+      $fizzarts_wrap_up = true
+      say "#{why}: fizzarts will stop at its next turn-in."
+    end
+
+    if $fizzarts_wait_until
+      @craft_failures = 0
+      @next_craft = $fizzarts_wait_until
+      say "the guild wants #{((@next_craft - Time.now) / 60.0).ceil} minutes."
+    elsif $fizzarts_turned_in
+      @craft_failures = 0
+      @next_craft = Time.now
+    else
+      craft_failed
+    end
+  ensure
+    $fizzarts_wrap_up = false
+  end
+
+  def self.craft_failed
+    @craft_failures += 1
+    @next_craft = Time.now + retry_seconds
+    if @craft_failures < max_craft_failures
+      say "fizzarts stopped on its own (#{@craft_failures} of #{max_craft_failures}). Trying it again in #{retry_seconds / 60} minutes."
+    else
+      $deadexit_notice = "fizzcycle: fizzarts stopped on its own #{@craft_failures} times in a row, so it is only hunting now."
+      say "fizzarts stopped on its own #{@craft_failures} times in a row: only hunting from here. Restart ;fizzcycle once it's sorted out."
+    end
+  end
+
+  def self.go_home
+    return if room_id == resting_room
+    Script.run("go2", resting_room.to_s)
+    stop("couldn't walk to the resting room #{resting_room} (in #{room_id}).") unless room_id == resting_room
+  end
+
+  def self.hunt
+    hunted = false
+    say "hunting: ;bigshot single (profile #{setting('profile_current')})."
+    run_to_end("bigshot", "single") { hunted ||= $bigshot_status == :hunting }
+    sleep 1 while $go4invoker_away
+    stop("you're dead.") if checkdead
+    unless room_id == resting_room
+      stop("bigshot ended in room #{room_id}, not the resting room #{resting_room}, so it looks like it was stopped.")
+    end
+    @empty_hunts = hunted ? 0 : @empty_hunts + 1
+    stop("#{@empty_hunts} bigshot runs in a row never got to hunting.") if @empty_hunts >= max_empty_hunts
+  end
+
+  # --- main -----------------------------------------------------------------------
+
+  # One decision: hold for the invoker, do guild work, rest, or hunt.
+  def self.step
+    stop("you're dead.") if checkdead
+    if $go4invoker_away
+      sleep 5
+      return
+    end
+    if invoker_due_within?(invoker_hold_seconds)
+      go_home
+      say_once(:invoker, "waiting in the resting room for go4invoker.")
+      sleep 5
+      return
+    end
+
+    waiting = waiting_for
+    # After guild work it's the hunt's turn, unless bigshot wouldn't go out yet anyway.
+    if craft_due? && !(@hunt_next && waiting.nil?)
+      @said = nil
+      craft
+      @hunt_next = true
+    elsif waiting
+      go_home
+      say_once(waiting[0], "resting: waiting for #{waiting[1]}.")
+      sleep 10
+    else
+      go_home
+      return if $go4invoker_away || invoker_due_within?(invoker_hold_seconds) # it came due on the walk
+      @said = nil
+      hunt
+      @hunt_next = false
+    end
+  end
+
+  def self.start_problem
+    return "bigshot's loaded profile has no resting room." if resting_room.zero?
+    missing = %w[bigshot fizzarts go2].reject { |name| Script.exists?(name) }
+    return "can't find #{missing.join(', ')}." unless missing.empty?
+    busy = %w[bigshot fizzarts].select { |name| Script.running?(name) }
+    return "#{busy.join(' and ')} already running: stop it first, then start ;fizzcycle." unless busy.empty?
+    nil
+  end
+
+  def self.run
+    # module state survives between runs (Lich re-opens the module)
+    @craft_failures = 0
+    @empty_hunts = 0
+    @next_craft = Time.at(0)
+    @hunt_next = false
+    @said = nil
+    problem = start_problem
+    return say(problem) if problem
+
+    say "alternating ;fizzarts with ;bigshot single (profile #{setting('profile_current')}, resting room #{resting_room}). ;kill fizzcycle to stop."
+    if Script.running?("go4invoker") && !$go4invoker_next_visit
+      say "!! this go4invoker can't tell me when its visits are: ;kill go4invoker, then ;go4invoker."
+    end
+    loop { step }
+  end
+end
+
+before_dying { $fizzarts_wrap_up = false }
+
+FizzCycle.run

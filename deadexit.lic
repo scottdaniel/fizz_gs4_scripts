@@ -16,7 +16,7 @@
   watching, but bad if you're AFK: you decay, and anyone who wanders by can
   raise/resurrect you while you're not there to say no to it.
 
-  This script watches for you dying while ;bigshot is (or was just) running
+  This script watches for you dying while ;bigshot or ;fizzcycle is (or was just) running
   and quits the game outright, so an AFK session ends in a clean logout
   instead of a decaying, rezzable corpse. It also quits if your health drops
   below LOW_HEALTH_PERCENT (25%) in the same situation, so a bad streak while
@@ -265,7 +265,8 @@ module DeadExit
     bigshot_last_seen = nil
 
     loop do
-      bigshot_last_seen = Time.now if Script.running?(BIGSHOT_SCRIPT_NAME)
+      # fizzcycle's guild half (fizzarts can forage among creatures) is as unattended as its hunts
+      bigshot_last_seen = Time.now if Script.running?(BIGSHOT_SCRIPT_NAME) || Script.running?("fizzcycle")
       bigshot_recently_hunting = bigshot_last_seen && (Time.now - bigshot_last_seen) < BIGSHOT_GRACE_SECONDS
 
       resume_afk

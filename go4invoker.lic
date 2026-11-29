@@ -43,6 +43,7 @@
                            one after a login that finds afk_now still on (see afk.lic), because
                            logging out stops the one ;afk on started; ;afk on turns it into the
                            full one. 11/25 Salvi missed the 14:00 visit that way.
+                           While ;fizzcycle runs it also goes between hunts.
     ;go4invoker now        go right now and come back (she must be there or arriving within
                            15 minutes). Pauses bigshot for the trip if it's running.
     ;go4invoker status     last spell-up, next visit, whether that visit is due
@@ -108,7 +109,7 @@ module Go4Invoker
   def never_wait_for; %w[playsongs rested timequit go4invoker]; end
 
   # Without bigshot: scripts that move you or are mid-errand, so the trip waits for them.
-  def solo_chores; %w[go2 eherbs ecure eloot unburden buyitems diskwait bounty_chooser undead_bounty ebounty fizzbounty]; end
+  def solo_chores; %w[go2 eherbs ecure eloot unburden buyitems diskwait bounty_chooser undead_bounty ebounty fizzbounty fizzarts]; end
 
   def say(msg)
     echo "[go4invoker] #{msg}"
@@ -539,6 +540,7 @@ module Go4Invoker
     music = nil
     result = nil
     begin
+      $go4invoker_away = true # ;fizzcycle starts nothing while this is set
       unless hold_charging
         result = :charging
         return result
@@ -570,6 +572,7 @@ module Go4Invoker
       notice("go4invoker could not get back to room #{home} after the invoker trip (now in #{room_id.inspect}).") unless back
       restart_music(music) if back
       $go4invoker_trip = nil # lets charge_me_up_scotty carry on
+      $go4invoker_away = nil
     end
     result
   end
@@ -678,7 +681,11 @@ module Go4Invoker
     return :outside if r < window_open || r > last_leave
     return :not_due unless due_for?(visit)
     return :handled if @handled_visit == visit
-    return $go4invoker_bigshot_only ? :no_bigshot : solo_tick(visit, r) unless bigshot?
+    unless bigshot?
+      # fizzcycle is unattended too, and bigshot is only half of what it runs
+      return :no_bigshot if $go4invoker_bigshot_only && !Script.running?("fizzcycle")
+      return solo_tick(visit, r)
+    end
     return :bigshot_paused if Script.paused?("bigshot") # someone else (deader, disarmguard) paused it
     return :no_resting_room if resting_room.nil?
 
@@ -715,6 +722,7 @@ module Go4Invoker
         unpause_bigshot
       end
       $go4invoker_status = status_line
+      $go4invoker_next_visit = next_due_visit # ;fizzcycle keeps clear of it
       sleep poll_seconds
     end
   end
@@ -781,6 +789,8 @@ before_dying do
   $go4invoker_trip = nil
   $go4invoker_status = nil
   $go4invoker_bigshot_only = nil
+  $go4invoker_next_visit = nil
+  $go4invoker_away = nil
 end
 
 Go4Invoker.run(Script.current.vars[1])
