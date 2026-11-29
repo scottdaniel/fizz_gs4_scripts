@@ -37,7 +37,9 @@
   of the three isn't.
 
   TRAPS. bigshot doesn't dodge them, so this answers the five warnings ;treim knows (lean, jump,
-  duck).
+  duck) and the chain "straight for you!" (lean, per the wiki; it knocked Scott down 11/29).
+  A pitfall trap has no exits: once nothing in it is alive, CLIMB ROPE (as ;fizzreim does; not
+  seen live yet).
 
   THE PROFILE is bigshot_profiles/reimshot.yaml, made from your loaded profile the first
   time and left alone after that, so change it with ;bigshot profile load reimshot and
@@ -75,7 +77,7 @@ module ReimShot
   def self.max_empty_hunts; 3; end
   def self.symbols; { 9805 => "symbol of courage", 9806 => "symbol of protection", 9816 => "symbol of supremacy" }; end
 
-  # treim's TRAP_RESPONSES
+  # treim's TRAP_RESPONSES, plus the chain it lacks (gswiki.play.net/Reim)
   def self.traps
     {
       "A slender ethereal blowgun appears from the shadows nearby, aimed right for you!" => "lean",
@@ -83,6 +85,7 @@ module ReimShot
       "A pair of ethereal hands shoot up from the ground, straight for your legs!"       => "jump",
       "An ethereal chain lashes out from the shadows straight for your head!"            => "duck",
       "An ethereal chain lashes out from the shadows straight for your legs!"            => "jump",
+      "An ethereal chain lashes out from the shadows straight for you!"                  => "lean",
     }
   end
 
@@ -188,6 +191,25 @@ module ReimShot
       waitrt?
       fput dodge
     end
+  end
+
+  def self.in_pit?; title =~ /Pitfall Trap/i ? true : false; end
+
+  # bigshot can't wander out of a pitfall trap. Climb once nothing in it is alive and the attack
+  # and looting have been done for 3 seconds.
+  def self.climb_out_of_pit
+    busy = Array(GameObj.targets).any? { |t| t && t.status.to_s !~ /dead|gone/ } ||
+           %w[Fizzleworth-attack-reim eloot].any? { |name| Script.running?(name) }
+    if !in_pit? || busy
+      @pit_clear_since = nil
+      return
+    end
+    @pit_clear_since ||= Time.now
+    return if Time.now - @pit_clear_since < 3
+    waitrt?
+    reply = dothistimeout("climb rope", 6, /climb|rope|You (?:cannot|can't)|Roundtime/i).to_s
+    say "in a pitfall trap with nothing left to fight -- CLIMB ROPE: #{reply.strip[0, 80]}"
+    @pit_clear_since = nil
   end
 
   # --- REIM INFO ------------------------------------------------------------------
@@ -449,6 +471,7 @@ module ReimShot
   def self.hunt
     say "hunting the Village with ;bigshot single."
     @dodges.clear
+    @pit_clear_since = nil
     Script.start("bigshot", "single")
     deadline = Time.now + 10
     sleep 0.1 until Script.running?("bigshot") || Time.now > deadline
@@ -459,6 +482,7 @@ module ReimShot
     check = Time.now + quest_check_seconds
     while Script.running?("bigshot")
       dodge_traps
+      climb_out_of_pit
       hunting = $bigshot_status == :hunting
       hunted ||= hunting
       if hunting && !called
