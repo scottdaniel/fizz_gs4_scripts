@@ -103,6 +103,7 @@ module FizzReimAttack
   def self.bigshot_hunt?; Script.running?("reimshot") ? true : false; end
   def self.bigshot_turn?
     return false unless bigshot_hunt?
+    return false if XMLData.room_title.to_s =~ /Pitfall Trap/i     # the only way out is through what is in there
     $bigshot_should_rest || checkbleeding || hp_pct <= 70 ? true : false
   end
 

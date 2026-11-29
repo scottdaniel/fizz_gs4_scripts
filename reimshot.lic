@@ -54,8 +54,10 @@
 
   TRAPS. bigshot doesn't dodge them, so this answers the five warnings ;treim knows (lean, jump,
   duck) and the chain "straight for you!" (lean, per the wiki; it knocked Scott down 11/29).
-  A pitfall trap has no exits: once nothing in it is alive, CLIMB ROPE (as ;fizzreim does; not
-  seen live yet).
+  A pitfall trap has no exits: once nothing in it is alive, CLIMB ROPE. bigshot fights what jumps
+  in with you while it is hunting; fall in while it is only walking (11/29, on the way to the inn:
+  it did the rest chores in the pit and this stopped) and it is stopped here instead: fight, climb,
+  walk to the inn, run the rest chores. The same on this script's own walks, or if started in one.
 
   THE PROFILE is bigshot_profiles/reimshot.yaml, made from your loaded profile the first
   time and left alone after that, so change it with ;bigshot profile load reimshot and
@@ -156,7 +158,11 @@ module ReimShot
   def self.in_village?; title =~ /Reim Settlement, (?:Village|Alchemist|Tavern|Inn|General Store|Weapon Shop|Armor Shop)/i ? true : false; end
 
   def self.go2(id)
-    Script.run("go2", "#{id} --disable-confirm") unless room_id == id
+    2.times do
+      Script.run("go2", "#{id} --disable-confirm") unless room_id == id
+      break unless in_pit?
+      escape_pit
+    end
     room_id == id
   end
 
@@ -214,20 +220,47 @@ module ReimShot
 
   def self.in_pit?; title =~ /Pitfall Trap/i ? true : false; end
 
+  def self.pit_limit_seconds; 3 * 60; end
+
+  def self.hostiles?
+    Array(GameObj.targets).any? { |t| t && t.status.to_s !~ /dead|gone/ && t.name.to_s !~ /animated|verlok|minor demon|raven/i }
+  end
+
+  def self.climb_rope
+    waitrt?
+    reply = dothistimeout("climb rope", 6, /climb|rope|You (?:cannot|can't)|Roundtime/i).to_s
+    say "in a pitfall trap with nothing left to fight -- CLIMB ROPE: #{reply.strip[0, 80]}"
+  end
+
+  # Out of a pitfall with nobody else doing the fighting: what jumped in blocks the rope.
+  def self.escape_pit
+    deadline = Time.now + pit_limit_seconds
+    while in_pit?
+      stop("you're dead.") if checkdead
+      stop("couldn't get out of a pitfall trap in #{pit_limit_seconds / 60} minutes.") if Time.now > deadline
+      waitrt?
+      if !checkstanding
+        fput "stand"
+      elsif hostiles?
+        Script.run("Fizzleworth-attack-reim")
+      else
+        climb_rope
+      end
+      sleep 1
+    end
+  end
+
   # bigshot can't wander out of a pitfall trap. Climb once nothing in it is alive and the attack
   # and looting have been done for 3 seconds.
   def self.climb_out_of_pit
-    busy = Array(GameObj.targets).any? { |t| t && t.status.to_s !~ /dead|gone/ } ||
-           %w[Fizzleworth-attack-reim eloot].any? { |name| Script.running?(name) }
+    busy = hostiles? || %w[Fizzleworth-attack-reim eloot].any? { |name| Script.running?(name) }
     if !in_pit? || busy
       @pit_clear_since = nil
       return
     end
     @pit_clear_since ||= Time.now
     return if Time.now - @pit_clear_since < 3
-    waitrt?
-    reply = dothistimeout("climb rope", 6, /climb|rope|You (?:cannot|can't)|Roundtime/i).to_s
-    say "in a pitfall trap with nothing left to fight -- CLIMB ROPE: #{reply.strip[0, 80]}"
+    climb_rope
     @pit_clear_since = nil
   end
 
@@ -523,11 +556,19 @@ module ReimShot
     called = false
     unread = 0
     check = Time.now + quest_check_seconds
+    fell = false
     while Script.running?("bigshot")
       dodge_traps
-      climb_out_of_pit
       hunting = $bigshot_status == :hunting
       hunted ||= hunting
+      if in_pit? && !hunting
+        # it is only walking: it won't fight or climb, and would carry on its rest chores down here
+        fell = true
+        say "fell into a pitfall trap while bigshot was walking: taking over."
+        %w[bigshot go2 stand ecleanse symbolz].each { |name| Script.kill(name) if Script.running?(name) }
+        break
+      end
+      climb_out_of_pit
       if hunting && !called
         if !in_reim?
           called = true
@@ -548,6 +589,12 @@ module ReimShot
         end
       end
       sleep 0.1
+    end
+
+    if fell
+      escape_pit
+      walk_to(rest_room, "the inn")
+      Script.run("Fizzleworth-prerest", "reim")   # the rest bigshot didn't get to
     end
 
     sleep 1 while $go4invoker_away
@@ -621,6 +668,7 @@ module ReimShot
   def self.step
     stop("you're dead.") if checkdead
     sleep 1 while $go4invoker_away
+    escape_pit if in_pit?
     info = info!
     left = minutes_left(info)
     return end_quest("the quest is over") if @entered && left.nil?
@@ -676,7 +724,7 @@ module ReimShot
     return "can't find #{missing.join(', ')}." unless missing.empty?
     busy = %w[bigshot fizzreim treim fizzcycle fizzarts].select { |name| Script.running?(name) }
     return "#{busy.join(' and ')} already running: stop it first." unless busy.empty?
-    return "you're in #{title}: walk back to the Village or out of Reim first (;reimesc from the vault)." if in_reim? && !in_village?
+    return "you're in #{title}: walk back to the Village or out of Reim first (;reimesc from the vault)." if in_reim? && !in_village? && !in_pit?
     nil
   end
 
