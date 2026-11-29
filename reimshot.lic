@@ -33,9 +33,11 @@
 
   REPEAT (`;reimshot repeat`, Scott 11/29; off by default because orb charges cost real money, and
   not remembered between runs). When a quest is over it rests at the inn until your mind is EMPTY
-  and mana full, and starts the next one, the same rest applying to a first quest it starts. It
-  goes on until you stop it, the orb won't take, or something below stops it: AN ORB CHARGE PER
-  QUEST once the free entry is used (`repeat noorb` stops there instead).
+  and mana full, and starts the next one, the same rest applying to a first quest it starts:
+  AN ORB CHARGE PER QUEST once the free entry is used (`repeat noorb` stops there instead).
+  It only starts a quest while Fash'lo'nae's Tutelage is on (Scott 11/29), going by EXP before
+  that rest and again before the entry; a quest already running is hunted out. It also stops if
+  you stop it, the orb won't take, or something below stops it.
 
   THE ORB. RUB MY ORB wipes a running quest's progress, so REIM INFO is read again before
   spending a charge, and none is spent within 100 minutes of this script starting a quest.
@@ -67,7 +69,7 @@
   bigshot ends anywhere but the inn, or 3 bigshot runs never get to hunting.
 
   Usage:  ;reimshot            one quest
-          ;reimshot repeat     quest after quest, until stopped
+          ;reimshot repeat     quest after quest while the Tutelage lasts
           ;reimshot noorb      never spend an orb charge
           ;reimshot notask     leave the bounty board and your task alone
           ;reimshot status     quest time, premium entry and task; change nothing
@@ -566,12 +568,29 @@ module ReimShot
 
   def self.repeat?; arg?("repeat"); end
 
-  # A quest is over (or too nearly over to hunt). With `repeat`, the next trip round rests until
-  # the mind is empty and starts another.
+  # Fash'lo'nae's Tutelage is on exactly when EXP prints the "heightened understanding" line
+  # (the signal exp_check.lic verified). false if EXP doesn't answer too: no charge on a guess.
+  def self.tutelage?
+    2.times do
+      waitrt?
+      lines = Lich::Util.quiet_command_xml("exp", /Level:\s+\d+\s+Fame:/, /<prompt/, true, 6, true)
+      return lines.join(" ").include?("heightened understanding of events around you") unless lines.empty?
+      sleep 2
+    end
+    say "EXP didn't answer."
+    false
+  end
+
+  def self.no_tutelage
+    "EXP doesn't show Fash'lo'nae's Tutelage, so repeat starts no new quest (plain ;reimshot still takes one)"
+  end
+
+  # A quest is over (or too nearly over to hunt). With `repeat`, the next trip round starts
+  # another if the Tutelage is still on.
   def self.end_quest(why)
     return finish(why) unless repeat?
     wrap_up(why)
-    say "done with that quest#{last_count}. Resting until your mind is empty, then the next one."
+    say "done with that quest#{last_count}."
     wait_out_quest
     @entered = false
     @summary = nil
@@ -618,10 +637,12 @@ module ReimShot
     if new_quest && premium_state(info) == :cooldown && arg?("noorb")
       return finish("no quest running, the free daily entry is used and you said 'noorb'")
     end
+    return finish(no_tutelage) if new_quest && repeat? && !tutelage?
     @entered ||= !new_quest
 
     @said = nil
     return end_quest("the quest ran out while resting") unless rest(new_quest && repeat? ? new_quest_mind : nil)
+    return finish(no_tutelage) if new_quest && repeat? && !tutelage?   # it can run out as the mind empties
     prepare
     board
     info = info! # resting and walking take time
@@ -681,7 +702,7 @@ module ReimShot
       ReimShot.note_line(line)
       line
     })
-    plan = repeat? ? "one quest after another#{arg?('noorb') ? '' : ' (an orb charge each once the free entry is used)'}" : "one quest"
+    plan = repeat? ? "one quest after another while the Tutelage lasts#{arg?('noorb') ? '' : ' (an orb charge each once the free entry is used)'}" : "one quest"
     say "the Village of Reim, #{plan}. ;kill reimshot to stop."
     nil until step == :done
   end
