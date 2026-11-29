@@ -4,7 +4,7 @@
         game: gemstone
         tags: alchemy, guild, bigshot, hunting, afk
     requires: Lich > 5.14.2, bigshot, fizzarts, go2 (and fizzfuse, if mdemon_refresh runs)
-     version: 0.3
+     version: 0.4
         note: Written with assistance from Claude (Anthropic).
 
   Alternates guild work with single bigshot hunts, so the guild's waits are spent hunting
@@ -32,6 +32,9 @@
   ;fizzfuse rune vakra and waits for it (tried again in 30 minutes if that fails). Before leaving
   with the demon under 30 minutes it waits at home, up to 90 seconds, for the rub. Nothing starts
   and nothing moves you while any fizzfuse is running. Needs mdemon_refresh 0.10.
+
+  Your own errands (0.4, 11/29): a wait takes you to the resting room once. Walk off during it and
+  nothing moves you or starts until you're back.
 
   It stops, saying why (and sending it to Discord through deadexit), if you die, it can't walk to
   the resting room, bigshot ends anywhere else (you killed it, or something went wrong), or 3
@@ -122,6 +125,7 @@ module FizzCycle
     have = MdemonRefresh.rune_in_kit?
     if have == false
       say "out of vakra runestones: making one (;fizzfuse rune vakra)."
+      @homed = false
       Script.run("fizzfuse", "rune vakra")
       sleep 1
       go_home
@@ -168,6 +172,7 @@ module FizzCycle
     $fizzarts_turned_in = false
     $fizzarts_wrap_up = false
     say "guild work: starting ;fizzarts."
+    @homed = false
     started = Time.now
     run_to_end("fizzarts", "alternate") do
       next if $fizzarts_wrap_up
@@ -205,9 +210,17 @@ module FizzCycle
   end
 
   def self.go_home
-    return if room_id == resting_room
-    Script.run("go2", resting_room.to_s)
-    stop("couldn't walk to the resting room #{resting_room} (in #{room_id}).") unless room_id == resting_room
+    unless room_id == resting_room
+      Script.run("go2", resting_room.to_s)
+      stop("couldn't walk to the resting room #{resting_room} (in #{room_id}).") unless room_id == resting_room
+    end
+    @homed = true
+  end
+
+  # You were brought home for a wait and have left since (nothing of ours moved you: @homed is
+  # cleared before anything that does).
+  def self.wandered_off?
+    @homed && room_id != resting_room
   end
 
   # bigshot finishes its fight, walks home and does its rest chores, as when go4invoker calls it.
@@ -221,6 +234,7 @@ module FizzCycle
     since = nil # when it first got to hunting
     called = false
     say "hunting: ;bigshot single (profile #{setting('profile_current')})."
+    @homed = false
     run_to_end("bigshot", "single") do
       next unless $bigshot_status == :hunting
       since ||= Time.now
@@ -248,6 +262,11 @@ module FizzCycle
     end
     if Script.running?("fizzfuse") # walking you now would break its purchase
       say_once(:fuse, "waiting for fizzfuse to finish.")
+      sleep 5
+      return
+    end
+    if wandered_off?
+      say_once(:away, "you've left the resting room: nothing more until you're back (;go2 #{resting_room}).")
       sleep 5
       return
     end
@@ -304,6 +323,7 @@ module FizzCycle
     @next_rune_try = Time.at(0)
     @refresh_since = nil
     @hunt_next = false
+    @homed = false
     @said = nil
     problem = start_problem
     return say(problem) if problem
