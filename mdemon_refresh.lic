@@ -4,7 +4,7 @@
         game: gemstone
         tags: sorcerer, demon, minor summoning
     requires: Lich > 5.14.2
-     version: 0.9
+     version: 0.11
         note: Written with assistance from Claude (Anthropic).
 
   Keeps a Sorcerer's Minor Summoning (725) demon refreshed.
@@ -37,6 +37,22 @@
   Also, once per rest (sitting, mana >= SEND_MANA_AT, nothing hostile around), it
   sends the demon the mana it can hold (;demonmana send); attack-ultima / sac4mana
   ask for it back with ;demonmana get the first time mana runs low in a hunt.
+
+  Under ;fizzcycle (0.10, 11/29: a fuse started in the same second as fizzcycle's guild run,
+  which walked him off mid-purchase, and its waits after guild work leave him standing) this
+  script never starts fizzfuse itself, nor while ;fizzarts runs. fizzcycle makes the runestone
+  from the resting room: it asks rune_in_kit? when $mdemon_needs_rune isn't false (set to nil,
+  "go and look", at start and after every rub, since a runestone can disintegrate), and holds
+  until a due refresh (refresh_due?) is done. Also under fizzcycle, somewhere safe it refreshes
+  from 30 minutes left instead of 10 (early_buffer_minutes): a hunt that starts just above 10
+  would otherwise outlast the demon. It uses runestones a little faster.
+
+  Hands off (0.11, Scott 11/29): while ;fizzfuse or ;scrolltender runs (hands_off_scripts) it
+  doesn't touch your hands or mana: no rummaging, rubbing, fusing or ;demonmana send.
+  scrolltender counts because it still holds the scroll between its fizzfuse runs. It says so
+  once when the demon drops under the buffer, warns in bold under URGENT_MINUTES (the demon can
+  run out during a long scroll session) and refreshes once they've stopped. It still calls the
+  demon back, which needs neither.
 
   If it's still "on its way" after TOWN_ON_AFTER_MINUTES and you're in Wehnimer's Landing, Icemule
   or Mist Harbor (where minor demons are legal), it says TELL MDEMON TO TOWN ON, once per demon:
@@ -105,7 +121,14 @@ module MdemonRefresh
   FUSE_ONLY_WHEN_RESTING_IN_TOWN = true
 
   # === helpers ===================================================================
-  def self.rummage_and_rub
+  # Takes a vakra runestone out of the kit, yields how to address it, puts it back. Returns
+  # :missing when there is none, :unknown when the game answered neither way, else :ok.
+  # One at a time: this script and fizzcycle both come through here, and both use the hands.
+  def self.with_vakra_runestone(&use)
+    (@kit_lock ||= Mutex.new).synchronize { take_vakra_runestone(&use) }
+  end
+
+  def self.take_vakra_runestone
     held_item_id = checkleft ? GameObj.left_hand.id : nil
 
     if held_item_id
@@ -120,6 +143,7 @@ module MdemonRefresh
     ).last.to_s
 
     return :missing if result =~ /can't seem to locate/
+    found = !(result =~ /drawn on it/).nil?
 
     waitrt?
     # A stone fused from a general-store smooth stone has the noun "stone", not
@@ -131,15 +155,48 @@ module MdemonRefresh
       sleep 0.1
     }
     ref = stone ? "##{stone.id}" : "my runestone"
-    fput "rub #{ref}"
-    waitrt?
+    yield ref
     fput "put #{ref} in my kit"
-    :ok
+    found || stone ? :ok : :unknown
   ensure
     if held_item_id
       fput "get ##{held_item_id}"
       waitrt?
     end
+  end
+
+  def self.rummage_and_rub
+    status = with_vakra_runestone do |ref|
+      fput "rub #{ref}"
+      waitrt?
+    end
+    # nil = "look again": that rub may have used the last one up
+    $mdemon_needs_rune = (status == :missing ? true : nil)
+    status == :missing ? :missing : :ok
+  end
+
+  # For fizzcycle: is there a vakra runestone in the kit? true, false, or nil if the game didn't say.
+  def self.rune_in_kit?
+    case with_vakra_runestone { |_ref| nil }
+    when :ok then true
+    when :missing then false
+    end
+  end
+
+  # The buffer while fizzcycle runs, used somewhere safe (see the header): longer than a hunt.
+  def self.early_buffer_minutes
+    30
+  end
+
+  def self.buffer_minutes
+    Script.running?("fizzcycle") && safe_spot? ? early_buffer_minutes : REFRESH_THRESHOLD_MINUTES
+  end
+
+  # For fizzcycle: the demon should be rubbed before you leave. Asked from anywhere, since
+  # fizzcycle walks home and waits.
+  def self.refresh_due?
+    Effects::Spells.active?(MINOR_SUMMONING_SPELL) &&
+      Effects::Spells.time_left(MINOR_SUMMONING_SPELL) < early_buffer_minutes
   end
 
   # Rooms where the demon is never called back (Scott 11/13): standing at the locker or in a
@@ -518,6 +575,7 @@ module MdemonRefresh
       @mana_stored = false
       return
     end
+    return if hands_busy_with   # the send costs mana that fizzfuse is waiting for
     return if @mana_stored || Char.mana < SEND_MANA_AT
     return unless Effects::Spells.active?(MINOR_SUMMONING_SPELL)
     return if GameObj.targets.any? { |t| t && t.status.to_s !~ /dead|gone/ }
@@ -550,18 +608,40 @@ module MdemonRefresh
     false
   end
 
-  # Under the buffer but not somewhere safe: say so once, and once more, in bold, when it is about to run out.
-  def self.warn_held(remaining)
-    unless @held_said
-      @held_said = true
-      echo "Minor Summoning has #{remaining.round(1)} minutes left: waiting for a safe spot to rub the runestone (your resting room, a sanctuary, supernode or town room, or a Reim vortex room, with nothing alive there)."
+  # Scripts that are using your hands and mana (see the header). scrolltender first: it is the one
+  # to name while it runs fizzfuse on and off. A METHOD so an edit applies on the next start.
+  def self.hands_off_scripts
+    %w[scrolltender fizzfuse]
+  end
+
+  # The one of those that's running, or nil. A paused script still counts.
+  def self.hands_busy_with
+    hands_off_scripts.find { |name| Script.running?(name) }
+  end
+
+  # Under the buffer but held, because `busy` has your hands or this isn't somewhere safe: say so
+  # once, and once more, in bold, when it is about to run out (again if the reason changes).
+  def self.warn_held(remaining, busy = nil)
+    reason = busy || :unsafe
+    left = remaining.round(1)
+    unless @held_said == reason
+      @held_said = reason
+      if busy
+        echo "Minor Summoning has #{left} minutes left, but ;#{busy} is running: leaving your hands alone until it stops."
+      else
+        echo "Minor Summoning has #{left} minutes left: waiting for a safe spot to rub the runestone (your resting room, a sanctuary, supernode or town room, or a Reim vortex room, with nothing alive there)."
+      end
     end
-    return if @held_urgent || remaining >= URGENT_MINUTES
-    @held_urgent = true
-    _respond "<pushBold/>[mdemon_refresh] Minor Summoning runs out in #{remaining.round(1)} minutes and this isn't a safe spot: your demon will leave unless you get to one.<popBold/>"
+    return if @held_urgent == reason || remaining >= URGENT_MINUTES
+    @held_urgent = reason
+    why = busy ? ";#{busy} still has your hands: your demon will leave unless it stops in time." : "this isn't a safe spot: your demon will leave unless you get to one."
+    _respond "<pushBold/>[mdemon_refresh] Minor Summoning runs out in #{left} minutes and #{why}<popBold/>"
   end
 
   def self.safe_to_fuse?
+    return false if hands_busy_with
+    # fizzfuse walks and needs both hands: never beside the guild scripts (fizzcycle makes the stone itself)
+    return false if Script.running?("fizzcycle") || Script.running?("fizzarts")
     return true unless FUSE_ONLY_WHEN_RESTING_IN_TOWN
     in_town? && checksitting && GameObj.targets.none? { |t| t && t.status.to_s !~ /dead|gone/ }
   end
@@ -619,6 +699,7 @@ module MdemonRefresh
     @demon_id = nil
     @demon_name = nil
     @seen = []
+    $mdemon_needs_rune = nil
     DownstreamHook.add("mdemon_refresh_trips", proc { |line|
       MdemonRefresh.note_line(line)
       line
@@ -630,12 +711,15 @@ module MdemonRefresh
     loop do
       if Effects::Spells.active?(MINOR_SUMMONING_SPELL)
         remaining = Effects::Spells.time_left(MINOR_SUMMONING_SPELL)
-        if remaining >= REFRESH_THRESHOLD_MINUTES
+        if remaining >= buffer_minutes
           @waiting = @held_said = @held_urgent = false
+        elsif (busy = hands_busy_with)
+          warn_held(remaining, busy)
         elsif !safe_spot?
           warn_held(remaining)
-        # waiting for town: don't rummage the kit every 15s, just look again once it's safe to fuse
-        elsif !@waiting || safe_to_fuse?
+        # waiting for a stone: don't rummage the kit every 15s, just look again once one has been
+        # made ($mdemon_needs_rune false) or it's safe to fuse
+        elsif !@waiting || $mdemon_needs_rune == false || safe_to_fuse?
           echo "Minor Summoning has #{remaining.round(1)} minutes left, refreshing demon."
           result = attempt_refresh
           was_waiting = @waiting
@@ -644,7 +728,8 @@ module MdemonRefresh
           if result == :ok
             echo "Demon refreshed."
           elsif result == :wait
-            echo "No vakra runestone -- will fuse one when you're resting in town." unless was_waiting
+            maker = Script.running?("fizzcycle") ? "fizzcycle will make one at the resting room" : "will fuse one when you're resting in town"
+            echo "No vakra runestone -- #{maker}." unless was_waiting
           else
             echo "Could not refresh demon -- still no vakra runestone available."
           end

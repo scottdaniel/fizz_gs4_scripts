@@ -3,8 +3,8 @@
         name: fizzcycle
         game: gemstone
         tags: alchemy, guild, bigshot, hunting, afk
-    requires: Lich > 5.14.2, bigshot, fizzarts, go2
-     version: 0.2
+    requires: Lich > 5.14.2, bigshot, fizzarts, go2 (and fizzfuse, if mdemon_refresh runs)
+     version: 0.3
         note: Written with assistance from Claude (Anthropic).
 
   Alternates guild work with single bigshot hunts, so the guild's waits are spent hunting
@@ -27,6 +27,12 @@
   before. Nothing moves you while go4invoker is on its trip. While this runs, a ;go4invoker bigshot
   watcher makes trips between hunts too. Both need to be the 11/28 or later copies.
 
+  Demon (0.3, 11/29): while ;mdemon_refresh runs, this makes its vakra runestones. At the start,
+  and after each rub, it goes to the resting room and looks in the kit; if there is none it runs
+  ;fizzfuse rune vakra and waits for it (tried again in 30 minutes if that fails). Before leaving
+  with the demon under 30 minutes it waits at home, up to 90 seconds, for the rub. Nothing starts
+  and nothing moves you while any fizzfuse is running. Needs mdemon_refresh 0.10.
+
   It stops, saying why (and sending it to Discord through deadexit), if you die, it can't walk to
   the resting room, bigshot ends anywhere else (you killed it, or something went wrong), or 3
   bigshot runs in a row never get to hunting. fizzarts exiting for any other reason (an error,
@@ -45,6 +51,7 @@ module FizzCycle
   def self.retry_seconds;        30 * 60; end
   def self.max_craft_failures;   3; end
   def self.max_empty_hunts;      3; end
+  def self.refresh_wait_seconds; 90; end
 
   def self.say(msg)
     echo "[fizzcycle] #{msg}"
@@ -97,6 +104,47 @@ module FizzCycle
   def self.invoker_due_within?(seconds)
     return false unless Script.running?("go4invoker") && $go4invoker_next_visit
     $go4invoker_next_visit - Time.now.to_i <= seconds
+  end
+
+  # --- the demon's runestone (see the header) ----------------------------------------
+
+  def self.mdemon?
+    !!(defined?(MdemonRefresh) && Script.running?("mdemon_refresh") && MdemonRefresh.respond_to?(:rune_in_kit?))
+  end
+
+  def self.runestone_check_due?
+    mdemon? && $mdemon_needs_rune != false && Time.now >= @next_rune_try
+  end
+
+  # From the resting room: look in the kit, and make a runestone if there is none.
+  def self.stock_runestone
+    go_home
+    have = MdemonRefresh.rune_in_kit?
+    if have == false
+      say "out of vakra runestones: making one (;fizzfuse rune vakra)."
+      Script.run("fizzfuse", "rune vakra")
+      sleep 1
+      go_home
+      have = MdemonRefresh.rune_in_kit?
+    end
+    if have
+      $mdemon_needs_rune = false
+    else
+      @next_rune_try = Time.now + retry_seconds
+      $deadexit_notice = "fizzcycle: no vakra runestone for the demon and couldn't make one."
+      say "!! still no vakra runestone: trying again in #{retry_seconds / 60} minutes."
+    end
+    @said = nil
+  end
+
+  # True while mdemon_refresh is about to rub; gives up after refresh_wait_seconds.
+  def self.refresh_pending?
+    unless mdemon? && $mdemon_needs_rune == false && MdemonRefresh.refresh_due?
+      @refresh_since = nil
+      return false
+    end
+    @refresh_since ||= Time.now
+    Time.now - @refresh_since < refresh_wait_seconds
   end
 
   # --- the two halves -------------------------------------------------------------
@@ -198,9 +246,22 @@ module FizzCycle
       sleep 5
       return
     end
+    if Script.running?("fizzfuse") # walking you now would break its purchase
+      say_once(:fuse, "waiting for fizzfuse to finish.")
+      sleep 5
+      return
+    end
     if invoker_due_within?(invoker_hold_seconds)
       go_home
       say_once(:invoker, "waiting in the resting room for go4invoker.")
+      sleep 5
+      return
+    end
+
+    return stock_runestone if runestone_check_due?
+    if refresh_pending?
+      go_home
+      say_once(:refresh, "waiting for mdemon_refresh to refresh the demon.")
       sleep 5
       return
     end
@@ -240,6 +301,8 @@ module FizzCycle
     @craft_failures = 0
     @empty_hunts = 0
     @next_craft = Time.at(0)
+    @next_rune_try = Time.at(0)
+    @refresh_since = nil
     @hunt_next = false
     @said = nil
     problem = start_problem
