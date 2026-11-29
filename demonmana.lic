@@ -17,6 +17,10 @@
   Which demon, and under what noun, comes from a silent TELL MDEMON RETURN (it also calls
   the demon back to the room first if it had wandered off).
 
+  VERLOKS ARE NEVER USED (Scott 11/29): theirs hold about 15 mana, and a send also breaks the
+  illusion they wear. A verlok is recognised by its name, by mdemon_refresh's record of the real
+  name behind the disguise (mdemon_current.yaml), or, failing both, by a reply that names it.
+
   Sends show how much a demon accepts (its capacity: the most any one send put in it). If
   that's under MIN_STORE (20) the demon is skipped from then on -- no more sends, no get, and
   no waiting for it to arrive -- until it's replaced by a new one, which is measured afresh.
@@ -82,7 +86,7 @@ def demon(wait = ARRIVE_WAIT)
     return nil
   end
   d = { id: $1, noun: $2, name: $3, here: text.include?("already here!") }
-  return d if low_capacity?(d)                      # not worth waiting for
+  return d if verlok?(d) || low_capacity?(d)        # not worth waiting for
   if text.include?("begins to travel") && wait.positive?
     echo "your #{d[:name]} wasn't here -- waiting for it to arrive."
     wait.times do |i|
@@ -104,6 +108,39 @@ def low_capacity?(d)
   !!(c && c[:id] == d[:id] && c[:points] < MIN_STORE)
 end
 
+# mdemon_refresh's record of your demon: its real "name" and the "look" it answers to.
+def demon_record
+  require 'yaml'
+  path = File.join(DATA_DIR, XMLData.game, Char.name, "mdemon_current.yaml")
+  data = YAML.safe_load(File.read(path), permitted_classes: [Symbol])
+  data.is_a?(Hash) ? data : {}
+rescue StandardError
+  {}
+end
+
+# Never for mana (see the header). A disguised one goes by the record, as long as the record's
+# look is what this demon answers to (replies drop leading adjectives, so either may be longer).
+def verlok?(d)
+  return true if d[:name].to_s =~ /verlok/i || d[:noun].to_s =~ /verlok/i
+  return true if $demonmana_verlok && $demonmana_verlok == d[:id]
+  known = demon_record
+  return false unless known["name"].to_s =~ /verlok/i
+  look = known["look"].to_s
+  look.empty? || look.end_with?(d[:name].to_s) || d[:name].to_s.end_with?(look)
+end
+
+# true (said once per demon) if this demon isn't to be used.
+def unusable?(d)
+  if verlok?(d)
+    echo "your #{d[:name]} is a verlok -- not using it for mana." unless $demonmana_verlok_said == d[:id]
+    $demonmana_verlok_said = d[:id]
+    return true
+  end
+  return false unless low_capacity?(d)
+  skip_note(d)
+  true
+end
+
 def skip_note(d)
   c = $demonmana_cap
   echo "your #{d[:name]} holds only #{c[:points]} mana (under #{MIN_STORE}) -- not worth it, skipping." unless c[:said]
@@ -113,10 +150,11 @@ end
 def send_mana
   d = demon
   return unless d
-  return skip_note(d) if low_capacity?(d)
+  return if unusable?(d)
   return echo("your #{d[:name]} isn't here -- not sending.") unless d[:here]
   waitrt?
   r = dothistimeout("send 50 #{d[:noun]}", 4, Regexp.union(SEND_OK, GONE, /cannot|can't|unable|already|too much/i)).to_s
+  $demonmana_verlok = d[:id] if r =~ /verlok/i      # "Your gornar verlok'ar is already holding ..."
   if r =~ SEND_OK
     points, drained = $1.to_i, $2
     seen = $demonmana_cap && $demonmana_cap[:id] == d[:id] ? $demonmana_cap : {}
@@ -138,7 +176,7 @@ def get_mana
   fighting = Array(GameObj.targets).any? { |t| t && t.status.to_s !~ /dead|gone/ }
   d = demon(fighting ? 0 : GET_WAIT)
   return unless d
-  return skip_note(d) if low_capacity?(d)
+  return if unusable?(d)
   unless d[:here]
     $demonmana_missed_at = Time.now.to_f
     $demonmana_taken = false
