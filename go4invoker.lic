@@ -43,7 +43,7 @@
                            one after a login that finds afk_now still on (see afk.lic), because
                            logging out stops the one ;afk on started; ;afk on turns it into the
                            full one. 11/25 Salvi missed the 14:00 visit that way.
-                           While ;fizzcycle runs it also goes between hunts.
+                           While ;fizzcycle or ;reimshot runs it also goes between hunts.
     ;go4invoker now        go right now and come back (she must be there or arriving within
                            15 minutes). Pauses bigshot for the trip if it's running.
     ;go4invoker status     last spell-up, next visit, whether that visit is due
@@ -682,8 +682,8 @@ module Go4Invoker
     return :not_due unless due_for?(visit)
     return :handled if @handled_visit == visit
     unless bigshot?
-      # fizzcycle is unattended too, and bigshot is only half of what it runs
-      return :no_bigshot if $go4invoker_bigshot_only && !Script.running?("fizzcycle")
+      # fizzcycle and reimshot are unattended too, and bigshot is only part of what they run
+      return :no_bigshot if $go4invoker_bigshot_only && !%w[fizzcycle reimshot].any? { |name| Script.running?(name) }
       return solo_tick(visit, r)
     end
     return :bigshot_paused if Script.paused?("bigshot") # someone else (deader, disarmguard) paused it

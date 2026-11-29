@@ -1,0 +1,587 @@
+=begin
+      author: Fizzleworth
+        name: reimshot
+        game: gemstone
+        tags: reim, sorcerer, bigshot, hunting, afk
+    requires: Lich > 5.14.2, bigshot, go2, symbolz, Fizzleworth-prep, Fizzleworth-prerest, Fizzleworth-attack-reim
+     version: 0.1
+        note: Written with assistance from Claude (Anthropic).
+
+  The Village of Reim, hunted the bigshot way (Scott 11/28). ;fizzreim walks the whole dungeon to
+  the Emperor; this one stays in the first area and treats it as an ordinary hunting ground:
+
+    1. At the Thirsty Penguin Inn, Parlour (3428): rests until mind is 50% and mana full (the
+       profile's rest-till settings), then ;Fizzleworth-prep here and the Voln symbols of Courage,
+       Protection and Supremacy.
+    2. The Base Camp bounty board, when there is something to do there (see TASKS).
+    3. Down to the approach and up the chains into the Village.
+    4. ;bigshot single on its own profile: it hunts until fried, hurt, encumbered or out of mana,
+       walks to the inn and runs ;Fizzleworth-prerest reim (which readies the runestaff for the
+       logic boost, and skips bounty_chooser and buyitems). Then back to 1.
+
+  THE QUEST CLOCK. A Reim quest lasts two real hours, resting included. bigshot is called home
+  with 3 minutes left, no hunt starts with under 8, and then a finished task is handed in and the
+  script stops in the inn. A running quest is re-entered free. A new one takes the free daily
+  entry, or one orb charge from your boot if that is used up (never with `noorb`). At most one new
+  quest per ;reimshot.
+
+  TASKS. Kept: the 35-creature task and the rare-denizen-in-the-Village task. Abandoned
+  (REIM TASK ABANDON): the Emperor's, and a rare-denizen task for any other area. A finished one
+  is turned in at the next rest. A new one can only be taken two hours after the last.
+  REIM TASK ABANDON's reply has not been seen yet, so it is echoed.
+
+  SYMBOLS. Courage, Protection and Supremacy stay up all through the hunt (Scott 11/29): the
+  profile runs ;symbolz as a bigshot hunting script, so it starts with the hunt and stops when
+  bigshot rests. It casts what ;symbolz setup has ticked, and this says so at the start if one
+  of the three isn't.
+
+  TRAPS. bigshot doesn't dodge them, so this answers the five warnings ;treim knows (lean, jump,
+  duck).
+
+  THE PROFILE is bigshot_profiles/reimshot.yaml, made from your loaded profile the first
+  time and left alone after that, so change it with ;bigshot profile load reimshot and
+  ;bigshot setup. Delete the file to have it made again. The profile you had loaded is put back
+  when the script ends.
+
+  go4invoker: nothing new starts while it is away or within 12 minutes of a due visit (it would
+  call bigshot straight home), and a ;go4invoker bigshot watcher also goes while this runs.
+
+  Stops, saying why (Discord through deadexit), if you die, it can't walk where it needs to,
+  bigshot ends anywhere but the inn, or 3 bigshot runs never get to hunting.
+
+  Usage:  ;reimshot            go
+          ;reimshot noorb      never spend an orb charge
+          ;reimshot notask     leave the bounty board and your task alone
+          ;reimshot status     quest time, premium entry and task; change nothing
+  Stop:   ;kill reimshot       (a bigshot already running carries on by itself)
+  Don't run it with ;fizzreim or ;treim.
+=end
+
+require "yaml"
+require "fileutils"
+
+module ReimShot
+  # Tunables are METHODS so an edit applies on the next start (constants survive in Lich).
+  def self.rest_room;      3428;  end # Thirsty Penguin Inn, Parlour (node and supernode)
+  def self.village_room;   24888; end # where the chains come up
+  def self.approach_room;  24876; end # A Cavernous Approach
+  def self.tavern_room;    25173; end # Base Camp, the bounty board
+  def self.profile_name;   "reimshot"; end
+  def self.leave_minutes;  3;  end    # call bigshot home with this much quest time left
+  def self.start_minutes;  8;  end    # start no hunt with less than this
+  def self.invoker_hold_seconds; 12 * 60; end
+  def self.quest_check_seconds; 60; end
+  def self.max_empty_hunts; 3; end
+  def self.symbols; { 9805 => "symbol of courage", 9806 => "symbol of protection", 9816 => "symbol of supremacy" }; end
+
+  # treim's TRAP_RESPONSES
+  def self.traps
+    {
+      "A slender ethereal blowgun appears from the shadows nearby, aimed right for you!" => "lean",
+      "An ethereal bow appears from the shadows nearby, aimed right for you!"            => "lean",
+      "A pair of ethereal hands shoot up from the ground, straight for your legs!"       => "jump",
+      "An ethereal chain lashes out from the shadows straight for your head!"            => "duck",
+      "An ethereal chain lashes out from the shadows straight for your legs!"            => "jump",
+    }
+  end
+
+  # What the profile changes from the one it is made from. The two boundaries are the Village's only
+  # ways out: the Road gate and the Wind Tunnel with the exit vortex.
+  def self.profile_overrides
+    blank = %w[resting_scripts rallypoint_room_ids return_waypoint_ids hunting_prep_commands signs
+               disable_commands quick_commands quickhunt_targets invalid_targets always_flee_from
+               overkill lte_boost bounty_eval] + ("b".."j").map { |l| "hunting_commands_#{l}" }
+    blank.to_h { |key| [key, ""] }.merge(
+      "profile_current" => profile_name, "save_profile_name" => "",
+      "resting_room_id" => rest_room.to_s, "resting_commands" => "script Fizzleworth-prerest reim",
+      "hunting_room_id" => village_room.to_s, "hunting_boundaries" => "24977,24895",
+      "hunting_scripts" => "stand, ecleanse, symbolz", "hunting_commands" => "script Fizzleworth-attack-reim",
+      "targets" => ".*", "loot_script" => "eloot",
+      "fried" => "100", "oom" => "10", "encumbered" => "33",
+      "rest_till_exp" => "50", "rest_till_mana" => "100", "rest_till_spirit" => "10",
+      "wounded_eval" => 'checkbleeding || XMLData.injuries.any?{|key,value| value["wound"] > 1} || Char.percent_health <= 70',
+      # Symbol of Return and the like have no business inside Reim: always walk
+      "fog_return" => "0", "flee_count" => "4", "wander_wait" => "3",
+      "independent_travel" => false, "independent_return" => false, "dead_man_switch" => false, "depart_switch" => false
+    )
+  end
+
+  def self.say(msg)
+    echo "[reimshot] #{msg}"
+  end
+
+  # The same state is only announced once.
+  def self.say_once(key, msg)
+    return if @said == key
+    @said = key
+    say(msg)
+  end
+
+  def self.stop(why)
+    $deadexit_notice = "reimshot stopped: #{why}"
+    say "stopping: #{why}"
+    exit
+  end
+
+  def self.arg?(word)
+    Script.current.vars[1..].to_a.any? { |v| v.to_s.downcase == word }
+  end
+
+  def self.title;      XMLData.room_title.to_s; end
+  def self.room_id;    Room.current&.id.to_i; end
+  def self.in_reim?;   title =~ /Reim (?:Settlement|Castle)|Pitfall Trap/i ? true : false; end
+  def self.in_village?; title =~ /Reim Settlement, (?:Village|Alchemist|Tavern|Inn|General Store|Weapon Shop|Armor Shop)/i ? true : false; end
+
+  def self.go2(id)
+    Script.run("go2", "#{id} --disable-confirm") unless room_id == id
+    room_id == id
+  end
+
+  def self.walk_to(id, what)
+    stop("couldn't walk to #{what} (room #{id}, stopped in #{room_id}).") unless go2(id)
+  end
+
+  # --- the profile ----------------------------------------------------------------
+
+  def self.profile_path
+    File.join(DATA_DIR, XMLData.game, Char.name, "bigshot_profiles", "#{profile_name}.yaml")
+  end
+
+  def self.setting(name)
+    UserVars.op.is_a?(Hash) ? UserVars.op[name].to_s.strip : ""
+  end
+
+  def self.number(name, fallback)
+    setting(name) =~ /\A\d+\z/ ? setting(name).to_i : fallback
+  end
+
+  def self.load_profile
+    unless File.exist?(profile_path)
+      base = UserVars.op
+      stop("no bigshot profile is loaded to make #{profile_name} from: load your usual one first.") unless base.is_a?(Hash) && !base.empty?
+      FileUtils.mkdir_p(File.dirname(profile_path))
+      File.write(profile_path, base.merge(profile_overrides).to_yaml)
+      say "made the bigshot profile #{profile_name} from #{setting('profile_current')}."
+    end
+    @previous_op = UserVars.op unless setting("profile_current") == profile_name
+    Script.run("bigshot", "profile load #{profile_name}")
+    stop("bigshot didn't load the profile #{profile_name}.") unless setting("profile_current") == profile_name
+  end
+
+  def self.shut_down
+    DownstreamHook.remove("reimshot_traps")
+    UserVars.op = @previous_op if @previous_op
+  end
+
+  # --- traps ----------------------------------------------------------------------
+
+  # Runs on the game's output thread, so it only notes the dodge; the loops send it.
+  def self.note_line(line)
+    return unless line.include?("ethereal")
+    text = line.gsub(/<[^>]*>/, "").sub(/\A(?:\s|&gt;|>)+/, "")
+    traps.each { |warning, dodge| @dodges << dodge if text.start_with?(warning) }
+  end
+
+  def self.dodge_traps
+    while (dodge = @dodges.shift)
+      waitrt?
+      fput dodge
+    end
+  end
+
+  # --- REIM INFO ------------------------------------------------------------------
+
+  # {time_left:, premium_ready:, premium_wait:, kills:, scrip:} or nil
+  def self.reim_info
+    waitrt?
+    lines = Lich::Util.issue_command("reim info", /\S/, /You have slain a total of/,
+                                     usexml: false, silent: true, quiet: true, timeout: 8)
+    text = Array(lines).join("\n")
+    return nil if text.empty?
+    {
+      # scoped to the quest-status line: the capture can catch stray lines (a Lumnis "... remaining")
+      time_left:     text[/Current quest status:\s+You have (\d[^.\n]*?) remaining/i, 1],
+      premium_ready: !!(text =~ /Time until next premium entry:[ \t]+You are ready to quest again/i),
+      premium_wait:  text[/Time until next premium entry:[ \t]+([^\n]*?)\.?[ \t]*$/i, 1],
+      kills:         text[/slain a total of (\d+)/i, 1].to_i,
+      scrip:         text[/Total Ethereal Scrip for this run:\s*(\d+)/i, 1].to_i,
+    }
+  rescue StandardError => e
+    say "reim info: #{e.class} #{e.message}"
+    nil
+  end
+
+  # REIM INFO or stop. Once a quest has been entered, a reading with no quest line is checked again
+  # before it is believed: the capture can be garbled by combat lines.
+  def self.info!
+    doubted = false
+    4.times do
+      info = reim_info
+      if info
+        return remember(info) if info[:time_left] || !@entered || doubted
+        doubted = true
+      end
+      sleep 2
+    end
+    stop("REIM INFO didn't answer.")
+  end
+
+  # the last numbers seen while the quest was running, for the closing summary
+  def self.remember(info)
+    @summary = "#{info[:kills]} kills, #{info[:scrip]} scrip" if info[:time_left]
+    info
+  end
+
+  # whole minutes of quest left, or nil when no quest is running
+  def self.minutes_left(info)
+    text = info[:time_left].to_s
+    return nil if text.empty?
+    text[/(\d+)\s*hours?/i, 1].to_i * 60 + text[/(\d+)\s*minutes?/i, 1].to_i
+  end
+
+  # --- the bounty board -------------------------------------------------------------
+
+  def self.tasks_on?; !arg?("notask"); end
+
+  # {finished:, none:, eligible:, task: the "tasked with" sentence or nil}, or nil
+  def self.task_state
+    waitrt?
+    lines = Lich::Util.issue_command("reim task", /\S/, /New Task Eligibility/, usexml: false, silent: true, quiet: true, timeout: 8)
+    text = Array(lines).join("\n")
+    return nil if text.empty?
+    {
+      finished: !!(text =~ /You have (?:finished|completed|succeeded in) your task/i),
+      none:     !!(text =~ /do not currently have a task/i),
+      eligible: !!(text =~ /New Task Eligibility:\s*You are ready/i),
+      task:     text[/You (?:were|are) tasked with:?\s*([^\n]+)/i, 1]&.strip,
+    }
+  rescue StandardError => e
+    say "reim task: #{e.class} #{e.message}"
+    nil
+  end
+
+  # Can't be done from the Village. Anything unrecognised is kept.
+  def self.undoable?(task)
+    task.to_s =~ /Emperor|Empress/i || task.to_s =~ /rare denizen within (?!the Village)/i ? true : false
+  end
+
+  def self.abandon(task)
+    say "abandoning the task: #{task}"
+    reply = dothistimeout("reim task abandon", 6, /abandon/i).to_s
+    reply = dothistimeout("reim task abandon", 6, /abandon/i).to_s if reply =~ /again|repeat|confirm|are you sure/i
+    say "REIM TASK ABANDON answered: #{reply.strip.empty? ? 'nothing' : reply.strip[0, 140]}"
+    after = task_state
+    say "!! that task is still there: abandon it by hand." if after && undoable?(after[:task])
+  end
+
+  def self.drop_undoable(state)
+    return state unless state && !state[:finished] && undoable?(state[:task])
+    abandon(state[:task])
+    task_state
+  end
+
+  # Hand in a finished task and take the next one. Walks to the board only for one of those two.
+  def self.board
+    return unless tasks_on?
+    state = drop_undoable(task_state)
+    return unless state && (state[:finished] || (state[:none] && state[:eligible]))
+    walk_to(tavern_room, "the bounty board")
+    if state[:finished]
+      reply = dothistimeout("turn board", 6, /Good work|do not have a finished task/i).to_s
+      say "TURN BOARD: #{reply.strip[0, 110]}"
+      state = task_state
+    end
+    # twice: an abandoned Emperor task may leave you eligible for another straight away
+    2.times do
+      break unless state && state[:none] && state[:eligible]
+      reply = dothistimeout("get board", 6, /You were tasked with|already have a task|need to wait another/i).to_s
+      say "GET BOARD: #{reply.strip.empty? ? 'no answer' : reply.strip[0, 120]}"
+      state = drop_undoable(task_state)
+    end
+  end
+
+  def self.hand_in
+    return unless tasks_on?
+    state = task_state
+    return unless state && state[:finished]
+    walk_to(tavern_room, "the bounty board")
+    reply = dothistimeout("turn board", 6, /Good work|do not have a finished task/i).to_s
+    say "TURN BOARD: #{reply.strip[0, 110]}"
+  end
+
+  # --- resting, go4invoker ----------------------------------------------------------
+
+  # What bigshot's own rest would still be waiting for ([key, words]), or nil.
+  def self.waiting_for
+    mind = number("rest_till_exp", 50)
+    return [:mind, "your mind to drop to #{mind}% (now #{percentmind}%)"] if percentmind > mind
+    mana = number("rest_till_mana", 100)
+    return [:mana, "mana to reach #{mana}% (now #{Char.percent_mana}%)"] if Char.percent_mana < mana
+    spirit = number("rest_till_spirit", 0)
+    return [:spirit, "spirit to reach #{spirit} (now #{Char.spirit})"] if Char.spirit < spirit
+    nil
+  end
+
+  def self.invoker_busy?
+    return true if $go4invoker_away
+    return false unless Script.running?("go4invoker") && $go4invoker_next_visit
+    $go4invoker_next_visit - Time.now.to_i <= invoker_hold_seconds
+  end
+
+  # In the inn, until rested and go4invoker is out of the way. false if the quest runs out first.
+  def self.rest
+    checked = Time.now
+    loop do
+      stop("you're dead.") if checkdead
+      walk_to(rest_room, "the inn") unless $go4invoker_away
+      waiting = waiting_for
+      return true unless waiting || invoker_busy?
+      if waiting
+        say_once(waiting[0], "resting: waiting for #{waiting[1]}.")
+      else
+        say_once(:invoker, "rested: waiting here for go4invoker.")
+      end
+      if @entered && Time.now - checked >= quest_check_seconds
+        checked = Time.now
+        left = minutes_left(info!)
+        return false if left.nil? || left < start_minutes
+      end
+      sleep 5
+    end
+  end
+
+  # The symbols ;symbolz setup has switched off. Nothing to say without its file: it starts with all
+  # three on.
+  def self.symbols_unticked
+    path = File.join(DATA_DIR, XMLData.game, Char.name, "symbolz.yaml")
+    return [] unless File.exist?(path)
+    ticked = YAML.safe_load(File.read(path), permitted_classes: [Symbol], aliases: true)
+    symbols.reject { |num, _| ticked[num.to_s] }.values
+  rescue StandardError => e
+    say "couldn't read symbolz.yaml: #{e.class} #{e.message}"
+    []
+  end
+
+  def self.prepare
+    Script.run("Fizzleworth-prep", "here")
+    symbols.each do |num, command|
+      next if Spell[num].active?
+      waitrt?
+      fput command
+    end
+  end
+
+  # --- getting in -----------------------------------------------------------------
+
+  # :ready, :cooldown (a time is shown) or :unknown. premium_wait also holds the "ready" sentence.
+  def self.premium_state(info)
+    return :ready if info[:premium_ready]
+    info[:premium_wait].to_s =~ /\d+\s*(?:day|hour|minute|second)/i ? :cooldown : :unknown
+  end
+
+  # one orb charge: GET ORB, RUB MY ORB (+ the 30 s confirm), PUT it back. true if it took.
+  def self.use_orb
+    if GameObj.left_hand.id && GameObj.right_hand.id
+      say "both hands are full: can't take the orb out of your boot."
+      return false
+    end
+    reply = dothistimeout("get orb from my boot", 5, /You remove|could not find|What were you referring|hands are full|need a free hand/i).to_s
+    unless reply =~ /You remove/i
+      say "no orb came out of the boot: #{reply.strip[0, 90]}"
+      return false
+    end
+    reply = dothistimeout("rub my orb", 6, /REPEAT THIS COMMAND|dims slightly|You lift your/i).to_s
+    reply = dothistimeout("rub my orb", 6, /dims slightly|You lift your|no (?:more )?charges|nothing happens/i).to_s if reply =~ /REPEAT THIS COMMAND/i
+    took = reply =~ /dims slightly|You lift your/i ? true : false
+    fput "put orb in my boot"
+    say(took ? "orb rubbed (one charge spent)." : "the orb rub didn't take: #{reply.strip[0, 90]}")
+    took
+  end
+
+  # CLIMB CHAIN up to the Village (the paid-entry confirm is just the command again).
+  # :in, :refused (the free entry is used and nothing is banked) or :stuck
+  def self.climb
+    16.times do
+      return :in if in_village?
+      waitrt?
+      reply = dothistimeout("climb chain", 10,
+        /Are you sure you wish to enter Reim|you will have to wait another|tentative step|tentatively begin|sideways leap|dizzying nimbus|climb|Roundtime/i).to_s
+      if reply =~ /you will have to wait another ([^.]*)/i
+        say "the chains won't take you: #{Regexp.last_match(1)} until the next free entry."
+        return :refused
+      end
+      sleep 0.5
+      dodge_traps
+    end
+    in_village? ? :in : :stuck
+  end
+
+  def self.orb_entry
+    if arg?("noorb")
+      say "the free daily entry is used up and you said 'noorb': not spending a charge."
+      return false
+    end
+    walk_to(approach_room, "the chains")
+    return false unless use_orb
+    climb == :in
+  end
+
+  # From anywhere outside into the Village. A new quest: the free entry first, the orb if refused.
+  def self.enter(info)
+    running = !info[:time_left].nil?
+    return orb_entry if !running && premium_state(info) == :cooldown
+    walk_to(approach_room, "the chains")
+    result = climb
+    return true if result == :in
+    !running && result == :refused ? orb_entry : false
+  end
+
+  # --- the hunt -------------------------------------------------------------------
+
+  # bigshot finishes its fight, walks home and does its rest chores.
+  def self.call_home(why)
+    say "#{why}: sending bigshot home."
+    $rest_reason = "#{why}." if $rest_reason.to_s.strip.empty?
+    $bigshot_should_rest = true
+  end
+
+  def self.hunt
+    say "hunting the Village with ;bigshot single."
+    @dodges.clear
+    Script.start("bigshot", "single")
+    deadline = Time.now + 10
+    sleep 0.1 until Script.running?("bigshot") || Time.now > deadline
+
+    hunted = false
+    called = false
+    unread = 0
+    check = Time.now + quest_check_seconds
+    while Script.running?("bigshot")
+      dodge_traps
+      hunting = $bigshot_status == :hunting
+      hunted ||= hunting
+      if hunting && !called
+        if !in_reim?
+          called = true
+          call_home("you're out of Reim")
+        elsif Time.now >= check
+          check = Time.now + quest_check_seconds
+          info = reim_info
+          if info
+            remember(info)
+            left = minutes_left(info)
+            # one reading without a quest line could be a garbled capture: two in a row is the end
+            unread = left ? 0 : unread + 1
+            if (left && left <= leave_minutes) || unread >= 2
+              called = true
+              call_home("the quest is nearly over")
+            end
+          end
+        end
+      end
+      sleep 0.1
+    end
+
+    sleep 1 while $go4invoker_away
+    stop("you're dead.") if checkdead
+    stop("bigshot ended in room #{room_id}, not the inn, so it looks like it was stopped.") unless room_id == rest_room
+    @empty_hunts = hunted ? 0 : @empty_hunts + 1
+    stop("#{@empty_hunts} bigshot runs in a row never got to hunting.") if @empty_hunts >= max_empty_hunts
+  end
+
+  # --- main -----------------------------------------------------------------------
+
+  def self.finish(why)
+    say "#{why}."
+    hand_in
+    walk_to(rest_room, "the inn")
+    say "done#{@summary ? " (last count: #{@summary})" : ''}."
+    :done
+  end
+
+  # One trip: rest, prepare, board, climb in, hunt. :done when there is nothing left to do.
+  def self.step
+    stop("you're dead.") if checkdead
+    sleep 1 while $go4invoker_away
+    info = info!
+    left = minutes_left(info)
+    return finish("the quest is over") if @entered && left.nil?
+
+    # started (or restarted) while standing in the Village: hunt from here, no spell-up outside the inn
+    if in_village? && left && left > leave_minutes
+      @entered = true
+      hunt
+      return :again
+    end
+
+    return finish("only #{left} minutes of quest left") if left && left < start_minutes
+    if left.nil? && premium_state(info) == :cooldown && arg?("noorb")
+      return finish("no quest running, the free daily entry is used and you said 'noorb'")
+    end
+    @entered ||= !left.nil?
+
+    @said = nil
+    return finish("the quest ran out while resting") unless rest
+    prepare
+    board
+    info = info! # resting and walking take time
+    left = minutes_left(info)
+    return finish("the quest is over") if @entered && left.nil?
+    return finish("only #{left} minutes of quest left") if left && left < start_minutes
+    stop("couldn't get into Reim.") unless enter(info)
+    @entered = true
+    hunt
+    :again
+  end
+
+  def self.status
+    info = info!
+    say(info[:time_left] ? "quest running, #{info[:time_left]} left, #{info[:kills]} kills, #{info[:scrip]} scrip." : "no quest running. Next free entry: #{info[:premium_wait] || 'unknown'}.")
+    state = task_state
+    if state
+      task = if state[:finished] then "finished, ready to turn in"
+             elsif state[:none] then "none#{state[:eligible] ? ', ready for a new one' : ''}"
+             else "#{state[:task] || 'active'}#{undoable?(state[:task]) ? ' (would be abandoned)' : ''}"
+             end
+      say "task: #{task}."
+    end
+    say "you're in #{title} (room #{room_id}); profile #{File.exist?(profile_path) ? 'exists' : 'not made yet'}."
+  end
+
+  def self.start_problem
+    missing = %w[bigshot go2 symbolz Fizzleworth-prep Fizzleworth-prerest Fizzleworth-attack-reim].reject { |name| Script.exists?(name) }
+    return "can't find #{missing.join(', ')}." unless missing.empty?
+    busy = %w[bigshot fizzreim treim fizzcycle fizzarts].select { |name| Script.running?(name) }
+    return "#{busy.join(' and ')} already running: stop it first." unless busy.empty?
+    return "you're in #{title}: walk back to the Village or out of Reim first (;reimesc from the vault)." if in_reim? && !in_village?
+    nil
+  end
+
+  def self.run
+    # module state survives between runs (Lich re-opens the module)
+    @said = nil
+    @entered = false
+    @empty_hunts = 0
+    @summary = nil
+    @previous_op = nil
+    @dodges = []
+    return status if arg?("status")
+
+    problem = start_problem
+    return say(problem) if problem
+
+    load_profile
+    off = symbols_unticked
+    say "!! ;symbolz won't keep up #{off.join(', ')}: tick it in ;symbolz setup." unless off.empty?
+    DownstreamHook.add("reimshot_traps", proc { |line|
+      ReimShot.note_line(line)
+      line
+    })
+    say "the Village of Reim until the quest runs out. ;kill reimshot to stop."
+    nil until step == :done
+  end
+end
+
+before_dying { ReimShot.shut_down }
+
+ReimShot.run

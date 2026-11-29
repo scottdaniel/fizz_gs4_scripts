@@ -16,7 +16,7 @@
   watching, but bad if you're AFK: you decay, and anyone who wanders by can
   raise/resurrect you while you're not there to say no to it.
 
-  This script watches for you dying while ;bigshot or ;fizzcycle is (or was just) running
+  This script watches for you dying while ;bigshot, ;fizzcycle or ;reimshot is (or was just) running
   and quits the game outright, so an AFK session ends in a clean logout
   instead of a decaying, rezzable corpse. It also quits if your health drops
   below LOW_HEALTH_PERCENT (25%) in the same situation, so a bad streak while
@@ -258,15 +258,16 @@ module DeadExit
     $deadexit_recent = []
     $deadexit_told   = {}
     install_hook
-    echo "deadexit started! Watching for death or health below #{LOW_HEALTH_PERCENT}% while ;#{BIGSHOT_SCRIPT_NAME} is running (afk_now defaults ON)."
+    echo "deadexit started! Watching for death or health below #{LOW_HEALTH_PERCENT}% while ;#{BIGSHOT_SCRIPT_NAME}, ;fizzcycle or ;reimshot is running (afk_now defaults ON)."
     echo "Hunting interactively? ;vars set afk_now=false to stop the auto-quit."
     echo "Stop with ;kill deadexit"
 
     bigshot_last_seen = nil
 
     loop do
-      # fizzcycle's guild half (fizzarts can forage among creatures) is as unattended as its hunts
-      bigshot_last_seen = Time.now if Script.running?(BIGSHOT_SCRIPT_NAME) || Script.running?("fizzcycle")
+      # fizzcycle's guild half (fizzarts can forage among creatures) is as unattended as its hunts, and so are
+      # reimshot's walks in and out of Reim between them
+      bigshot_last_seen = Time.now if Script.running?(BIGSHOT_SCRIPT_NAME) || %w[fizzcycle reimshot].any? { |name| Script.running?(name) }
       bigshot_recently_hunting = bigshot_last_seen && (Time.now - bigshot_last_seen) < BIGSHOT_GRACE_SECONDS
 
       resume_afk
