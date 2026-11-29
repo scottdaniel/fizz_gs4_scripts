@@ -5,7 +5,7 @@
         game: gemstone
         tags: bounty, adventurer's guild
     requires: Lich > 5.4.0
-     version: 1.9
+     version: 1.10
 
   undead_bounty.lic with the "must be undead" test replaced by an allowed list, and
   with heirloom and rescue-child tasks accepted by AREA.
@@ -37,6 +37,7 @@
     ;bounty_chooser kill darkwoode, greater orc, werebear --kill-areas=Upper Trollfang
     ;bounty_chooser dangerous frost giant
     ;bounty_chooser kill undead     (ANY undead kill or dangerous-creature task, plus gem orders)
+    ;bounty_chooser gem             (gem orders only; never gives up a task you already hold)
     ;bounty_chooser                 (no arguments: everything from data/GSIV/<char>/bounty_chooser.yaml)
 
   Everything else is inherited: turning in a completed bounty first, leaving an
@@ -46,6 +47,12 @@
   started in. See undead_bounty.lic for those details.
 
   changelog:
+    1.10
+      - `;bounty_chooser gem`: for rests where hunting tasks can't be worked (;reimshot, 11/29).
+        Finished tasks are turned in as usual; a task you already hold is left alone, whatever it
+        is. With none, it asks the taskmaster, keeps a gem order (follows it to the dealer) and
+        removes anything else. It never redeems a Bounty Boost, but uses one that's already
+        active to ask for a gem task. On cooldown it doesn't walk anywhere.
     1.9
       - `undead` as a list entry (or `undead: true` in the yaml) keeps ANY undead creature on kill
         and dangerous-creature tasks, judged the way undead_bounty does (gameobj-data type, with the
@@ -1042,6 +1049,47 @@ module BountyChooser
     return_to_room(start_room)
   end
 
+  # `;bounty_chooser gem` (1.10, see the changelog): a gem order or nothing. Whatever you
+  # already hold stays; a Bounty Boost is used only if one is already running.
+  def self.run_gems(gem_towns)
+    @bounty_history = []
+    @eligible_in_minutes = nil
+    start_room = Room.current.id
+    rules = Rules.new([], [], gem_towns, [], false)
+
+    return if handle_existing_bounty(rules) == :already_matching
+
+    task = refresh_bounty_status
+    unless task
+      respond "BountyChooser: couldn't read your bounty, so leaving it alone."
+      return
+    end
+
+    if task.type == :gem_assignment
+      return respond("BountyChooser: you have a gem order waiting in #{task.town}, not a town you take them from; leaving it.") unless gem_town_allowed?(task.town, gem_towns)
+    elsif task.any?
+      return respond("BountyChooser: you're holding a #{task.type} task, so leaving it (gem mode never removes one).")
+    elsif (wait = minutes_until_eligible(checkbounty))
+      return respond("BountyChooser: the next task is about #{wait} minutes off.")
+    else
+      go_to_advguild   # the free ask doesn't walk there by itself
+      task = Effects::Buffs.active?('Bounty Boost') ? ask_master_for_bounty('gem') : ask_master_for_free_bounty
+      unless task.type == :gem_assignment && gem_town_allowed?(task.town, gem_towns)
+        record_bounty(creature: nil, number: nil, type: task.type, location: task.town, verdict: 'not a wanted gem order - removed')
+        respond "BountyChooser: offered a #{task.type}, not a gem order you take: removing it."
+        ask_master_for_removal
+        return
+      end
+    end
+
+    order = ask_dealer_for_bounty(task)
+    record_bounty(creature: nil, number: task_number(order), type: order.type, location: order.town, verdict: 'ALLOWED - stopped here')
+    respond "BountyChooser: #{describe_task(order)} - keeping it."
+  ensure
+    print_bounty_history
+    return_to_room(start_room)
+  end
+
   def self.return_to_room(room_id)
     return if room_id.nil? || Room.current.id == room_id
 
@@ -1058,6 +1106,7 @@ module BountyChooser
     respond "    ;#{n} kill darkwoode, greater orc, werebear --kill-areas=Upper Trollfang"
     respond "    ;#{n} kill undead                 (any undead kill / dangerous-creature task, plus gem orders)"
     respond "    ;#{n} dangerous frost giant"
+    respond "    ;#{n} gem             - gem orders only; a task you already hold is left alone"
     respond "    ;#{n} deliver         - only hand a rescue child who is in the room to the guard (echild)"
     respond "    ;#{n} deliver stay    - same, but don't walk back to the room you started in afterwards"
     respond "    ;#{n}                 - no arguments: everything comes from data/GSIV/<char>/bounty_chooser.yaml"
@@ -1121,6 +1170,15 @@ end
 
 if script.vars[1].to_s.strip =~ /^deliver$/i
   BountyChooser.deliver_only(stay: script.vars[2].to_s.strip =~ /\Astay\z/i ? true : false)
+  exit
+end
+
+# `;bounty_chooser gem`: no creature list; only `gem_towns:` from the yaml applies.
+if script.vars[1].to_s.strip =~ /\Agems?\z/i
+  require 'yaml'
+  saved = (YAML.load_file(File.join(DATA_DIR, XMLData.game, Char.name, 'bounty_chooser.yaml'), permitted_classes: [Symbol]) rescue nil)
+  towns = saved.is_a?(Hash) ? Array(saved['gem_towns'] || saved[:gem_towns]) : []
+  BountyChooser.run_gems(towns.map { |t| t.to_s.strip.downcase }.reject(&:empty?))
   exit
 end
 

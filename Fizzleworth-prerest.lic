@@ -3,7 +3,8 @@
 module FizzleworthPrerest
 
 # `;Fizzleworth-prerest reim` (;reimshot's rests at the Icemule inn, on the Reim quest clock):
-# everything but the bounty chooser and the shopping.
+# no shopping, and the bounty chooser only looks for a gem order (nothing in Reim counts toward a
+# kill task, and a task you already hold is left alone).
 reim = Script.current.vars[1].to_s.downcase == "reim"
 
 # First, get off any unmapped room (go2 "current room not found"): see unlost.lic.
@@ -41,7 +42,7 @@ Script.run("Fizzleworth-rest")
 # (the two minotaurs.yaml attacks, so no lesser minotaur), or a gem order from any town, and
 # reroll everything else. Herb, skin and escort tasks are never kept. The undead list was
 # `kill undead`. Remove this line to manage bounties by hand again.
-Script.run("bounty_chooser", "kill minotaur warrior, minotaur magus") unless reim
+Script.run("bounty_chooser", reim ? "gem" : "kill minotaur warrior, minotaur magus")
 Script.run("buyitems") unless reim
 Script.run("ewaggle")
 Script.run("timequit")
