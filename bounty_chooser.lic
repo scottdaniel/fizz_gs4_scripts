@@ -1069,8 +1069,9 @@ module BountyChooser
       return respond("BountyChooser: you have a gem order waiting in #{task.town}, not a town you take them from; leaving it.") unless gem_town_allowed?(task.town, gem_towns)
     elsif task.any?
       return respond("BountyChooser: you're holding a #{task.type} task, so leaving it (gem mode never removes one).")
-    elsif (wait = minutes_until_eligible(checkbounty))
-      return respond("BountyChooser: the next task is about #{wait} minutes off.")
+    # the cooldown is only in what BOUNTY prints, not in checkbounty (11/29 it walked to the guild to hear it)
+    elsif (wait = minutes_until_eligible(dothistimeout('bounty', 5, /eligible for new task assignment/)))
+      return respond("BountyChooser: the next task is about #{wait} minute(s) off.")
     else
       go_to_advguild   # the free ask doesn't walk there by itself
       task = Effects::Buffs.active?('Bounty Boost') ? ask_master_for_bounty('gem') : ask_master_for_free_bounty
