@@ -44,7 +44,7 @@
 
   TASKS. Kept: the 35-creature task and the rare-denizen-in-the-Village task. Abandoned
   (REIM TASK ABANDON): the Emperor's, and a rare-denizen task for any other area. A finished one
-  is turned in at the next rest. A new one can only be taken two hours after the last.
+  is turned in as the next rest starts. A new one can only be taken two hours after the last.
   REIM TASK ABANDON's reply has not been seen yet, so it is echoed.
 
   SYMBOLS. Courage, Protection and Supremacy stay up all through the hunt (Scott 11/29): the
@@ -58,6 +58,18 @@
   in with you while it is hunting; fall in while it is only walking (11/29, on the way to the inn:
   it did the rest chores in the pit and this stopped) and it is stopped here instead: fight, climb,
   walk to the inn, run the rest chores. The same on this script's own walks, or if started in one.
+
+  The wiki's "if a bow is pointed at your head... DUCK" has no message listed, so any ethereal
+  bow line ending "your head!" is ducked (wording unseen). Traps are answered while hunting, on
+  bigshot's walks and on this script's own.
+
+  CHESTS (Scott 11/29, who expects traps): at most ONE per rest, and only once you are fried, just
+  before bigshot goes home to rest and heal. This notes where it last saw a "large glowing chest";
+  Fizzleworth-attack-reim, as its fight ends with your mind at the profile's fried value, searches
+  one here or walks to that room for it (see fried_chest there). Never while hunting otherwise.
+  `nochest`: none at all. A "chest" is any room object that is a chest, trunk, box, strongbox or
+  coffer, bar the alms box that always stands in one room (Scott's 11/29 SEARCH TRUNK: "You
+  tentatively open the runic trunk.", creatures rushed in, it vanished).
 
   THE PROFILE is bigshot_profiles/reimshot.yaml, made from your loaded profile the first
   time and left alone after that, so change it with ;bigshot profile load reimshot and
@@ -74,6 +86,7 @@
           ;reimshot repeat     quest after quest while the Tutelage lasts
           ;reimshot noorb      never spend an orb charge
           ;reimshot notask     leave the bounty board and your task alone
+          ;reimshot nochest    never search a chest
           ;reimshot status     quest time, premium entry and task; change nothing
   Stop:   ;kill reimshot       (a bigshot already running carries on by itself)
   Don't run it with ;fizzreim or ;treim.
@@ -157,9 +170,22 @@ module ReimShot
   def self.in_reim?;   title =~ /Reim (?:Settlement|Castle)|Pitfall Trap/i ? true : false; end
   def self.in_village?; title =~ /Reim Settlement, (?:Village|Alchemist|Tavern|Inn|General Store|Weapon Shop|Armor Shop)/i ? true : false; end
 
+  # go2, answering any trap on the way
+  def self.walk(id)
+    @dodges.clear
+    Script.start("go2", "#{id} --disable-confirm")
+    deadline = Time.now + 5
+    sleep 0.1 until Script.running?("go2") || room_id == id || Time.now > deadline
+    while Script.running?("go2")
+      dodge_traps
+      sleep 0.1
+    end
+    dodge_traps
+  end
+
   def self.go2(id)
     2.times do
-      Script.run("go2", "#{id} --disable-confirm") unless room_id == id
+      walk(id) unless room_id == id
       break unless in_pit?
       escape_pit
     end
@@ -199,6 +225,7 @@ module ReimShot
 
   def self.shut_down
     DownstreamHook.remove("reimshot_traps")
+    $reimshot_chest = nil
     UserVars.op = @previous_op if @previous_op
   end
 
@@ -208,6 +235,7 @@ module ReimShot
   def self.note_line(line)
     return unless line.include?("ethereal")
     text = line.gsub(/<[^>]*>/, "").sub(/\A(?:\s|&gt;|>)+/, "")
+    return @dodges << "duck" if text =~ /\AAn ethereal bow [^"]*\byour head!/
     traps.each { |warning, dodge| @dodges << dodge if text.start_with?(warning) }
   end
 
@@ -262,6 +290,25 @@ module ReimShot
     return if Time.now - @pit_clear_since < 3
     climb_rope
     @pit_clear_since = nil
+  end
+
+  # --- chests -------------------------------------------------------------------
+
+  # Anything chest-like by its noun, so a variant not met yet counts too (Lich's own "box" type is
+  # for town lockboxes and misses most of Reim's). The alms box is furniture: one room, every time.
+  def self.chest?(thing)
+    !!(thing && thing.noun.to_s =~ /\A(?:chest|trunk|box|strongbox|coffer)\z/i && thing.name.to_s !~ /alms box|tree trunk/i)
+  end
+
+  # Only remembers where one is: the single search, when fried, is Fizzleworth-attack-reim's.
+  def self.note_chest
+    return unless in_village?
+    here = Array(GameObj.loot).any? { |o| chest?(o) }
+    if here
+      $reimshot_chest_room = room_id
+    elsif $reimshot_chest_room == room_id
+      $reimshot_chest_room = nil
+    end
   end
 
   # --- REIM INFO ------------------------------------------------------------------
@@ -408,10 +455,14 @@ module ReimShot
   end
 
   # In the inn, until rested and go4invoker is out of the way. false if the quest runs out first.
+  # A finished task is turned in first, so its experience absorbs during the rest (Scott 11/29).
   # Takes you there once, never again: if you walk off (@away) it waits for you to come back.
   def self.rest(mind = nil)
     sleep 1 while $go4invoker_away
-    walk_to(rest_room, "the inn") unless @away
+    unless @away
+      hand_in
+      walk_to(rest_room, "the inn")
+    end
     checked = Time.now
     loop do
       stop("you're dead.") if checkdead
@@ -548,6 +599,8 @@ module ReimShot
     say "hunting the Village with ;bigshot single."
     @dodges.clear
     @pit_clear_since = nil
+    $reimshot_chest_room = nil
+    $reimshot_chest = arg?("nochest") ? nil : :ready   # one search this hunt, when fried
     Script.start("bigshot", "single")
     deadline = Time.now + 10
     sleep 0.1 until Script.running?("bigshot") || Time.now > deadline
@@ -569,6 +622,7 @@ module ReimShot
         break
       end
       climb_out_of_pit
+      note_chest if hunting && !called
       if hunting && !called
         if !in_reim?
           called = true

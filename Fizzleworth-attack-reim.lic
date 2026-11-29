@@ -452,6 +452,64 @@ module FizzReimAttack
     echo "loot: #{e.class} #{e.message}"
   end
 
+  # --- one chest when fried -------------------------------------------------------
+  # Scott 11/29: "when I get to fried, you can search ONE chest before going to rest / heal (since
+  # it will likely be a trap and i'll get damaged or die)". ;reimshot arms it for each hunt
+  # ($reimshot_chest = :ready) and notes where it saw one ($reimshot_chest_room). It runs inside
+  # this launch, so bigshot is waiting for us and goes to rest straight after.
+  def self.fried?
+    op = (UserVars.op rescue nil)
+    at = op.is_a?(Hash) && op["fried"].to_s =~ /\A\d+\z/ ? op["fried"].to_i : 100
+    percentmind >= at
+  end
+
+  def self.fit_to_search?
+    XMLData.room_title.to_s =~ /Reim Settlement/i && hostiles.empty? && !checkdead && checkstanding && !checkbleeding &&
+      hp_pct > 80 && !$bigshot_should_rest && !$bigshot_flee ? true : false
+  end
+
+  # anything chest-like by its noun, bar the alms box (;reimshot's chest? is the same rule)
+  def self.chest_here
+    Array(GameObj.loot).find { |o| o && o.noun.to_s =~ /\A(?:chest|trunk|box|strongbox|coffer)\z/i && o.name.to_s !~ /alms box|tree trunk/i }
+  end
+
+  def self.fried_chest
+    return unless bigshot_hunt? && $reimshot_chest == :ready && fried? && fit_to_search?
+    box = chest_here
+    there = $reimshot_chest_room
+    if box.nil? && there && (Room.current&.id).to_i != there
+      echo "fried: one chest before resting -- walking to the one seen in room #{there}."
+      Script.run("go2", "#{there} --disable-confirm")
+      return unless fit_to_search?               # something is there, or got us on the way: leave it
+      box = chest_here
+    end
+    return unless box
+    $reimshot_chest = :done                      # one try, whatever comes of it
+    held = [GameObj.right_hand.id, GameObj.left_hand.id]
+    waitrt?
+    reply = dothistimeout("search ##{box.id}", 6,
+      /tentatively open|vanishes|dirt|scrip|energy|reputation|Roundtime|You search|What were you|can't|cannot/i).to_s
+    echo "fried: searched one #{box.name}, now resting: #{reply.strip.empty? ? 'no answer' : reply.strip[0, 140]}"
+    sleep 1.5
+    waited = Time.now.to_f
+    sleep 0.5 while checkstunned && !checkdead && Time.now.to_f - waited < 30
+    return if checkdead || checkstunned
+    waitrt?
+    fput "stand" unless checkstanding
+    stow_finds(held)
+  end
+
+  # something new in a hand, or a clump of dirt on the ground
+  def self.stow_finds(held)
+    finds = [GameObj.right_hand, GameObj.left_hand].select { |h| h.id && !held.include?(h.id) }
+    finds += Array(GameObj.loot).select { |o| o && o.name.to_s =~ /clump of [\w' -]*(?:dirt|earth|soil)|dirt clump/i }
+    finds.uniq(&:id).each do |item|
+      echo "the chest left #{item.name}: stowing it."
+      waitrt?
+      fput "stow ##{item.id}"
+    end
+  end
+
   def self.run
     @boss      = {}
     @refilled  = {}
@@ -502,6 +560,7 @@ module FizzReimAttack
       quick = took < 1.0 ? quick + 1 : 0
       sleep(quick >= 3 ? 3 : 0.4)
     end
+    fried_chest
   end
 end
 
