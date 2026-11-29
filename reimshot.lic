@@ -21,10 +21,24 @@
        logic boost, and skips bounty_chooser and buyitems). Then back to 1.
 
   THE QUEST CLOCK. A Reim quest lasts two real hours, resting included. bigshot is called home
-  with 3 minutes left, no hunt starts with under 8, and then a finished task is handed in and the
-  script stops in the inn. A running quest is re-entered free. A new one takes the free daily
-  entry, or one orb charge from your boot if that is used up (never with `noorb`). At most one new
-  quest per ;reimshot.
+  with 3 minutes left, no hunt starts with under 8, and then a finished task is handed in. A
+  running quest is re-entered free.
+
+  YOUR OWN ERRANDS. A rest takes you to the inn ONCE. Walk off during it (the Adventurer's Guild,
+  say) and you're left alone, quest over or not; the next trip starts when you're rested AND back
+  (Scott 11/29: it kept marching him back).
+
+  ONE QUEST, unless you ask for more: when it is over the script stops in the inn. A new quest
+  takes the free daily entry when it's ready, else ONE ORB CHARGE from your boot (`noorb`: never).
+
+  REPEAT (`;reimshot repeat`, Scott 11/29; off by default because orb charges cost real money, and
+  not remembered between runs). When a quest is over it rests at the inn until your mind is EMPTY
+  and mana full, and starts the next one, the same rest applying to a first quest it starts. It
+  goes on until you stop it, the orb won't take, or something below stops it: AN ORB CHARGE PER
+  QUEST once the free entry is used (`repeat noorb` stops there instead).
+
+  THE ORB. RUB MY ORB wipes a running quest's progress, so REIM INFO is read again before
+  spending a charge, and none is spent within 100 minutes of this script starting a quest.
 
   TASKS. Kept: the 35-creature task and the rare-denizen-in-the-Village task. Abandoned
   (REIM TASK ABANDON): the Emperor's, and a rare-denizen task for any other area. A finished one
@@ -52,7 +66,8 @@
   Stops, saying why (Discord through deadexit), if you die, it can't walk where it needs to,
   bigshot ends anywhere but the inn, or 3 bigshot runs never get to hunting.
 
-  Usage:  ;reimshot            go
+  Usage:  ;reimshot            one quest
+          ;reimshot repeat     quest after quest, until stopped
           ;reimshot noorb      never spend an orb charge
           ;reimshot notask     leave the bounty board and your task alone
           ;reimshot status     quest time, premium entry and task; change nothing
@@ -75,6 +90,8 @@ module ReimShot
   def self.invoker_hold_seconds; 12 * 60; end
   def self.quest_check_seconds; 60; end
   def self.max_empty_hunts; 3; end
+  def self.new_quest_mind;  0;  end    # rest until this before starting a new quest
+  def self.quest_gap_minutes; 100; end # no orb charge within this long of starting a quest
   def self.symbols; { 9805 => "symbol of courage", 9806 => "symbol of protection", 9816 => "symbol of supremacy" }; end
 
   # treim's TRAP_RESPONSES, plus the chain it lacks (gswiki.play.net/Reim)
@@ -334,10 +351,14 @@ module ReimShot
 
   # --- resting, go4invoker ----------------------------------------------------------
 
-  # What bigshot's own rest would still be waiting for ([key, words]), or nil.
-  def self.waiting_for
-    mind = number("rest_till_exp", 50)
-    return [:mind, "your mind to drop to #{mind}% (now #{percentmind}%)"] if percentmind > mind
+  # What bigshot's own rest would still be waiting for ([key, words]), or nil. `mind` overrides
+  # the profile's rest-till mind.
+  def self.waiting_for(mind = nil)
+    mind ||= number("rest_till_exp", 50)
+    if percentmind > mind
+      goal = mind.zero? ? "your mind to be empty" : "your mind to drop to #{mind}%"
+      return [:mind, "#{goal} (now #{percentmind}%)"]
+    end
     mana = number("rest_till_mana", 100)
     return [:mana, "mana to reach #{mana}% (now #{Char.percent_mana}%)"] if Char.percent_mana < mana
     spirit = number("rest_till_spirit", 0)
@@ -352,17 +373,22 @@ module ReimShot
   end
 
   # In the inn, until rested and go4invoker is out of the way. false if the quest runs out first.
-  def self.rest
+  # Takes you there once, never again: if you walk off (@away) it waits for you to come back.
+  def self.rest(mind = nil)
+    sleep 1 while $go4invoker_away
+    walk_to(rest_room, "the inn") unless @away
     checked = Time.now
     loop do
       stop("you're dead.") if checkdead
-      walk_to(rest_room, "the inn") unless $go4invoker_away
-      waiting = waiting_for
-      return true unless waiting || invoker_busy?
+      waiting = waiting_for(mind)
+      @away = !$go4invoker_away && room_id != rest_room
+      return true unless waiting || invoker_busy? || @away
       if waiting
         say_once(waiting[0], "resting: waiting for #{waiting[1]}.")
-      else
+      elsif invoker_busy?
         say_once(:invoker, "rested: waiting here for go4invoker.")
+      else
+        say_once(:away, "rested, but you've left the inn: the next trip starts when you're back (;go2 #{rest_room}).")
       end
       if @entered && Time.now - checked >= quest_check_seconds
         checked = Time.now
@@ -444,7 +470,22 @@ module ReimShot
       say "the free daily entry is used up and you said 'noorb': not spending a charge."
       return false
     end
+    since = @quest_started_at && ((Time.now - @quest_started_at) / 60).floor
+    if since && since < quest_gap_minutes
+      say "!! a quest was started only #{since} minutes ago: not spending another charge."
+      return false
+    end
     walk_to(approach_room, "the chains")
+    # RUB MY ORB wipes a running quest's progress: never on one reading, never blind
+    again = reim_info
+    unless again
+      say "REIM INFO didn't answer: not spending a charge blind."
+      return false
+    end
+    if again[:time_left]
+      say "a quest is still running after all: going back in without the orb."
+      return climb == :in
+    end
     return false unless use_orb
     climb == :in
   end
@@ -516,21 +557,54 @@ module ReimShot
 
   # --- main -----------------------------------------------------------------------
 
+  # Stop for good: a finished task handed in, and home.
   def self.finish(why)
-    say "#{why}."
-    hand_in
-    walk_to(rest_room, "the inn")
-    say "done#{@summary ? " (last count: #{@summary})" : ''}."
+    wrap_up(why)
+    say "done#{last_count}."
     :done
   end
 
+  def self.repeat?; arg?("repeat"); end
+
+  # A quest is over (or too nearly over to hunt). With `repeat`, the next trip round rests until
+  # the mind is empty and starts another.
+  def self.end_quest(why)
+    return finish(why) unless repeat?
+    wrap_up(why)
+    say "done with that quest#{last_count}. Resting until your mind is empty, then the next one."
+    wait_out_quest
+    @entered = false
+    @summary = nil
+    @said = nil
+    :again
+  end
+
+  def self.wrap_up(why)
+    say "#{why}."
+    return say("you're away from the inn, so you stay where you are; a finished task waits for the board.") if @away
+    hand_in
+    walk_to(rest_room, "the inn")
+  end
+
+  def self.last_count; @summary ? " (last count: #{@summary})" : ""; end
+
+  # A quest left with a few minutes on it has to run out before the next can start.
+  def self.wait_out_quest
+    while (left = minutes_left(info!))
+      stop("you're dead.") if checkdead
+      say_once(:run_out, "waiting for this quest's last #{left} minutes to run out.")
+      sleep quest_check_seconds
+    end
+  end
+
   # One trip: rest, prepare, board, climb in, hunt. :done when there is nothing left to do.
+  # With `repeat` and no quest running, the rest goes until the mind is empty.
   def self.step
     stop("you're dead.") if checkdead
     sleep 1 while $go4invoker_away
     info = info!
     left = minutes_left(info)
-    return finish("the quest is over") if @entered && left.nil?
+    return end_quest("the quest is over") if @entered && left.nil?
 
     # started (or restarted) while standing in the Village: hunt from here, no spell-up outside the inn
     if in_village? && left && left > leave_minutes
@@ -539,21 +613,24 @@ module ReimShot
       return :again
     end
 
-    return finish("only #{left} minutes of quest left") if left && left < start_minutes
-    if left.nil? && premium_state(info) == :cooldown && arg?("noorb")
+    return end_quest("only #{left} minutes of quest left") if left && left < start_minutes
+    new_quest = left.nil?
+    if new_quest && premium_state(info) == :cooldown && arg?("noorb")
       return finish("no quest running, the free daily entry is used and you said 'noorb'")
     end
-    @entered ||= !left.nil?
+    @entered ||= !new_quest
 
     @said = nil
-    return finish("the quest ran out while resting") unless rest
+    return end_quest("the quest ran out while resting") unless rest(new_quest && repeat? ? new_quest_mind : nil)
     prepare
     board
     info = info! # resting and walking take time
     left = minutes_left(info)
-    return finish("the quest is over") if @entered && left.nil?
-    return finish("only #{left} minutes of quest left") if left && left < start_minutes
+    return end_quest("the quest is over") if @entered && left.nil?
+    return end_quest("only #{left} minutes of quest left") if left && left < start_minutes
+    starting = left.nil?
     stop("couldn't get into Reim.") unless enter(info)
+    @quest_started_at = Time.now if starting
     @entered = true
     hunt
     :again
@@ -589,6 +666,8 @@ module ReimShot
     @empty_hunts = 0
     @summary = nil
     @previous_op = nil
+    @quest_started_at = nil
+    @away = false
     @dodges = []
     return status if arg?("status")
 
@@ -602,7 +681,8 @@ module ReimShot
       ReimShot.note_line(line)
       line
     })
-    say "the Village of Reim until the quest runs out. ;kill reimshot to stop."
+    plan = repeat? ? "one quest after another#{arg?('noorb') ? '' : ' (an orb charge each once the free entry is used)'}" : "one quest"
+    say "the Village of Reim, #{plan}. ;kill reimshot to stop."
     nil until step == :done
   end
 end
