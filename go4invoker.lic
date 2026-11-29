@@ -337,26 +337,45 @@ module Go4Invoker
     say "!! go2 to #{target} didn't finish in #{go_limit}s (#{e.class}) -- stopped it."
   end
 
-  # The FWI trinket name has to pick out ONE item in the inventory. go2 and eloot look it up
-  # with GameObj[name]: a single word matches the first item with that noun, a longer name
-  # matches the end of the item's name. Picko's setting was "amulet" while he wears a ruby
-  # amulet and a memorial candle amulet, so go2 turned the wrong one. Returns nil when it is
-  # fine, otherwise a sentence saying what is wrong.
+  # The FWI trinket name has to pick out ONE item in the inventory, and the one go2 will turn.
+  # go2 and eloot look it up with GameObj[name] (see trinket_hits). Picko's setting was "amulet"
+  # while he wears a ruby amulet and a memorial candle amulet, so go2 turned the wrong one.
+  # Returns nil when it is fine, otherwise a sentence saying what is wrong.
   def trinket_problem
     name = fwi_trinket
-    esc = Regexp.escape(name)
-    hits = Array(GameObj.inv).select do |o|
-      if name.split(' ').length == 1 then o.noun.to_s == name
-      else o.name.to_s == name || o.name.to_s =~ /\b#{esc}\z/i
-      end
-    end
+    hits = trinket_hits(name)
     return "no worn or carried item matches the FWI trinket #{name.inspect}." if hits.empty?
-    return nil if hits.length == 1
 
-    "the FWI trinket #{name.inspect} matches #{hits.length} items (#{hits.map(&:name).join('; ')}) so go2 may turn " \
-    "the wrong one. Use a longer name: ;go2 --fwi-trinket=<more of the item's name>"
+    if hits.length > 1
+      return "the FWI trinket #{name.inspect} matches #{hits.length} items (#{hits.map(&:name).join('; ')}) so go2 " \
+             "may turn the wrong one. Use a longer name: ;go2 --fwi-trinket=<more of the item's name>"
+    end
+
+    used = GameObj[name]
+    return nil if used.nil? || used.id == hits.first.id
+
+    "go2 would use #{used.name.inspect} for the FWI trinket #{name.inspect}, not the #{hits.first.name.inspect} " \
+    "you have on. Use a longer name: ;go2 --fwi-trinket=<more of the item's name>"
   rescue StandardError
     nil
+  end
+
+  # The inventory items GameObj[name] could mean, matched the way Lich does it. One word is a
+  # noun. A longer name is tried as the whole name, then as the end of a name, then with other
+  # words allowed after the first one ("onyx pendant" finds "enameled onyx night sky pendant");
+  # the first of those that matches anything decides. 11/27-28: only the first two were tried
+  # here, so Fizzleworth's trips to all six visits were refused with the pendant around his neck.
+  def trinket_hits(name)
+    inv = Array(GameObj.inv)
+    return inv.select { |o| o.noun.to_s == name } if name.split(' ').length == 1
+
+    suffix = /\b#{Regexp.escape(name)}$/i
+    spread = /\b#{Regexp.escape(name).sub(' ', ' .*')}$/i
+    [->(o) { o.name == name }, ->(o) { o.name =~ suffix }, ->(o) { o.name =~ spread }].each do |match|
+      hits = inv.select(&match)
+      return hits unless hits.empty?
+    end
+    []
   end
 
   # ---- bigshot --------------------------------------------------------------------
