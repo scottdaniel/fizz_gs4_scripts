@@ -31,6 +31,15 @@
 #                                hazards (11.04, see hazard?): never cast at, walked away
 #                                from.
 #   * anything unrecognised    -> Web (118), same as -base.
+#   * IN REIM (11/29)          -> no Web at all: the creatures go berserk and tear out of it (24 of 87
+#                                webs that day). Grasp of the Grave (709) is the disable. NEVER recast
+#                                just because something is still standing (Scott 11/29): one cast opens on
+#                                a creature no Grasp has reached, and none goes out while the arms are
+#                                still going; once they are gone it is recast for creatures already
+#                                reached only when swarmed (ult_grasp_at, 3+). See grasp_disable? /
+#                                arms_active?. The round there is 709 -> 710 -> 706, ONCE
+#                                per creature: one that outlives its Maelstrom is finished with Mana
+#                                Disruption (702, 2 mana), a few casts a pass (see land_disruption).
 #
 # CROWD CONTROL (2026-10-05): the disable above isn't just for the active target.
 # Each pass -- and during the DoT hold -- every OTHER hostile in the room gets
@@ -241,20 +250,46 @@ end
 # "Your spell is ready" -> `cast` said "You don't have a spell prepared!").
 CAST_DONE = /Cast Roundtime \d+ Sec|Roundtime: \d+ sec|can't think clearly enough to prepare|don't have a spell prepared|^Wait \d+ sec|You can't cast|You have no/i unless defined?(CAST_DONE)
 
+# "Wait 1 sec." / "...wait 2 seconds.": the command went in a moment before the roundtime ran
+# out (the clock Lich waits on is only good to the second), so nothing was cast. @return the
+# seconds asked for, or nil.
+def not_yet(line)
+  line.to_s[/\A\s*(?:\.\.\.\s*)?wait (\d+) sec/i, 1]
+end
+
+def still_waiting?(text)
+  text.to_s.split("\n").any? { |l| not_yet(l) }
+end
+
+def cast_attempts
+  3
+end
+
+# A refused-too-early cast is waited out and sent again (11/29: 25 Tethers lost that way in one
+# afternoon). The block, if any, says whether it is still wanted after the wait.
 def cast_collect(cmd, timeout = 6)
   lines = []
-  drain_lines
-  put cmd
-  deadline = Time.now.to_f + timeout
-  loop do
-    line = get?
-    if line.nil?
-      sleep 0.1
-    else
-      lines << line
-      break if line =~ CAST_DONE
+  cast_attempts.times do
+    lines = []
+    wait = nil
+    drain_lines
+    put cmd
+    deadline = Time.now.to_f + timeout
+    loop do
+      line = get?
+      if line.nil?
+        sleep 0.1
+      else
+        lines << line
+        break if (wait = not_yet(line)) || line =~ CAST_DONE
+      end
+      break if Time.now.to_f >= deadline
     end
-    break if Time.now.to_f >= deadline
+    break unless wait
+    sleep wait.to_i
+    waitrt?
+    waitcastrt?
+    break if block_given? && !yield
   end
   lines.join("\n")
 end
@@ -396,12 +431,12 @@ def land_maelstrom(foe)
   return false unless text =~ /Your spell is ready/i
   return false if target_dead?(foe)
   return false if checkmana < SPELL_MAELSTROM_MANA
-  text = cast_collect("cast ##{foe.id}")
+  text = cast_collect("cast ##{foe.id}") { !target_dead?(foe) }
   waitcastrt?
   waitrt?
   # `cast` with nothing prepared ("You don't have a spell prepared!") or a
   # refused cast is NOT a landed Maelstrom -- don't go on to tether as if it was.
-  return false if text =~ /don't have a spell prepared|^Wait \d+ sec|can't think clearly/i
+  return false if still_waiting?(text) || text =~ /don't have a spell prepared|can't think clearly/i
   true
 end
 
@@ -412,8 +447,8 @@ def land_tether(foe)
   return if checkmana < SPELL_TETHER_MANA
   waitcastrt?
   waitrt?
-  cast_collect("incant 706")
-  $ult_tethered_id = foe.id.to_i
+  text = cast_collect("incant 706") { !target_dead?(foe) }
+  $ult_tethered_id = foe.id.to_i unless still_waiting?(text)
   waitcastrt?
   waitrt?
 end
@@ -567,9 +602,12 @@ def cast_grasp
     cant_cast_heal
     return
   end
+  return false if still_waiting?(text)
   $ult_grasp_at = Time.now.to_f
+  $ult_grasp_room = (Room.current&.id).to_i
   waitcastrt?
   waitrt?
+  true
 end
 
 SPELL_GRASP_MANA = (Spell[709].mana_cost.to_i.positive? ? Spell[709].mana_cost.to_i : 9) unless defined?(SPELL_GRASP_MANA)
@@ -649,6 +687,69 @@ rescue StandardError => e
   false
 end
 
+# --- Reim: Grasp instead of Web (11/29) --------------------------------------
+# Methods, not constants, so edits apply to the next launch.
+def grasp_disable?
+  XMLData.room_title.to_s =~ /Reim (?:Settlement|Castle)|Pitfall Trap/i ? true : false
+end
+
+# How long the arms go on grabbing, in seconds (11/29 Reim logs: grabs up to about +35 s, then
+# they decay). They also decay at once if you leave the room. A dispel has not been seen in a log,
+# so it is not detected.
+def grasp_lasts
+  40
+end
+
+def arms_active?
+  Time.now.to_f - $ult_grasp_at.to_f < grasp_lasts && (Room.current&.id).to_i == $ult_grasp_room.to_i
+end
+
+# One 709 reaches the whole room: remember who was there for it.
+def grasp_room
+  here = hostiles.map { |t| t.id.to_i }
+  return unless cast_grasp
+  ($ult_grasped ||= {})
+  here.each { |id| $ult_grasped[id] = true }
+end
+
+# The opener in Reim: one Grasp for a target no Grasp has reached yet, unless the arms from an
+# earlier one are still going. Dodging it doesn't earn another (crowd_control handles a swarm).
+def land_grasp(foe)
+  return if ($ult_grasped ||= {})[foe.id.to_i] || arms_active?
+  return if target_dead?(foe) || floored?(foe) || !groundable?(foe)
+  return if checkmana < SPELL_GRASP_MANA
+  grasp_room
+end
+
+def disrupt_mana
+  c = (Spell[702].mana_cost.to_i rescue 0)
+  c.positive? ? c : 2
+end
+
+def disrupt_casts_per_pass
+  3
+end
+
+# Reim (Scott 11/29): a target that outlived its one Maelstrom gets the mana-saving Mana
+# Disruption instead of another round. A few casts, then back to the caller, which looks at
+# flee / rest between passes. A frail one is still sacrificed while the essence is low.
+def land_disruption(foe)
+  disrupt_casts_per_pass.times do
+    return if target_dead?(foe) || $bigshot_flee
+    return if try_essence_harvest(foe)
+    return oom_backoff if checkmana < disrupt_mana
+    waitcastrt?
+    waitrt?
+    text = cast_collect("incant 702") { !target_dead?(foe) }
+    if text =~ CANT_CAST_WOUNDED
+      cant_cast_heal
+      return
+    end
+    waitcastrt?
+    waitrt?
+  end
+end
+
 # One crowd-control action per call (cheap to call often). `foe` is the target
 # the main flow is already handling -- skipped here.
 def crowd_control(foe, reserve = nil)
@@ -660,10 +761,11 @@ def crowd_control(foe, reserve = nil)
   $ult_cc.delete_if { |id, _| all.none? { |t| t.id.to_i == id } }   # forget the dead / gone
 
   # 1) a crowd -> Grasp, but only if it can still floor 2+ standing creatures
-  if all.size >= cc_int(:ult_grasp_at, 3) && now - $ult_grasp_at.to_f > GRASP_GAP &&
+  # (in Reim not before the last arms are gone)
+  if all.size >= cc_int(:ult_grasp_at, 3) && (grasp_disable? ? !arms_active? : now - $ult_grasp_at.to_f > GRASP_GAP) &&
      cc_ok?(SPELL_GRASP_MANA, reserve) &&
      all.count { |t| groundable?(t) && !floored?(t) } >= 2
-    cast_grasp
+    grasp_room
     return true
   end
 
@@ -678,6 +780,8 @@ def crowd_control(foe, reserve = nil)
       cast_at(703, t.id)
       rec[:silenced_at] = now
       return true
+    elsif grasp_disable?
+      next                             # Reim: nothing creature by creature; the swarm Grasp above is it
     else
       next if rec[:webbed]
       next unless cc_ok?(SPELL_WEB_MANA, reserve)
@@ -699,6 +803,9 @@ $ult_reanim_done = false unless defined?($ult_reanim_done)
 $ult_essence_run = false unless defined?($ult_essence_run)   # one fizzsac grind per hunt
 $ult_cc          = {}    unless defined?($ult_cc)               # crowd-control bookkeeping per creature id
 $ult_grasp_at    = 0.0   unless defined?($ult_grasp_at)
+$ult_grasped     = {}    unless defined?($ult_grasped)          # creature ids a Grasp has already reached
+$ult_grasp_room  = nil   unless defined?($ult_grasp_room)       # where the last Grasp's arms are
+$ult_stormed     = {}    unless defined?($ult_stormed)          # Reim: creature ids that have had their Maelstrom
 
 foe = GameObj.targets.find { |t| t.id.to_i == XMLData.current_target_id.to_i } if XMLData.current_target_id
 foe ||= GameObj.targets.find { |t| t.status.to_s !~ /dead|gone/ && t.name !~ /animated/ }
@@ -779,8 +886,16 @@ end
 crowd_control(foe)
 exit if target_dead?(foe)
 
+# Reim: it has had its Maelstrom and lived -> Mana Disruption until it drops.
+if grasp_disable? && $ult_stormed[foe.id.to_i]
+  land_disruption(foe)
+  exit
+end
+
 # Creature-specific disable.
-if vereri?(foe)
+if grasp_disable?
+  caster?(foe) ? land_corrupt(foe) : land_grasp(foe)
+elsif vereri?(foe)
   land_web(foe)
 elsif caster?(foe)
   land_corrupt(foe)
@@ -795,6 +910,7 @@ land_blood_burst(foe) if blood_burst_target?(foe) && !target_dead?(foe)
 got_dot = false
 unless target_dead?(foe)
   got_dot = land_maelstrom(foe)
+  $ult_stormed[foe.id.to_i] = true if got_dot && grasp_disable?
   land_tether(foe) if got_dot && !target_dead?(foe)
 end
 

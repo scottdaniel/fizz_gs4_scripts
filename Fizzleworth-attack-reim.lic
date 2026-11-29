@@ -7,7 +7,7 @@
 #
 # WHY A WRAPPER AROUND ULTIMA. treim starts its custom attack script ONCE per spawned wave
 # and does not look at it again, but Fizzleworth-attack-ultima is built for bigshot, which
-# relaunches it after every pass until the target is dead: one pass is Web, 710, 706 and a
+# relaunches it after every pass until the target is dead: one pass is Grasp (709; Web until 11/29), 710, 706 and a
 # 10 s hold, then it exits. That kills the ordinary Reim wave (one ethereal villager every
 # ~35 s dies inside the 710 DoT) but not a rare spawn: the Patrol Leader took 80 s and the
 # Guard Captain 95 s by hand on 11/21, and a single pass would have left either one alive and
@@ -20,7 +20,7 @@
 # instead gives the launch up whenever bigshot should be resting (told to, bleeding, health 70% or less, or a
 # casting wound), because bigshot only looks between launches.
 #
-# Everything else -- the Web/Maelstrom/Tether finish, crowd control on a crowd, the mana
+# Everything else -- the Grasp/Maelstrom/Tether finish, crowd control on a crowd, the mana
 # gating and recovery (demon mana, sacrifice mana, Symbol of Mana), the out-of-mana back-off --
 # is ultima's, untouched, so a fix there applies here. Nothing in ultima's Den/Rift
 # special cases (inciters, the Rift hazards, the minotaurs, the one-shot animate) can match a
@@ -34,14 +34,14 @@
 # Disruption (702, 2 mana) alternately, which keeps the mana bill down (by hand on 11/21 the Guard Captain
 # went down to about seven Pains with crits of 105 and 200, and the Foreign Dignitary to 8 Pains). The loop
 # casts at the rare one spell after another until it is dead, REIM_PAIN_MAX casts (the Curse counts) have gone
-# out at that one creature (default 16), or mana is down to the next spell plus 21 -- the cost of ultima's
-# Web, 710 and 706 -- so the finish is always affordable. If the spell whose turn it is can't be afforded
+# out at that one creature (default 16), or mana is down to the next spell plus 25 -- the cost of ultima's
+# 709, 710 and 706 -- so the finish is always affordable. If the spell whose turn it is can't be afforded
 # but the other can, the other is cast. After that, ultima takes over as for any other creature (its mana
 # recovery included). Knobs, read live:
 #   ;vars set reim_pain=off          no opener at all (default on)
 #   ;vars set reim_curse=off         skip the 715 (default on)
 #   ;vars set reim_pain_max=N        casts per rare (default 16)
-#   ;vars set reim_pain_reserve=N    mana kept back for ultima's finish (default 21)
+#   ;vars set reim_pain_reserve=N    mana kept back for ultima's finish (default 25)
 # A burst costs about 70 mana (the Curse, four Pains, four Disruptions), and ultima only tops the pool off
 # below 45, so when a rare shows up and mana is under that plus the reserve this refills first, the way
 # ultima does: the demon's stored mana (once per hunt, the same $demonmana_taken latch), `sacrifice mana`
@@ -200,21 +200,31 @@ module FizzReimAttack
     t && GameObj.targets.any? { |x| x.id.to_i == t.id.to_i && x.status.to_s !~ /dead|gone/ }
   end
 
-  # Cast `cmd` and read every line through the cast's own terminal line.
+  # Cast `cmd` and read every line through the cast's own terminal line. "Wait 1 sec." / "...wait
+  # 2 seconds." means it went in before the roundtime ran out and nothing was cast: wait it out
+  # and send it again.
   def self.cast_collect(cmd, timeout = 6, done = CAST_DONE)
     lines = []
-    nil while get?
-    put cmd
-    deadline = Time.now.to_f + timeout
-    loop do
-      line = get?
-      if line.nil?
-        sleep 0.1
-      else
-        lines << line
-        break if line =~ done
+    3.times do
+      lines = []
+      wait = nil
+      nil while get?
+      put cmd
+      deadline = Time.now.to_f + timeout
+      loop do
+        line = get?
+        if line.nil?
+          sleep 0.1
+        else
+          lines << line
+          break if (wait = line[/\A\s*(?:\.\.\.\s*)?wait (\d+) sec/i, 1]) || line =~ done
+        end
+        break if Time.now.to_f >= deadline
       end
-      break if Time.now.to_f >= deadline
+      break unless wait
+      sleep wait.to_i
+      waitrt?
+      waitcastrt?
     end
     lines.join("\n")
   end
@@ -227,7 +237,7 @@ module FizzReimAttack
     id      = boss.id.to_i
     st      = (@boss[id] ||= { casts: 0, cursed: false, turn: 0 })
     cap     = uv_int(:reim_pain_max, 16)
-    reserve = uv_int(:reim_pain_reserve, 21)
+    reserve = uv_int(:reim_pain_reserve, 25)
     while alive?(boss) && st[:casts] < cap
       break unless in_reim?
       break if checkdead || $bigshot_flee || bigshot_turn?
@@ -398,7 +408,7 @@ module FizzReimAttack
 
       spell = 711
       if uv_on?(:reim_curse) && !@sphere_cursed[tgt.id.to_i] && tgt.noun.to_s =~ /Emperor|Empress/ &&
-         checkmana >= curse_cost + 3 * pain_cost + uv_int(:reim_pain_reserve, 21)
+         checkmana >= curse_cost + 3 * pain_cost + uv_int(:reim_pain_reserve, 25)
         spell = 715
         @sphere_cursed[tgt.id.to_i] = true
       end
@@ -472,12 +482,12 @@ module FizzReimAttack
       if uv_on?(:reim_pain) && (boss = hostiles.find { |t| boss?(t) })
         @boss ||= {}
         @refilled ||= {}
-        if checkmana < burst_mana + uv_int(:reim_pain_reserve, 21) && !@refilled[boss.id.to_i]
+        if checkmana < burst_mana + uv_int(:reim_pain_reserve, 25) && !@refilled[boss.id.to_i]
           @refilled[boss.id.to_i] = true       # one try per rare
           refill_mana
         end
         st = (@boss[boss.id.to_i] ||= { casts: 0, cursed: false, turn: 0 })
-        if st[:casts] < uv_int(:reim_pain_max, 16) && checkmana >= mdis_cost + uv_int(:reim_pain_reserve, 21)
+        if st[:casts] < uv_int(:reim_pain_max, 16) && checkmana >= mdis_cost + uv_int(:reim_pain_reserve, 25)
           boss_burst(boss)
           next
         end
