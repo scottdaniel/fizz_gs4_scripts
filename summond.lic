@@ -4,7 +4,7 @@
         game: gemstone
         tags: sorcerer, demon, minor summoning, 725, runestone
     requires: Lich > 5.14.2
-     version: 0.7
+     version: 0.8
         note: Written with assistance from Claude (Anthropic).
 
   Summons a Minor Summoning (725) demon of the valence or archetype you ask for.
@@ -291,12 +291,15 @@ module Summond
     @tools.delete(item.id)
   end
 
-  # Takes a tool out of the sack by noun and returns it in hand, or nil
+  # Takes a tool out of the sack by noun and returns it in hand, or nil. Whatever newly arrives
+  # in a hand is the tool: "get my ink" can fetch an item whose noun is "inkpot" (11/29: it was
+  # left in hand, so the new ink couldn't be bought and the inkpot ended up in the cloak).
   def self.get_tool(noun)
+    held = [GameObj.right_hand.id, GameObj.left_hand.id]
     line = dothistimeout "get my #{noun} in my #{sack}", 5, /You remove|You get|You grab|You pull|Get what|What were you referring to|can't find/
     return nil unless line =~ /You remove|You get|You grab|You pull/
 
-    item = wait_for_hand { |hand| hand.noun == noun }
+    item = wait_for_hand { |hand| !held.include?(hand.id) }
     @tools << item.id if item
     item
   end
