@@ -5,7 +5,7 @@
         game: gemstone
         tags: sorcerer, scroll infusion, infuse, unlock, scroll, 714
     requires: fizzfuse.lic 2.7 (and eherbs.lic, go2.lic)
-     version: 1.1.0
+     version: 1.2.0
         note: Written with assistance from Claude (Anthropic).
 
   Runs ;fizzfuse over a whole container of scrolls, unattended.
@@ -56,8 +56,18 @@
   local bank). If it's running, go4invoker is paused until the end, so it doesn't walk you off
   with a scroll in your hand.
 
+  Infusing runs you out of mana, and fizzfuse then waits for more than refill_at (20) to come
+  back, one regen pulse about every 2 minutes (11/29 log). So when fizzfuse has been waiting
+  quietly at refill_at or less, this pauses it, uses Symbol of Mana, or SACRIFICE MANA when the
+  symbol isn't ready, and lets it go on. Symbol of Mana: off cooldown (5 minutes) and more than 3
+  deeds, the same rule as the attack scripts; it's never CONFIRMed during its recovery period.
+  SACRIFICE MANA: off cooldown and more than keep_essence (0) shadow essence; 106 mana for one
+  essence on 11/29. One that says it can't be done (no essence, can't perform the symbol) isn't
+  tried again that run. The summary says how much mana they gave.
+
   1.1.0: READs each scroll first and leaves dead ones alone. Infusing doesn't check the scroll all
   over again. A spell that's on a scroll twice (about 1 check in 10) counts twice.
+  1.2.0: Symbol of Mana and SACRIFICE MANA while fizzfuse waits for mana.
 
   Game text this relies on, all from Fizzleworth's logs:
     check         "As the runestone passes over the scroll, you sense:" then
@@ -75,10 +85,19 @@
     locked for    "  The scroll is momentarily surrounded by a bright white aura." and "The
     good          scroll glows dimly for a moment, and then grows cold."  The charges are kept.
     full          "...The mana dissipates."
+    symbol        "You call upon a special blessing from Koar."  "You feel a surge of mana flow
+                   through you."  Refusals, from Lich's spell list (not in the logs): "You must
+                   CONFIRM that you wish to use this symbol during its recovery period.", "You are
+                   already at your maximum mana level.", "You strain to perform the symbol"
+    sacrifice     "You summon the shadow essence ...  There is a flood of power as you feel 106
+                   mana surge into you!"  On cooldown: "... you are unable to summon the will to
+                   rip power from the flows of essence.  Perhaps you should wait a while longer."
+                   None left: "You are too depleted of shadow essence to corrupt and siphon the
+                   flows of essence this way."
 =end
 
 module ScrollTender
-  VERSION = '1.1.0'
+  VERSION = '1.2.0'
 
   # ---- the knobs (methods, so an edit takes effect on the next run)
   # How many ;fizzfuse unlocks in a row may unlock nothing (each one is a wave that shook
@@ -101,6 +120,17 @@ module ScrollTender
   # With less mana than this, fizzfuse is taken to be waiting for mana.
   def self.mana_wait
     60
+  end
+
+  # fizzfuse waits for more mana than this before each infusion (its wait_for_mana). At or below
+  # it, Symbol of Mana or SACRIFICE MANA tops it up.
+  def self.refill_at
+    20
+  end
+
+  # Shadow essence SACRIFICE MANA leaves alone, for the hunts.
+  def self.keep_essence
+    0
   end
 
   # Run eherbs before the next scroll when bleeding or below this percent health, and stop the
@@ -134,6 +164,15 @@ module ScrollTender
   RUNE_WORK    = /^You rummage through|Sold for [\d,]+ silvers|you draw the .+ rune on|shatters into twinkling dust/
   NO_SILVER    = /already spent what you're trying to withdraw|don't have that much|You have no account|insufficient/i
   LINKED       = /form a link with it|^You feel your link to the .+ slip/
+
+  SYMBOL_OK       = /^You call upon a special blessing from Koar\./
+  SYMBOL_SURGE    = /^You feel a surge of mana flow through you/
+  SYMBOL_LATER    = /^You must CONFIRM that you wish to use this symbol|^You are already at your maximum mana/
+  SYMBOL_CANT     = /^You strain to perform the symbol/
+  SACRIFICE_OK    = /There is a flood of power as you feel (\d+) mana surge into you/
+  SACRIFICE_LATER = /unable to summon the will to rip power from the flows of essence/
+  NO_ESSENCE      = /too depleted of shadow essence/
+  WAIT_LINE       = /^(?:\.\.\. ?w|W)ait \d+ sec/
 
   READ_START = /^On the .+ you see/
   READ_SPELL = /^\s+\((\d+)\) /
@@ -401,7 +440,7 @@ module ScrollTender
   # when it's all in, and true kills fizzfuse there (run[:called_off]); its next wave or cast is
   # 3 seconds of roundtime away.
   def self.fizzfuse(args)
-    run = { checks: [], unlocked: 0, infused: 0 }
+    run = { checks: [], unlocked: 0, infused: 0, held: [] }
     waitrt?
     waitcastrt?
     Script.current.clear
@@ -413,12 +452,15 @@ module ScrollTender
     end
 
     last = Time.now
+    heard = Time.now
     bad = 0
     exited = nil
     judged = false
     loop do
-      line = get?
+      # lines read while topping up mana first
+      line = run[:held].shift || get?
       if line
+        heard = Time.now
         case note(run, line)
         when :progress
           last = Time.now
@@ -445,6 +487,11 @@ module ScrollTender
       exited ||= Time.now unless Script.running?('fizzfuse')
       break if exited && Time.now - exited > 1.0
 
+      # waiting for mana says nothing, so 2 quiet seconds
+      if !exited && Time.now - heard > 2 && refill(run)
+        last = Time.now
+        next
+      end
       last = Time.now if Script.running?('go2') || Script.paused?('fizzfuse') || checkmana < mana_wait
       if !exited && Time.now - last > stall_limit
         run[:broke] = "nothing happened for #{stall_limit} seconds"
@@ -456,6 +503,102 @@ module ScrollTender
     sleep 1 if run[:called_off] # for the replies to what it had already sent
     return_to(started_in) unless dead?
     run
+  end
+
+  # ---------------------------------------------------------------- mana
+  # Waits for a line matching `done`; the others are kept for the fizzfuse loop to read.
+  def self.await(run, done, timeout)
+    end_time = Time.now + timeout
+    while Time.now < end_time
+      line = get?
+      if line.nil?
+        sleep 0.1
+      elsif line =~ done
+        return line
+      else
+        run[:held] << line
+      end
+    end
+    nil
+  end
+
+  # @symbol_next / @sacrifice_next: no try before then, in case Lich's cooldowns are off
+  def self.symbol_ready?
+    return false if @no_symbol || (@symbol_next && Time.now < @symbol_next)
+    return false if (Effects::Cooldowns.active?('Symbol of Mana') rescue false)
+
+    (Experience.deeds.to_i rescue 0) > 3
+  end
+
+  def self.sacrifice_ready?
+    return false if @no_essence || (@sacrifice_next && Time.now < @sacrifice_next)
+    return false if (Effects::Cooldowns.to_h.keys.any? { |key| key.to_s =~ /sacrifice\s*\(\s*mana\s*\)/i } rescue false)
+
+    (Resources.shadow_essence.to_i rescue 0) > keep_essence
+  end
+
+  # fizzfuse waiting for mana: pause it, Symbol of Mana or SACRIFICE MANA, and let it go on (after
+  # the cast roundtime, so its next infusion isn't a "Wait 3 sec."). True if mana came back.
+  def self.refill(run)
+    return false unless checkmana <= refill_at && checkmana < maxmana.to_i
+    return false unless Script.running?('fizzfuse') && !Script.paused?('fizzfuse') && !Script.running?('go2')
+    return false if checkrt.to_f.positive? || checkcastrt.to_f.positive? || stunned? || dead?
+
+    how = if symbol_ready? then :symbol elsif sacrifice_ready? then :sacrifice end
+    return false unless how
+
+    Script.pause('fizzfuse')
+    begin
+      sleep 0.3
+      # it may have gone on by itself just then
+      return false unless checkmana <= refill_at && checkrt.to_f.zero? && checkcastrt.to_f.zero?
+
+      before = checkmana
+      what = how == :symbol ? symbol_of_mana(run) : sacrifice_mana(run)
+      return false unless what
+
+      wait_for(2) { checkmana > before }
+      waitcastrt?
+      waitrt?
+      gained = [checkmana - before, 0].max
+      @mana_gained += gained
+      msg "Mana #{before}: #{what}, +#{gained}."
+      gained.positive?
+    ensure
+      Script.unpause('fizzfuse') if Script.paused?('fizzfuse')
+    end
+  end
+
+  # what it was, or nil if it didn't happen. Never CONFIRMed.
+  def self.symbol_of_mana(run)
+    put 'symbol of mana'
+    line = await(run, Regexp.union(SYMBOL_OK, SYMBOL_LATER, SYMBOL_CANT, WAIT_LINE), 5)
+    # the cooldown is 5 minutes
+    @symbol_next = Time.now + (line =~ SYMBOL_OK || line =~ SYMBOL_LATER ? 300 : 60)
+    if line =~ SYMBOL_CANT
+      @no_symbol = true
+      msg "Symbol of Mana: \"#{line.strip}\". Not trying it again."
+    end
+    return nil unless line =~ SYMBOL_OK
+
+    await(run, SYMBOL_SURGE, 2)
+    @symbols += 1
+    'Symbol of Mana'
+  end
+
+  def self.sacrifice_mana(run)
+    put 'sacrifice mana'
+    line = await(run, Regexp.union(SACRIFICE_OK, SACRIFICE_LATER, NO_ESSENCE, WAIT_LINE), 5)
+    # the cooldown is 10 minutes, less a little for each sorcerous lore rank
+    @sacrifice_next = Time.now + (line =~ SACRIFICE_LATER ? 120 : 60)
+    if line =~ NO_ESSENCE
+      @no_essence = true
+      msg 'No shadow essence left for SACRIFICE MANA.'
+    end
+    return nil unless line =~ SACRIFICE_OK
+
+    @sacrifices += 1
+    'SACRIFICE MANA'
   end
 
   # killed or bailed out halfway to a shop
@@ -772,6 +915,7 @@ module ScrollTender
     @skipped   = []
     @opened    = []
     @bad_in_a_row = 0
+    @symbols = @sacrifices = @mana_gained = 0
 
     names = Array(Script.current.vars[1..-1]).map { |name| name.to_s.strip.sub(/\Amy\s+/i, '') }.reject(&:empty?)
     return usage unless names.empty? || (names.size == 2 && names.none? { |name| name =~ /\A-/ })
@@ -814,6 +958,12 @@ module ScrollTender
     left = total - @reached.to_i
     bold "Stopped: #{dead? ? 'you died' : @give_up}. #{count(left, 'scroll')} not reached." if dead? || @give_up
     bold "Done with the #{@source.name} (#{((Time.now - @started) / 60).round} minutes)."
+    unless (@symbols + @sacrifices).zero?
+      used = []
+      used << "Symbol of Mana #{count(@symbols, 'time')}" if @symbols.positive?
+      used << "SACRIFICE MANA #{count(@sacrifices, 'time')}" if @sacrifices.positive?
+      respond "    Mana: #{used.join(', ')}, +#{@mana_gained} in all."
+    end
     {
       'Infused'                       => @done,
       'Already full'                  => @already,
