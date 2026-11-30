@@ -35,7 +35,8 @@
 # MANA LEECH (516) on hags, bog wraiths and greater moor wights: when one is the target and
 # Picko has room for the mana and at least 32 of his own, he leeches it once first (see the Mana
 # Leech section below); measured off live mana, logged to data/GSIV/Picko/mana_leech.log.
-# Hags verified live 11/24 (about 25-32 mana a cast); wraiths and wights not yet.
+# Hags verified live 11/24 (about 25-32 mana a cast), greater moor wights 11/30. No casting
+# once the leech limit is reached (about a full mana bar not yet recovered).
 #
 # Order per pass: spell (if mana >= the spell's cost + 1) -> Symbol of Mana -> reserve scroll
 # -> wand. A wand in hand that's wrong for THIS target (a fire wand when the next target is a
@@ -159,19 +160,21 @@ end
 # Scott 11/24: hags are magical and the highest level here, so they should hold the most mana.
 # gswiki Mana_Leech_(516): a warding attack, 1 mana on a successful check and the full cost on
 # a failed one; drains (1/3 warding success) + MjE ranks/5 + EMC skill/10, capped at MjE ranks - 1
-# (Picko: 34 MjE, 165 EMC bonus -> up to 33), never more than the target has; at most one full
-# mana bar can be leeched per recovery window (~10/min back). The page gives NO cast/success/
-# fail text, so the result is measured off live mana instead, and every cast is logged to
-# data/GSIV/Picko/mana_leech.log so the real text can be read afterwards.
+# (Picko: 34 MjE, 165 EMC bonus -> up to 33), never more than the target has. The page gives NO
+# cast/success/fail text, so the result is measured off live mana instead, and every cast is
+# logged to data/GSIV/Picko/mana_leech.log so the real text can be read afterwards.
+#
+# THE LIMIT (wiki "Recovery Time"): the Cooldowns entry "Mana Leech" is not a lockout. From the
+# first successful cast the game adds up the mana leeched and works some of it off once a minute;
+# the timer is how long until all of it is worked off. While what is left is under max mana a
+# cast drains normally; at or over it every successful cast says "You failed to drain any mana"
+# (and a resist still costs 16). Fitted to Picko's 11/30 log (208 max mana): 11 a minute, which
+# gets 322 of 323 drain/fail results and all 10 recovery end times right.
 #
 # Only worth casting when there's room for the mana (not at a full bar) and at least
 # leech_floor mana (32; never below its own cost + 1, the overexertion rule).
 # ONE cast per creature at most (Scott 11/24: he wants them killed quickly), resist or not.
-# Three creatures of the same kind in a row that come up empty ("failed to drain any mana")
-# switch leeching off for that kind for leech_backoff_secs.
-def leech_min_gain
-  5
-end
+# A "failed to drain any mana" the timer didn't predict pauses leeching for a minute.
 # Scott 11/24: only leech with at least this much mana, so a resist (costs 16) still leaves a
 # Major Shock's worth. Never below the spell's own cost + 1 (overexertion).
 def leech_floor
@@ -180,8 +183,11 @@ end
 def leech_headroom
   25
 end
-def leech_backoff_secs
-  1200
+def leech_recovery_per_min
+  11
+end
+def leech_retry_secs
+  60
 end
 def leech_log_path
   "#{DATA_DIR}/#{XMLData.game}/#{Char.name}/mana_leech.log"
@@ -193,25 +199,29 @@ def leech_kind(foe)
   foe.name.to_s[/swamp hag|bog wraith|greater moor wight/i].to_s.downcase
 end
 
+# Minutes until the leeched mana is all worked off (0 when nothing is).
+def leech_minutes_left
+  return 0 unless Effects::Cooldowns.active?("Mana Leech")
+  Effects::Cooldowns.time_left("Mana Leech").to_f
+end
+
+# With k minute-ticks to go, more than (k - 1) * rate mana is still unrecovered.
+def leech_at_limit?
+  (leech_minutes_left.ceil - 1) * leech_recovery_per_min >= Char.max_mana
+end
+
 def leech_wanted?(foe)
-  # v3 (11/24): per-creature-kind off-switch (v1/v2 kept one number for all of them).
-  if $picko_leech_ver != 3
-    $picko_leech_ver = 3
-    $picko_leech_off_until = {}
-    $picko_leech_poor = {}
-  end
-  kind = leech_kind(foe)
-  return false if kind.empty?
+  return false if leech_kind(foe).empty?
   return false unless Spell[516].known?
-  return false if Time.now.to_f < $picko_leech_off_until[kind].to_f
+  return false if Time.now.to_f < $picko_leech_wait_until.to_f
+  return false if leech_at_limit?
   $picko_leech_done = {} if !$picko_leech_done.is_a?(Hash) || $picko_leech_done.size > 200
   return false if $picko_leech_done[foe.id.to_i]
   mana = checkmana
   mana >= leech_floor && mana <= Char.max_mana - leech_headroom
 end
 
-# One Mana Leech at foe (same target-settle guard as attack_spell). Marks the creature done and
-# updates the poor-result streak from the measured mana change.
+# One Mana Leech at foe (same target-settle guard as attack_spell). Marks the creature done.
 def leech_foe(foe)
   fput "release" if checkprep != "None"
   fput "stance offensive" if stance != "offensive"
@@ -241,27 +251,15 @@ def leech_foe(foe)
   fput "stance defensive"
 
   # Verified 11/24 text: success = "Warding failed! ... you absorb N mana!"; a resist = "Warded off!
-  # She seems unaffected!" (costs the full 16, says nothing about its mana); an empty creature =
-  # "You failed to drain any mana from her!". One cast per creature whatever happens. Three
-  # EMPTY results in a row on the same kind of creature switch leeching off for that kind.
+  # She seems unaffected!" (costs the full 16); "You failed to drain any mana from her!" = at the
+  # leech limit (1 mana). One cast per creature whatever happens. If the timer said there was room
+  # and the cast still drained nothing, wait a minute for the next recovery tick.
   $picko_leech_done[foe.id.to_i] = true
-  kind = leech_kind(foe)
-  empty = text =~ /failed to drain any mana/i
-  resisted = text =~ /Warded off!/i
-  if empty || (!resisted && gain < leech_min_gain)
-    $picko_leech_poor[kind] = $picko_leech_poor[kind].to_i + 1
-    if $picko_leech_poor[kind] >= 3
-      $picko_leech_off_until[kind] = Time.now.to_f + leech_backoff_secs
-      $picko_leech_poor[kind] = 0
-      echo "Mana Leech: 3 #{kind}s in a row had no mana -- off for #{leech_backoff_secs / 60} min."
-    end
-  elsif !resisted
-    $picko_leech_poor[kind] = 0
-  end
+  $picko_leech_wait_until = Time.now.to_f + leech_retry_secs if text =~ /failed to drain any mana/i
   echo "Mana Leech on #{foe.name}: #{gain >= 0 ? '+' : ''}#{gain} mana (#{before} -> #{checkmana})"
   begin
     File.open(leech_log_path, "a") do |f|
-      f.puts "#{Time.now.strftime('%F %T')} #{foe.name} ##{foe.id} before=#{before} gain=#{gain} text=#{text.strip[0, 400]}"
+      f.puts "#{Time.now.strftime('%F %T')} #{foe.name} ##{foe.id} before=#{before} gain=#{gain} recovery_min=#{leech_minutes_left.round(1)} text=#{text.strip[0, 400]}"
     end
   rescue StandardError => e
     echo "Mana Leech: couldn't write #{leech_log_path}: #{e.message}"
