@@ -32,6 +32,9 @@ Script.run("reanim", "die")
 Script.run("demonsilver", "get")
 
 Script.run("eherbs")
+# Reim chests hand out excrement clumps with silver or a gem inside. The eloot sell breaks them but
+# only empties your hands, so the coins stayed on the floor (11/29): open them here first.
+Script.run("clumpbreak") if Script.exists?("clumpbreak")
 Script.start("eloot_guard") unless Script.running?("eloot_guard")  # unpauses eloot when its containers are full
 Script.run("diskwait")  # eloot only finds the disk's boxes if the disk is here when the sell starts (10/28)
 Script.run("stow_the_shiny", "sell")  # eloot sell under the appraisal recorder; too-valuable refusals go to the locker when encumbered (stow_the_shiny.lic)

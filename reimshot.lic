@@ -31,6 +31,13 @@
   ONE QUEST, unless you ask for more: when it is over the script stops in the inn. A new quest
   takes the free daily entry when it's ready, else ONE ORB CHARGE from your boot (`noorb`: never).
 
+  AFK: LOGS YOU OUT (Scott 11/30, after 3.5 idle hours and a paid 06:00 spell-up). When it
+  finishes, or stops itself (a reason, or a crash), with `afk_now` on (unset counts as on, as for
+  deadexit), it says so, waits 60 seconds and any invoker trip, then asks deadexit to quit
+  ($deadexit_request, which posts the Discord line); it types QUIT itself if that doesn't happen.
+  ;afk off or ;kill reimshot in that minute keeps you in. Never after your own ;kill reimshot,
+  nor when it refuses to start.
+
   REPEAT (`;reimshot repeat`, Scott 11/29; off by default because orb charges cost real money, and
   not remembered between runs). When a quest is over it rests at the inn until your mind is EMPTY
   and mana full, and starts the next one, the same rest applying to a first quest it starts:
@@ -109,6 +116,7 @@ module ReimShot
   def self.max_empty_hunts; 3; end
   def self.new_quest_mind;  0;  end    # rest until this before starting a new quest
   def self.quest_gap_minutes; 100; end # no orb charge within this long of starting a quest
+  def self.logout_wait_seconds; 60; end # AFK and done: this long to say no before QUIT
   def self.symbols; { 9805 => "symbol of courage", 9806 => "symbol of protection", 9816 => "symbol of supremacy" }; end
 
   # treim's TRAP_RESPONSES, plus the chain it lacks (gswiki.play.net/Reim)
@@ -158,7 +166,36 @@ module ReimShot
   def self.stop(why)
     $deadexit_notice = "reimshot stopped: #{why}"
     say "stopping: #{why}"
+    leave_game("reimshot stopping (#{why.sub(/\.\z/, '')})") if @underway
     exit
+  end
+
+  # The rule deadexit and ;afk use: unset counts as away.
+  def self.afk?
+    value = UserVars.afk_now
+    return true if value.nil?
+    return value if value == true || value == false
+    value.to_s !~ /\A\s*(?:0|false|off|no)\s*\z/i
+  end
+
+  # Over, and nobody's there: log out instead of idling in game.
+  def self.leave_game(why)
+    return unless afk?
+    say "you're AFK: logging out in #{logout_wait_seconds} seconds (;afk off or ;kill reimshot to stay)."
+    deadline = Time.now + logout_wait_seconds
+    while Time.now < deadline || $go4invoker_away
+      return say("AFK is off now: staying in the game.") unless afk?
+      sleep 1
+    end
+    shut_down                          # your own profile goes back before the game saves it
+    if Script.running?("deadexit")
+      $deadexit_request = why
+      sleep 15                         # the connection drops under us
+    end
+    3.times do
+      fput "quit"
+      sleep 10
+    end
   end
 
   def self.arg?(word)
@@ -664,6 +701,7 @@ module ReimShot
   def self.finish(why)
     wrap_up(why)
     say "done#{last_count}."
+    leave_game("reimshot finishing (#{why})")
     :done
   end
 
@@ -791,6 +829,7 @@ module ReimShot
     @previous_op = nil
     @quest_started_at = nil
     @away = false
+    @underway = false
     @dodges = []
     return status if arg?("status")
 
@@ -806,7 +845,12 @@ module ReimShot
     })
     plan = repeat? ? "one quest after another while the Tutelage lasts#{arg?('noorb') ? '' : ' (an orb charge each once the free entry is used)'}" : "one quest"
     say "the Village of Reim, #{plan}. ;kill reimshot to stop."
+    say "you're AFK, so it logs you out when it's over (;afk off if you're staying)." if afk?
+    @underway = true
     nil until step == :done
+  rescue StandardError => e
+    raise unless @underway
+    stop("it crashed (#{e.class}: #{e.message}, #{e.backtrace&.first}).")
   end
 end
 
