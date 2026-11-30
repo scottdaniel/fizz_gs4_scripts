@@ -14,6 +14,7 @@
   demon's follow are done. If the demon isn't in the room (it lags behind on the walk), the coins add
   up and it tries again after 20 seconds (retry_after).
   When the demon says it "cannot hold any more", nothing more is given until a ;demonsilver get.
+  Each give is followed by TELL MDEM TO FOLLOW (demonsilver 0.3): a give stops it following.
 
   This is a separate script from demonsilver because Lich won't start a script that's already
   running: a long-running `;demonsilver watch` would turn away every ;demonsilver get you typed.
