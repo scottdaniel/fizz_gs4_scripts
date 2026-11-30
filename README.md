@@ -142,7 +142,7 @@ prefix `Htrow-`.
 | `Picko-attack.lic` | Incant 903 in the stance dance while mana allows; low mana falls back to Symbol of Mana, then a wand. | cmd |
 | `Picko-attack-fire.lic` | Fire-focused variant: incant 908; the wand fallback is restricted to fire-damage wands. | cmd |
 | `Picko-prep.lic` | Wizard version of `Fizzleworth-prep`: stop `playsongs`, clear hands, scroll spell-up first (once), rubs last (a missed rub just leaves that spell off), ready weapon, log starting mind, start `eloot_guard`. | - |
-| `Picko-prerest.lic` | `unlost`, eherbs, `eloot_guard`, `diskwait`, eloot sell, `stow_the_shiny`, `unburden`, `reservecheck`, `bounty_chooser`, buyitems, sweeps wands into the active bigshot profile's fresh-wand container, ewaggle, timequit, `playsongs` if you're at the keyboard. | config |
+| `Picko-prerest.lic` | `unlost`, eherbs, `eloot_guard`, `diskwait`, eloot sell, `stow_the_shiny`, `unburden`, `sell_extras`, `reservecheck`, `bounty_chooser`, buyitems, sweeps wands into the active bigshot profile's fresh-wand container, ewaggle, timequit, `playsongs` if you're at the keyboard. | config |
 | `Picko-duskattack.lic` | Duskruin routine: evoke 903, pray up to 3 times, Symbol of Mana, then wands (mirrors bigshot's wand handling). | - |
 | `charge_me_up_scotty.lic` | Recharges spent wands and magic items with Charge Item (517). See [Magic](#magic). | config |
 
@@ -198,6 +198,7 @@ Scripts here are not tied to one character's name, though some need a particular
 | `clumpbreak.lic` | Opens the excrement clumps from Reim chests and picks up what's inside (`BREAK`, then `GET COINS`; a gem is stowed). `eloot` breaks them but leaves the coins on the floor, so `Fizzleworth-prerest` runs this before the sell. | - |
 | `diskwait.lic` | Run right before `;eloot sell`: waits (up to a limit) for your floating disk to catch up and show in the room, so eloot sees it. Works around an eloot 2.14.1 race that stored closed boxes in the cloak. | - |
 | `unburden.lic` | Run right after `;eloot sell`: if a locksmith-pool box is still in hand, sells again (a few attempts), and posts to the Discord webhook if it's still stuck. | - |
+| `sell_extras.lic` | Run after `;eloot sell`: sells whatever is over your keep limits in the default stow container (for items on eloot's exclude list) and, if asked, every wand in bigshot's dead wand container, then banks the silver. Limits are in `data/GSIV/<char>/sell_extras.yaml`; without that file it does nothing, and it only walks when there is something to sell. `;sell_extras check` lists what it would sell. | called from Picko-prerest |
 | `incarceration.lic` | Answers the city official's questions (race, month, profession) while you sit in the stocks after choosing INCARCERATION, one ANSWER per part within the two minutes; exits when you're freed. | - |
 | `lumdonate.lic` | Pays for the boosted Gift of Lumnis (`lumnis donate`): walks to the nearest Lumnis representative for the price, withdraws it at the bank and confirms. Pays nothing if you've already donated, the price is over 250,000, you're in Reim or dead, or both hands are full. Not yet run in the game. | no |
 | `meditate.lic` | Stores the weapon and meditates. | - |
@@ -377,6 +378,7 @@ A profile's `resting_commands` runs a `-prerest` script (the Fizzlestiks profile
 | `diskwait` | Wait for the floating disk before the sell. |
 | `eloot sell` (or `stow_the_shiny sell`) | Sell loot; valuables over your limits go to the locker. |
 | `unburden` | Sell again if a pool box is still in hand. |
+| `sell_extras` | Sell loot kept past its limit, and spent wands. |
 | `bounty_chooser` / `undead_bounty` | Take or keep a bounty that suits the hunting ground. |
 | `buyitems` | Restock the rub items. |
 | `ewaggle`, `timequit` | Spell up, then quit if it is the quit hour. |

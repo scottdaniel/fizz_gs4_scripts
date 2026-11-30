@@ -1,0 +1,247 @@
+#sell_extras.lic
+# Not character-specific: run it from a prerest after ;eloot sell. Sells the things
+# eloot is told to keep (sell_exclude) once there are more of them than you want,
+# plus the spent wands piling up in bigshot's dead wand container.
+#
+# Why: eloot keeps every statue, cube, coin, gold ring and wand on its exclude list
+# forever, so Picko's cloak and bags filled up and eloot_guard dropped two boxes (11/30).
+#
+#   ;sell_extras          walk to the pawnshop, sell the extras, bank the silver, walk back
+#                         (does nothing, with no walking, when there are no extras)
+#   ;sell_extras check    list what it would sell, don't move or sell anything
+#
+# Settings: data/GSIV/<char>/sell_extras.yaml. Without that file the script does nothing.
+#
+#   keep:                    # how many to KEEP in your default stow container (STOW LIST)
+#     small statue: 5
+#     gold ring: 1           # any of the plain magic gold rings (braided, flawless, ...)
+#     moonstone cube: 1      # any one adjective: solid, heavy, ...
+#     dull gold coin: 3
+#   sell_dead_wands: true    # sell EVERY wand in bigshot's dead_wand_container
+#
+# Only those two places are touched: the keep list in the default stow container, wands
+# in the dead wand container. Nothing worn, held or stored elsewhere is sold. If the
+# dead wand container is the same item as the stow or fresh wand container, no wands
+# are sold.
+
+module SellExtras
+
+# eloot's own list of the generic magic gold rings (@regex_gold_rings), so a piece of
+# jewelry that merely ends in "gold ring" (a "rose gold ring") is never counted.
+def self.gold_ring
+  /\A(?:(?:dingy|plain|braided|twisted|intricate|large|thin|wide|polished|scratched|thick|dull|faded|small|flawless|inlaid|dirt-caked|ornate|exquisite|shiny|bright|narrow) )?gold ring\z/i
+end
+
+def self.rule_match?(name, key)
+  return !!(name =~ gold_ring) if key.casecmp?('gold ring')
+
+  !!(name =~ /\A(?:[\w'-]+ )?#{Regexp.escape(key)}\z/i)
+end
+
+def self.wand?(obj)
+  obj.noun.to_s =~ /\A(?:wand|rod|baton)\z/i && obj.name.to_s != 'slender wooden rod'
+end
+
+# [[item, container], ...] to sell. Items the shop already refused count toward what
+# is kept but aren't offered again, so a refusal can't cause a trip every rest.
+def self.plan(keep, stow, stow_items, dead, dead_items, refused)
+  chosen = []
+  keep.each do |key, max|
+    matched = stow_items.select { |obj| rule_match?(obj.name.to_s, key.to_s) }
+    extra = matched.size - Integer(max)
+    next unless extra.positive?
+
+    matched.reject { |obj| refused.include?(obj.id.to_s) }
+           .last(extra)
+           .each { |obj| chosen << [obj, stow] unless chosen.any? { |c, _| c.id == obj.id } }
+  end
+  dead_items.each do |obj|
+    chosen << [obj, dead] if wand?(obj) && !refused.include?(obj.id.to_s)
+  end
+  chosen
+end
+
+def self.settings
+  path = File.join(DATA_DIR, XMLData.game, Char.name, 'sell_extras.yaml')
+  return nil unless File.exist?(path)
+
+  data = YAML.safe_load(File.read(path))
+  data.is_a?(Hash) ? data : nil
+end
+
+# "buck.bag" / "mail sack": the last word is the noun, the others start words of the name.
+def self.find_container(name)
+  words = name.to_s.strip.sub(/\Amy\s+/i, '').split(/[\s.]+/)
+  return nil if words.empty?
+
+  GameObj.inv.find do |obj|
+    obj.noun.to_s.casecmp?(words.last) && words[0..-2].all? { |w| obj.name.to_s =~ /\b#{Regexp.escape(w)}/i }
+  end
+end
+
+def self.default_stow
+  StowList.check(silent: true, quiet: true) if StowList.respond_to?(:checked?) && !StowList.checked?
+  StowList.stow_list[:default]
+end
+
+def self.op_setting(key)
+  UserVars.op.is_a?(Hash) ? UserVars.op[key].to_s.strip : ''
+end
+
+# A fresh LOOK IN, since GameObj#contents can be stale. Opens a closed container.
+def self.look_in(container)
+  reply = dothistimeout("look in ##{container.id}", 5, /In the|On the|closed|nothing/i)
+  if reply =~ /closed/i
+    fput "open ##{container.id}"
+    dothistimeout("look in ##{container.id}", 5, /In the|On the|nothing/i)
+  end
+  pause 0.3
+  container.contents.to_a
+end
+
+def self.hand_ids
+  [GameObj.right_hand, GameObj.left_hand].map { |hand| hand.id.to_s }
+end
+
+def self.held?(id)
+  hand_ids.include?(id.to_s)
+end
+
+def self.wait_up_to(seconds)
+  (seconds * 10).to_i.times do
+    return true if yield
+
+    pause 0.1
+  end
+  yield
+end
+
+# A big sale can be paid with a note, which lands in a hand: put it away to bank later.
+def self.stash_notes(before, stow)
+  [GameObj.right_hand, GameObj.left_hand].each do |hand|
+    next if hand.id.nil? || before.include?(hand.id.to_s)
+    next unless hand.noun.to_s =~ /\A(?:note|chit|scrip)\z/i
+
+    @notes << hand.id.to_s
+    fput "put ##{hand.id} in ##{stow.id}"
+  end
+end
+
+def self.sell_one(obj, container, stow)
+  waitrt?
+  before = hand_ids
+  fput "get ##{obj.id}"
+  unless wait_up_to(3) { held?(obj.id) }
+    echo "couldn't pick up the #{obj.name}; leaving it."
+    $sell_extras_refused << obj.id.to_s
+    return
+  end
+
+  reply = dothistimeout("sell ##{obj.id}", 5,
+                        /hands you|note for it|promissory|bond note|interested|no use for|worthless|not quite my field|junk|unsellable|referring|can't/i)
+  if wait_up_to(2) { !held?(obj.id) }
+    @sold << obj.name
+    @silver += reply.to_s[/hands you ([\d,]+) silver/i, 1].to_s.delete(',').to_i
+    pause 0.2
+    stash_notes(before, stow)
+  else
+    echo "the shop didn't take the #{obj.name} (#{reply.to_s.strip}); putting it back."
+    $sell_extras_refused << obj.id.to_s
+    fput "put ##{obj.id} in ##{container.id}"
+    wait_up_to(2) { !held?(obj.id) }
+  end
+end
+
+def self.free_hand?
+  return true if checkright.nil? || checkleft.nil?
+
+  fput "store right" # STORE, not STOW: the runestaff belongs in its sheath
+  @stored = wait_up_to(2) { checkright.nil? }
+end
+
+def self.deposit(stow)
+  Script.run('go2', 'bank')
+  @notes.each do |id|
+    fput "get ##{id}"
+    next unless wait_up_to(3) { held?(id) }
+
+    fput "deposit ##{id}"
+    fput "put ##{id} in ##{stow.id}" unless wait_up_to(3) { !held?(id) }
+  end
+  fput "deposit all"
+end
+
+def self.main(arg)
+  # constants and module variables survive between runs, so reset them here
+  @sold = []
+  @silver = 0
+  @notes = []
+  @stored = false
+  $sell_extras_refused ||= []
+  check = arg.to_s =~ /\Acheck\z/i
+
+  config = settings
+  if config.nil?
+    echo "no data/GSIV/#{Char.name}/sell_extras.yaml, so nothing to do." if check
+    return
+  end
+  return if dead?
+
+  stow = default_stow
+  if stow.nil?
+    echo "no default container in STOW LIST; nothing sold."
+    return
+  end
+
+  keep = config['keep'].is_a?(Hash) ? config['keep'] : {}
+  stow_items = keep.empty? ? [] : look_in(stow)
+
+  dead = nil
+  dead_items = []
+  if config['sell_dead_wands'] == true
+    dead = find_container(op_setting('dead_wand_container'))
+    fresh = find_container(op_setting('fresh_wand_container'))
+    if dead.nil?
+      echo "can't find bigshot's dead_wand_container (#{op_setting('dead_wand_container').inspect}); no wands sold."
+    elsif dead.id == stow.id || (fresh && dead.id == fresh.id)
+      echo "the dead wand container is also your stow or fresh wand container; no wands sold."
+      dead = nil
+    else
+      dead_items = look_in(dead)
+    end
+  end
+
+  extras = plan(keep, stow, stow_items, dead, dead_items, $sell_extras_refused)
+  summary = extras.map { |obj, _| obj.name }.tally.map { |name, n| n > 1 ? "#{name} x#{n}" : name }.join(', ')
+  if extras.empty?
+    echo "nothing extra to sell." if check
+    return
+  end
+  if check
+    echo "would sell #{extras.size}: #{summary}"
+    return
+  end
+
+  echo "selling #{extras.size}: #{summary}"
+  start = Room.current.id
+  Script.run('go2', 'pawnshop')
+  if Room.current.tags.include?('pawnshop')
+    extras.each do |obj, container|
+      unless free_hand?
+        echo "both hands are full; stopping."
+        break
+      end
+      sell_one(obj, container, stow)
+    end
+    deposit(stow) unless @sold.empty?
+  else
+    echo "couldn't get to a pawnshop; nothing sold."
+  end
+  Script.run('go2', "#{start} --disable-confirm") if start && Room.current.id != start
+  fput "ready weapon" if @stored
+  echo "sold #{@sold.size} of #{extras.size} for #{@silver} silver."
+end
+
+main(Script.current.vars[1])
+
+end # module

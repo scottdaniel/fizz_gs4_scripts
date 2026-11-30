@@ -47,6 +47,10 @@ end
 # eloot left a too-valuable item in the cloak.
 Script.run("stow_the_shiny")
 Script.run("unburden")  # a box eloot left in hand (10/24: crashed pool count) -> sell again
+# eloot keeps every statue, cube, coin, gold ring and wand on its exclude list, so sell what is
+# over the limits in data/GSIV/Picko/sell_extras.yaml, plus the spent wands in the buckskin bag
+# (no walking when there is nothing extra).
+Script.run("sell_extras")
 Script.run("reservecheck")  # which reserve-scroll spells are still fresh ($reserve_spells)
 # Picks a bounty for what he is hunting (skeletal ice troll / cold guardian / frost giant,
 # plus heirloom and rescue-child tasks in the Ice Plains / Icemule Trail areas); lists live in
