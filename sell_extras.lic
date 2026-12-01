@@ -160,7 +160,7 @@ def self.free_hand?
 end
 
 def self.deposit(stow)
-  Script.run('go2', 'bank')
+  Script.run('go2', 'bank --disable-confirm')
   @notes.each do |id|
     fput "get ##{id}"
     next unless wait_up_to(3) { held?(id) }
@@ -224,7 +224,7 @@ def self.main(arg)
 
   echo "selling #{extras.size}: #{summary}"
   start = Room.current.id
-  Script.run('go2', 'pawnshop')
+  Script.run('go2', 'pawnshop --disable-confirm')
   if Room.current.tags.include?('pawnshop')
     extras.each do |obj, container|
       unless free_hand?

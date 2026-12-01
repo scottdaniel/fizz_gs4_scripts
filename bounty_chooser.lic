@@ -317,7 +317,7 @@ module BountyChooser
   end
 
   def self.go_to_advguild
-    Script.run('go2', 'advguild')
+    Script.run('go2', 'advguild --disable-confirm')
     waitrt?
   end
 
@@ -572,7 +572,7 @@ module BountyChooser
     end
 
     respond 'BountyChooser: bounty turned in, depositing at the bank...'
-    Script.run('go2', 'bank')
+    Script.run('go2', 'bank --disable-confirm')
     waitrt?
     fput 'deposit all'
     waitrt?

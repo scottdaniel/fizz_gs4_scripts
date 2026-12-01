@@ -103,6 +103,9 @@ if Char.percent_encumbrance > 0
 	exit
 end
 
+# Walks to a named place pass --disable-confirm: without it go2 pauses to ask before a trip of
+# 20 rooms or more, and an unattended character stands where it is (11/30: Picko waited four
+# minutes among the Marsh Keep creatures).
 START_ROOM = (Room.current.id rescue nil)
 
 def self.go_home
@@ -110,7 +113,7 @@ def self.go_home
 	Script.run("go2", "#{START_ROOM} --disable-confirm")
 end
 
-Script.run("go2", "bank")
+Script.run("go2", "bank --disable-confirm")
 have_money = dothistimeout "withdraw 10000 silver", 5, /10,000 silvers/
 if !have_money
 	echo "Couldn't withdraw 10,000 silver from the bank -- stopping."
@@ -118,7 +121,7 @@ if !have_money
 	exit
 end
 
-Script.run("go2", "pawnshop")
+Script.run("go2", "pawnshop --disable-confirm")
 config = town_config
 fput config[:table_cmd]
 
@@ -131,7 +134,7 @@ ITEMS.each do |item|
 	end
 end
 
-Script.run("go2", "bank")
+Script.run("go2", "bank --disable-confirm")
 fput "deposit all"
 
 go_home

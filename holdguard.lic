@@ -1,0 +1,121 @@
+# holdguard.lic
+# Keeps you attacking while a necrotic snake holds you and nothing else is doing it.
+#
+# Why: on 11/30 a snake held Picko with three creatures in the room. That is over bigshot's flee
+# count, so bigshot stopped attacking and kept trying to walk away -- which a held character can't
+# do -- while the snake squeezed for 80 seconds. Casting still works while held. The same goes for
+# a hold that starts while bigshot is resting or walking home.
+#
+#   ;holdguard Picko-attack-oteska    the attack script to run; it stays running
+#   ;kill holdguard
+#
+# It only acts while you're held, and only after no copy of the attack script has run for a few
+# seconds (so it stays out of bigshot's way while bigshot is fighting). It targets the snake that
+# has you, so killing it comes first. The hold ends on the "break free" message, when you change
+# rooms, when that snake is dead, or when no squeeze has been seen for a while.
+
+module HoldGuard
+
+# Methods, not constants: a script's constants survive between runs.
+def self.squeeze_gap_secs; 20; end  # squeezes come about every 6 seconds
+def self.idle_secs;        4;  end  # how long nobody attacks before this takes over
+
+def self.hold_message
+  /\A\s*(?:You are unable to get out of the way as .{0,60}snake coils tightly around you, holding you in place!|(?:An?|The) .{0,60}snake's coils tighten around you)/
+end
+
+def self.release_message
+  /\A\s*You're finally able to break free of .{0,60}coils!/
+end
+
+def self.say(text)
+  echo "holdguard: #{text}"
+end
+
+def self.reset
+  @held_at = @room = @holder = @quiet_since = nil
+  @told = false
+end
+
+# Called for every line from the game.
+def self.see(line)
+  text = line.gsub(/<prompt[^>]*>.*?<\/prompt>/, "").gsub(/<[^>]+>/, "")
+  if text =~ hold_message
+    @held_at = Time.now.to_f
+    @room = XMLData.room_id
+    id = line[/<a exist="(\d+)" noun="snake">/, 1]
+    @holder = id if id
+  elsif text =~ release_message
+    release
+  end
+end
+
+def self.release
+  @held_at = @holder = @quiet_since = nil
+  @told = false
+end
+
+def self.held?
+  return false unless @held_at
+
+  holder = @holder && Array(GameObj.npcs).find { |n| n.id.to_s == @holder }
+  if XMLData.room_id != @room || Time.now.to_f - @held_at > squeeze_gap_secs ||
+     (holder && holder.status.to_s =~ /dead|gone/)
+    release
+    return false
+  end
+  true
+end
+
+# One look: attack if held and nobody has been attacking.
+def self.tick(attack)
+  return unless held?
+  return if checkdead || checkstunned
+
+  if Script.running?(attack)
+    @quiet_since = nil
+    return
+  end
+  @quiet_since ||= Time.now.to_f
+  return if Time.now.to_f - @quiet_since < idle_secs
+
+  unless @told
+    say "held by a snake and nothing is attacking -- running #{attack}."
+    @told = true
+  end
+  fput "target ##{@holder}" if @holder && XMLData.current_target_id.to_s != @holder
+  return unless held?
+
+  Script.run(attack)
+  # Still nobody else attacking: go again at once. A bigshot run seen above resets this.
+  @quiet_since = Time.now.to_f - idle_secs if @held_at
+end
+
+attack = Script.current.vars[1].to_s.strip
+if attack.empty?
+  say "which attack script? e.g. ;holdguard Picko-attack-oteska"
+  exit
+end
+unless Script.exists?(attack)
+  say "there is no script named #{attack}."
+  exit
+end
+
+reset
+DownstreamHook.add("holdguard", proc { |line|
+  begin
+    HoldGuard.see(line.to_s)
+  rescue StandardError
+    nil
+  end
+  line
+})
+before_dying { DownstreamHook.remove("holdguard") }
+say "watching for snake holds; will run #{attack}."
+
+loop do
+  tick(attack)
+  sleep 0.5
+end
+
+end # module

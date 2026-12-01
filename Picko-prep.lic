@@ -65,4 +65,8 @@ Script.start("child_watch") unless Script.running?("child_watch")
 # leave you fighting with your hands full (see eloot_guard.lic).
 Script.start("eloot_guard") unless Script.running?("eloot_guard")
 
+# Keeps him attacking while a necrotic snake holds him: with more creatures than bigshot's flee
+# count, bigshot stops fighting and tries to walk away instead (11/30; see holdguard.lic).
+Script.start("holdguard", "Picko-attack-oteska") unless Script.running?("holdguard")
+
 end #End of module

@@ -1,0 +1,137 @@
+# quiet
+# backtorest.lic  (first line `# quiet`: Lich then skips its own "active"/"has exited" lines, so a
+# no-op run prints nothing in the game window)
+# Makes sure you're in bigshot's resting room before a prerest runs its errands, and walks you
+# there if you aren't. Does nothing, instantly, when you're already there.
+#
+# Why: on 11/30 a necrotic snake held Picko, bigshot's walk home failed, and bigshot ran
+# Picko-prerest anyway -- in the swamp. Every errand walked to town and back to that spot, and he
+# was grabbed again while standing there.
+#
+#   ;backtorest          walk to bigshot's resting room
+#   ;backtorest 10855    that room instead
+#
+# A walk that fails (held, webbed, ...) is tried again every few seconds. If it has made no
+# progress for GIVE-UP time, it quits the game (through deadexit) when afk_now is on, and either
+# way stops bigshot so it can't hunt on from there. A prerest calls it first and stops if
+# $backtorest_failed is set; it starts out true and is only cleared on arrival, so a crash here
+# counts as a failure too.
+
+module BackToRest
+
+# Methods, not constants: a script's constants survive between runs.
+def self.retry_secs;      5;       end
+def self.walk_limit_secs; 180;     end  # one go2 attempt; a paused or stuck go2 is killed
+def self.give_up_secs;    5 * 60;  end  # with no new room reached
+def self.hard_limit_secs; 15 * 60; end  # whatever happens
+
+def self.here
+  (Room.current&.id rescue nil)
+end
+
+def self.say(text)
+  echo "backtorest: #{text}"
+end
+
+# The argument, else the running bigshot's own setting (it can differ from UserVars.op after a
+# ;huntplan), else the saved profile.
+def self.rest_setting
+  arg = Script.current.vars[1].to_s.strip
+  return arg unless arg.empty?
+
+  if Script.running?("bigshot") && $bigshot.respond_to?(:RESTING_ROOM_ID)
+    live = $bigshot.RESTING_ROOM_ID.to_s.strip
+    return live unless live.empty?
+  end
+  op = UserVars.op
+  op.is_a?(Hash) ? op["resting_room_id"].to_s.strip : ""
+end
+
+# A room number, or a uid like u7000. @return [Integer, nil]
+def self.resolve(text)
+  return text.to_i if text =~ /\A\d+\z/
+  return nil unless text =~ /\Au(\d+)\z/i
+
+  Array(Map.ids_from_uid(Regexp.last_match(1).to_i)).first
+end
+
+def self.afk_now?
+  value = UserVars.afk_now
+  return true if value.nil?
+  return value if value == true || value == false
+
+  value.to_s !~ /\A\s*(?:0|false|off|no)\s*\z/i
+end
+
+# One go2 attempt, never longer than walk_limit_secs.
+def self.walk(room)
+  Script.start("go2", "#{room} --disable-confirm") unless Script.running?("go2")
+  started = Time.now.to_f
+  sleep 0.2 until Script.running?("go2") || here == room || Time.now.to_f - started > 3
+  sleep 0.2 while Script.running?("go2") && Time.now.to_f - started < walk_limit_secs
+  return unless Script.running?("go2")
+
+  say "go2 is still going after #{walk_limit_secs} seconds -- stopping it and trying again."
+  Script.kill("go2")
+  sleep 0.5
+end
+
+# @return [Boolean] true once in the room.
+def self.walk_back(room)
+  say "you're in room #{here || '?'}, not the resting room -- walking to #{room} first."
+  began = progress_at = Time.now.to_f
+  last = here
+  loop do
+    return false if checkdead
+
+    walk(room)
+    return true if here == room
+
+    now = Time.now.to_f
+    if here != last
+      last = here
+      progress_at = now
+    end
+    return false if now - progress_at >= give_up_secs || now - began >= hard_limit_secs
+
+    say "still in room #{here || '?'} -- trying again in #{retry_secs} seconds."
+    sleep retry_secs
+  end
+end
+
+def self.give_up(room)
+  reason = "couldn't get back to resting room #{room} (stuck in room #{here || '?'})"
+  say "#{reason}."
+  # deadexit's own death handling covers a death.
+  unless checkdead
+    if !afk_now?
+      $deadexit_notice = "#{reason}; afk_now is off, so not quitting"
+    elsif Script.running?("deadexit")
+      $deadexit_request = reason
+      sleep 30 # deadexit quits within a poll or two
+    else
+      say "deadexit isn't running -- quitting."
+      fput "quit"
+    end
+  end
+  Script.kill("bigshot") if Script.running?("bigshot")
+  say "stopped bigshot. The errands are skipped."
+end
+
+$backtorest_failed = true
+
+setting = rest_setting
+room = resolve(setting)
+if room.nil? || room.zero?
+  say(setting.empty? ? "no resting room set -- not checking." : "can't resolve resting room '#{setting}' -- not checking.")
+  $backtorest_failed = false
+elsif here == room
+  $backtorest_failed = false
+elsif walk_back(room)
+  say "in the resting room."
+  $backtorest_failed = false
+else
+  give_up(room)
+end
+
+end # module

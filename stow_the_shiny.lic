@@ -388,7 +388,7 @@ else
   begin
     clear_hands
     cfg = locker_settings
-    Script.run("go2", cfg[:target])
+    Script.run("go2", "#{cfg[:target]} --disable-confirm")
     arrived = cfg[:target] =~ /\A\d+\z/ ? Room.current.id == cfg[:target].to_i : XMLData.room_title.to_s =~ /locker/i
     if !arrived
       echo "stow_the_shiny: didn't end up at the locker (room: #{XMLData.room_title}, wanted #{cfg[:target]}) -- giving up."
