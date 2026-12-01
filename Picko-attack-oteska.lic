@@ -1,8 +1,7 @@
 # Picko-attack-oteska.lic
 # Bigshot custom attack routine for Picko (Wizard) in the Oteska / Miasmal Forest hunt
-# (River's Rest, profile oteska.yaml) and outside Marsh Keep (marsh_keep_outside.yaml, where
-# rotting chimeras, necrotic snakes and gaunt spectral servants -- all undead -- get the fire
-# plan below). Drop it into bigshot's hunting AND quick command lists as a single command:
+# (River's Rest, profile oteska.yaml) and outside Marsh Keep (marsh_keep_outside.yaml).
+# Drop it into bigshot's hunting AND quick command lists as a single command:
 #
 #   script Picko-attack-oteska
 #
@@ -24,6 +23,13 @@
 #                        Shock, slender blue = Minor Cold), tier 2 the non-fire, non-steam
 #                        allow-list (acid, earth, Elemental Blast, ...). Never fire, never
 #                        steam (golden/drake/electrum/ebony, Minor Water, green coral).
+#
+#   rotting chimera, necrotic snake, gaunt spectral servant
+#                        (Marsh Keep, all undead; the wiki lists no elemental immunities).
+#                        Spell: Major Fire (908). Then Symbol of Mana, the combat-reserve
+#                        scrolls (908, 111, Holy Bolt 306, then Major Shock 910, Major Cold
+#                        907 and Hurl Boulder 510), then wands: fire, the non-water/non-cold
+#                        allow-list, and cold wands (Scott 11/30).
 #
 #   everything else      greater bog troll (takes DOUBLE fire damage, the burn keeps ticking and
 #                        it can't regenerate a fire wound), greater moor wight, greater fetid
@@ -66,12 +72,21 @@ def hag_foe?(foe)
   foe.name.to_s =~ /swamp hag/i ? true : false
 end
 
-# A real fire target is anything that is not a hag (bog troll, moor wight, fetid corpse,
-# spectre). If a new creature ever shows up on this hunt it is treated as fire too.
+# The three creatures outside Marsh Keep.
+def marsh_keep_foe?(foe)
+  foe.name.to_s =~ /rotting chimera|necrotic snake|gaunt spectral servant/i ? true : false
+end
+
+# A real fire target is anything that is not a hag or a Marsh Keep creature (bog troll, moor
+# wight, fetid corpse, spectre). If a new creature ever shows up on this hunt it is treated as
+# fire too.
 def plan_for(foe)
   if hag_foe?(foe)
     { label: "swamp hag (cold/shock)", spell: 910, spell_name: "Major Shock",
       floor: spell_mana(910, 10) + 1, scrolls: hag_reserve_scrolls, tiers: hag_wand_tiers }
+  elsif marsh_keep_foe?(foe)
+    { label: "Marsh Keep (fire, then shock/cold)", spell: 908, spell_name: "Major Fire",
+      floor: spell_mana(908, 8) + 1, scrolls: marsh_keep_reserve_scrolls, tiers: marsh_keep_wand_tiers }
   else
     { label: "fire", spell: 908, spell_name: "Major Fire",
       floor: spell_mana(908, 8) + 1, scrolls: reserve_scrolls, tiers: fire_wand_tiers }
@@ -102,6 +117,18 @@ def fire_wand_tiers
     ["fire",     fire_wand_pattern,     fire_wand_get_nouns].freeze,
     ["fallback", fallback_wand_pattern, fallback_wand_get_nouns].freeze,
   ].freeze
+end
+
+# Marsh Keep: everything the fire plan waves, then cold wands (metal = Major Cold, slender
+# blue / slender azure = Minor and Major Cold). No water wands.
+def cold_wand_pattern
+  /\b(?:an?|the)\s+(?:metal|slender azure|slender blue)\s+wand\b/i
+end
+def cold_wand_get_nouns
+  ["metal wand", "azure wand", "blue wand"].freeze
+end
+def marsh_keep_wand_tiers
+  (fire_wand_tiers + [["cold", cold_wand_pattern, cold_wand_get_nouns].freeze]).freeze
 end
 
 # Swamp hags: shock and cold first (strongest first)...
@@ -135,6 +162,11 @@ end
 # Combat-reserve scrolls (fire targets only): [spell number, name, undead only?].
 def reserve_scrolls
   [[908, "Major Fire", false], [111, "Fire Spirit", false], [306, "Holy Bolt", true]].freeze
+end
+# Marsh Keep reserve scrolls: the fire list, then Scott's shock, cold and boulder spells (11/30).
+def marsh_keep_reserve_scrolls
+  (reserve_scrolls + [[910, "Major Shock", false], [907, "Major Cold", false],
+                      [510, "Hurl Boulder", false]]).freeze
 end
 def undead_name_regex
   /skelet|zombie|wraith|ghoul|ghost|spirit|lich\b|vampire|banshee|revenant|mummy|ghast|shade|phantom|wight|apparition|spectre|specter|lost soul|corpse/i
