@@ -1,7 +1,8 @@
 # Picko-attack-oteska.lic
 # Bigshot custom attack routine for Picko (Wizard) in the Oteska / Miasmal Forest hunt
-# (River's Rest, profile oteska.yaml). Drop it into bigshot's hunting AND quick command
-# lists as a single command:
+# (River's Rest, profile oteska.yaml) and outside Marsh Keep (marsh_keep_outside.yaml, where
+# rotting chimeras, necrotic snakes and gaunt spectral servants -- all undead -- get the fire
+# plan below). Drop it into bigshot's hunting AND quick command lists as a single command:
 #
 #   script Picko-attack-oteska
 #
@@ -32,7 +33,8 @@
 #                        Bolt 306 at undead only), then wands: fire wands first, then the
 #                        non-water/non-cold allow-list (same as Picko-attack-fire.lic).
 #
-# MANA LEECH (516) on hags, bog wraiths and greater moor wights: when one is the target and
+# MANA LEECH (516) on hags, bog wraiths, greater moor wights and gaunt spectral servants (the
+# only leech target at Marsh Keep): when one is the target and
 # Picko has room for the mana and at least 32 of his own, he leeches it once first (see the Mana
 # Leech section below); measured off live mana, logged to data/GSIV/Picko/mana_leech.log.
 # Hags verified live 11/24 (about 25-32 mana a cast), greater moor wights 11/30. No casting
@@ -156,7 +158,7 @@ def cant_cast_wounded
   /can't think clearly enough to prepare a spell/i
 end
 
-# --- Mana Leech (516) on swamp hags, bog wraiths and greater moor wights -------------------------------------------------------------
+# --- Mana Leech (516): hags, bog wraiths, greater moor wights, gaunt spectral servants ----------------------------------------------
 # Scott 11/24: hags are magical and the highest level here, so they should hold the most mana.
 # gswiki Mana_Leech_(516): a warding attack, 1 mana on a successful check and the full cost on
 # a failed one; drains (1/3 warding success) + MjE ranks/5 + EMC skill/10, capped at MjE ranks - 1
@@ -194,9 +196,10 @@ def leech_log_path
 end
 
 # Creatures worth a Mana Leech: magical ones that should hold mana. Scott 11/24: hags, then bog
-# wraiths and greater moor wights too. ONE cast per creature at most -- he wants them dead fast.
+# wraiths and greater moor wights too; 11/30: at Marsh Keep only gaunt spectral servants (never
+# chimeras or snakes). ONE cast per creature at most -- he wants them dead fast.
 def leech_kind(foe)
-  foe.name.to_s[/swamp hag|bog wraith|greater moor wight/i].to_s.downcase
+  foe.name.to_s[/swamp hag|bog wraith|greater moor wight|gaunt spectral servant/i].to_s.downcase
 end
 
 # Minutes until the leeched mana is all worked off (0 when nothing is).
