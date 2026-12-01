@@ -25,11 +25,12 @@ fput "stow all"
 # cast protective spells from scrolls -- spell list lives in UserVars.scroll_buff_spells
 # (shared with scrollinv.lic's "Buff Scrolls" categorization). Must be set via:
 # e.g. ;vars set scroll_buff_spells=101 103 107 112 120 202 207 211 215 219 303 307 310 313 314 319 601 606 613 618 1119 1215 1204 1601 1701 1705 1208 1616
-# The spells the rubs give (1701 gold coin, 1712 small statue, 1705 moonstone cube) are left out of
-# this pass -- a scroll would take the spell and the rub would then be skipped as already active.
+# The spells the rubs give (1701 gold coin, 1712 small statue, 1705 moonstone cube, and since 12/01
+# 103 ruby bracelet, 712 silver ring, 307 studded orb) are left out of this pass -- a scroll would
+# take the spell and the rub would then be skipped as already active.
 # A rub that comes up empty just leaves that spell off; scrollbuff3 runs once, before the rubs.
 # Empty list -> don't call scrollbuff3: with no args it would read the whole UserVar.
-rub_spells    = %w[1701 1712 1705]
+rub_spells    = %w[1701 1712 1705 103 712 307]
 scroll_wanted = UserVars.scroll_buff_spells.to_s.split
 scroll_first  = scroll_wanted - rub_spells
 Script.run("scrollbuff3", scroll_first.join(" ")) unless scroll_first.empty?
@@ -47,6 +48,26 @@ end
 unless Spell[1705].active?
   Script.run("qverb", "rub moonstone cube")
   pause 3
+end
+
+# Scott 12/01: his three worn/carried rubs, same order as his alias. Each only while its spell is
+# down. Hands are empty here (cleared at the top; the weapon is readied right after).
+unless Spell[103].active?   # ruby bracelet: Spirit Defense
+  fput "rub my ruby brace"
+  waitrt?
+  waitcastrt?
+end
+unless Spell[712].active?   # silver ring: Cloak of Shadows
+  fput "rub my silver ring"
+  waitrt?
+  waitcastrt?
+end
+unless Spell[307].active?   # studded orb: Benediction (it lives in a container, so get / rub / stow)
+  fput "get my studded orb"
+  fput "rub my studded orb"
+  waitrt?
+  waitcastrt?
+  fput "stow my studded orb"
 end
 
 fput "ready weapon"
