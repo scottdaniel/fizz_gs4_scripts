@@ -46,6 +46,9 @@
 # Hags verified live 11/24 (about 25-32 mana a cast), greater moor wights 11/30. No casting
 # once the leech limit is reached (about a full mana bar not yet recovered).
 #
+# TREMORS (909) on any target: when 2 or more creatures are on their feet it goes first, to
+# knock them down (see the Tremors section below). Never with another player in the room.
+#
 # Order per pass: spell (if mana >= the spell's cost + 1) -> Symbol of Mana -> reserve scroll
 # -> wand. A wand in hand that's wrong for THIS target (a fire wand when the next target is a
 # hag) is put back in the fresh container first, never waved. Out of mana and out of suitable
@@ -526,6 +529,50 @@ def cast_reserve_scroll(foe, plan)
   false
 end
 
+# --- Tremors (909) ----------------------------------------------------------------------------
+# Scott 11/30: knock them down when there are 2 or more creatures. gswiki Tremors_(909): hits
+# everyone outside the caster's group in the room; whatever falls is "feeble" (easier to hit)
+# for 10 seconds. Cast from his own mana only, at most once every tremors_gap_secs -- past the
+# 10 seconds, so a creature that shrugs it off doesn't get it cast over and over.
+def tremors_min_creatures
+  2
+end
+def tremors_gap_secs
+  15
+end
+
+# Live creatures that are on their feet (a fallen or flying one doesn't count).
+def tremors_standing
+  Array(GameObj.targets).reject do |t|
+    t.status.to_s =~ /dead|gone|lying|prone|sitting|kneeling|sleeping|flying|hovering/i ||
+      t.name.to_s =~ /animated/i
+  end
+end
+
+def tremors_wanted?
+  return false unless Spell[909].known?
+  return false if Time.now.to_f - $picko_tremors_at.to_f < tremors_gap_secs
+  return false if checkmana < spell_mana(909, 9) + 1
+  return false unless Array(GameObj.pcs).empty?   # it would knock another player down
+  tremors_standing.size >= tremors_min_creatures
+end
+
+def cast_tremors
+  count = tremors_standing.size
+  fput "release" if checkprep != "None"
+  return if checkmana < spell_mana(909, 9) + 1    # overexertion rule
+
+  echo "Tremors: #{count} creatures on their feet"
+  $picko_tremors_at = Time.now.to_f
+  text = cast_and_collect("incant 909")
+  if text =~ cant_cast_wounded
+    Script.run("eherbs", "--spellcast")
+    return
+  end
+  waitcastrt?
+  waitrt?
+end
+
 # --- main -------------------------------------------------------------------------------------
 
 # The target Lich thinks the game has: the current target (even if dead, so the caller can hand
@@ -565,7 +612,9 @@ if $oteska_last_plan != plan[:label]
   $oteska_last_plan = plan[:label]
 end
 
-if leech_wanted?(foe)
+if tremors_wanted?
+  cast_tremors
+elsif leech_wanted?(foe)
   leech_foe(foe)
 elsif checkmana >= plan[:floor]
   attack_spell(foe, plan)
