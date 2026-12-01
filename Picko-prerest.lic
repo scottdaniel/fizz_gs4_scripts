@@ -27,12 +27,19 @@ DownstreamHook.add("shiny_appraise_down", proc { |line|
     $shiny_appraising = Regexp.last_match(1).sub(/\A(?:an?|the|some)\s+/i, '').strip
   elsif $shiny_appraising
     # First quote only, then stop watching -- later lines ("It had 235 silvers on
-    # it.") must not overwrite it.
+    # it.") must not overwrite it. The shop answers before eloot puts the item
+    # away, so putting it away, a bank line or a "no thanks" also ends the watch
+    # (11/30: "I have no use for that", then "You deposit 26,157 silvers" was
+    # recorded as an orb's value).
     if text =~ /not buying anything this valuable today/i
       $shiny_quotes[$shiny_appraising] = :refused
       $shiny_appraising = nil
+    elsif text =~ /\A\s*(?:You (?:put|slip|tuck|add|place|stow|offer|deposit)\b|The teller\b)/
+      $shiny_appraising = nil
     elsif text =~ /([,0-9]+) (?:silvers?|for it if you want to sell|for this if you'd like)/
       $shiny_quotes[$shiny_appraising] = Regexp.last_match(1).delete(',').to_i
+      $shiny_appraising = nil
+    elsif text =~ /no use for|not quite my field|say I'm interested|worthless|I said no/i
       $shiny_appraising = nil
     end
   end
