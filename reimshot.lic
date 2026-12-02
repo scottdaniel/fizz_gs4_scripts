@@ -150,6 +150,13 @@ module ReimShot
     }
   end
 
+  # Rest till spirit 10, but never above this character's own maximum (Picko tops out at 9: the old
+  # fixed 10 made it rest for ever, 12/01). The max moves with enhancives, so it is read live.
+  def self.spirit_goal(want = 10)
+    cap = Char.max_spirit.to_i
+    cap.positive? ? [want, cap].min : want
+  end
+
   # What the profile changes from the one it is made from. The two boundaries are the Village's only
   # ways out: the Road gate and the Wind Tunnel with the exit vortex.
   def self.profile_overrides
@@ -163,7 +170,7 @@ module ReimShot
       "hunting_scripts" => "stand, ecleanse, symbolz", "hunting_commands" => "script #{attack_script}",
       "targets" => ".*", "loot_script" => "eloot",
       "fried" => "100", "oom" => "10", "encumbered" => "33",
-      "rest_till_exp" => "50", "rest_till_mana" => "100", "rest_till_spirit" => "10",
+      "rest_till_exp" => "50", "rest_till_mana" => "100", "rest_till_spirit" => spirit_goal.to_s,
       "wounded_eval" => 'checkbleeding || XMLData.injuries.any?{|key,value| value["wound"] > 1} || Char.percent_health <= 70',
       # Symbol of Return and the like have no business inside Reim: always walk
       "fog_return" => "0", "flee_count" => "4", "wander_wait" => "3",
@@ -277,6 +284,15 @@ module ReimShot
     @previous_op = UserVars.op unless setting("profile_current") == profile_name
     Script.run("bigshot", "profile load #{profile_name}")
     stop("bigshot didn't load the profile #{profile_name}.") unless setting("profile_current") == profile_name
+
+    # A profile made before the cap (or on a higher-spirit day) can ask for more spirit than the
+    # character has: bigshot itself would then rest for ever, so lower it in memory (UserVars.op).
+    op = UserVars.op
+    if op.is_a?(Hash) && op["rest_till_spirit"].to_s =~ /\A\d+\z/ && op["rest_till_spirit"].to_i > spirit_goal(op["rest_till_spirit"].to_i)
+      goal = spirit_goal(op["rest_till_spirit"].to_i)
+      say "the profile rests till spirit #{op['rest_till_spirit']} but your maximum is #{goal}: using #{goal}."
+      UserVars.op = op.merge("rest_till_spirit" => goal.to_s)
+    end
   end
 
   def self.shut_down
@@ -499,7 +515,7 @@ module ReimShot
     end
     mana = number("rest_till_mana", 100)
     return [:mana, "mana to reach #{mana}% (now #{Char.percent_mana}%)"] if Char.percent_mana < mana
-    spirit = number("rest_till_spirit", 0)
+    spirit = spirit_goal(number("rest_till_spirit", 0))
     return [:spirit, "spirit to reach #{spirit} (now #{Char.spirit})"] if Char.spirit < spirit
     nil
   end
