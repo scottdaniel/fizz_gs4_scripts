@@ -35,14 +35,16 @@
 #    ORB FROM MY BOOT, RUB MY ORB twice, PUT it back, CLIMB CHAIN confirms "This will use your paid
 #    entry"). The orb has 25 charges. Rubbing it clears any quest progress, which is why it is only
 #    rubbed when no quest is running. At most ONE new run per ;fizzreim; `noorb` never rubs.
-#  * Before a (re-)entry it runs ;Fizzleworth-prep here, then one pass of ;symbolz. ;stand and ;ecleanse run
-#    alongside, as in a bigshot hunt (a chain trap drops you for 10 s; ;stand gets you up).
-#    `;vars set reim_helpers=stand, ecleanse` changes the list (symbolz and ewaggle are ignored there).
-#  * NOTHING SPELLS UP OR BUFFS UNLESS IT IS SAFE: outside Reim, or standing in a vortex room with nothing alive
-#    and no attack script running. (Scott 11/27, after an old 20-minute ewaggle ran in the middle of the waves
-#    and took his mana from 129 to 8 just before a rare.) The sphere's ewaggle and prep and the symbol pass are
-#    watched while they run and killed the moment that stops being true. A ;symbolz found running while it
-#    fights is stopped.
+#  * Before a (re-)entry it runs ;Fizzleworth-prep here, then one pass of ;symbolz. ;stand, ;ecleanse and ;symbolz
+#    run alongside in Reim, as in a bigshot hunt (a chain trap drops you for 10 s; ;stand gets you up).
+#    `;vars set reim_helpers=stand, ecleanse` changes the others (symbolz always runs; ewaggle is ignored there).
+#  * VOLN SYMBOLS stay up WHILE FIGHTING: ;symbolz recasts whatever is ticked in `;symbolz setup` (Courage,
+#    Protection, Supremacy) the whole time you are in Reim, and is stopped for a rest trip and at the end.
+#    (Scott 11/29.)
+#  * NOTHING ELSE SPELLS UP OR BUFFS UNLESS IT IS SAFE: outside Reim, or standing in a vortex room with nothing
+#    alive and no attack script running. (Scott 11/27, after an old 20-minute ewaggle ran in the middle of the
+#    waves and took his mana from 129 to 8 just before a rare.) The sphere's ewaggle and prep are watched while
+#    they run and killed the moment that stops being true.
 #
 #  * Full mind. When the mind is full (must rest or saturated) it tries `boost longterm`, then
 #    `boost absorb` once the longterm boosts run out, one boost per full mind (the same dance
@@ -154,12 +156,12 @@ module FizzReim
   end
   # The scripts a bigshot hunt would have running (hunting_scripts: stand, ecleanse ...). Started when it enters
   # Reim, killed again when it leaves for a rest trip or ends; one you were already running yourself is left
-  # alone. `;vars set reim_helpers=stand, ecleanse` to change. symbolz and ewaggle buff, so they are never
-  # helpers, whatever the setting says: see "buffing" below.
+  # alone. `;vars set reim_helpers=stand, ecleanse` to change. symbolz is always one of them, whatever the setting
+  # says: Scott 11/29, the Voln symbols are kept up while hunting in Reim. ewaggle never is: see "buffing" below.
   def self.helper_list
     v = UserVars.reim_helpers.to_s.strip
     list = v.empty? ? %w[stand ecleanse] : v.split(/[,\s]+/).reject(&:empty?)
-    list.reject { |n| %w[symbolz ewaggle].include?(n.downcase) }
+    list.reject { |n| %w[symbolz ewaggle].include?(n.downcase) } + ["symbolz"]
   end
   def self.min_trip_minutes; 12; end   # no rest trip with less quest time than this left
 
@@ -970,12 +972,13 @@ module FizzReim
     @buffing = nil
   end
 
-  # The Voln symbols, one pass: ;symbolz casts whatever is missing and is then stopped again -- left running, it
-  # re-casts them in the middle of a fight.
+  # The Voln symbols, one pass before climbing in: ;symbolz casts whatever is missing and is then stopped again (in
+  # Reim it runs as a helper). One that is already running is left alone.
   def self.symbols_up
     return unless Script.exists?("symbolz") && safe_to_buff?
+    return if Script.running?("symbolz")
     @buffing = ["symbolz"]
-    Script.start("symbolz") unless Script.running?("symbolz")
+    Script.start("symbolz")
     12.times do
       sleep 0.5
       break unless safe_to_buff?
@@ -1101,10 +1104,6 @@ module FizzReim
     @entered = true          # we have been in Reim during this run: never start a second one
     start_treim
     helper_list.each { |n| start_helper(n) }
-    if Script.running?("symbolz")                 # ours is stopped as soon as it has cast; any other buffs mid-fight
-      Script.kill("symbolz")
-      echo "stopped ;symbolz: nothing buffs outside a safe room."
-    end
     boost_mind
     quest_boosts(now)
     $reim_retreat_ready = false
