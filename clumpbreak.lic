@@ -6,8 +6,10 @@
      version: 0.1
         note: Written with assistance from Claude (Anthropic).
 
-  Breaks open the clumps of excrement Reim chests hand out, and picks up what comes out, before
-  eloot sells. eloot counts them as "breakable", but that routine is made for rocks: it breaks,
+  Breaks open the clumps of excrement and the dusty glass jars Reim chests hand out, and picks up
+  what comes out, before eloot sells. (The jar was added 12/01: eloot broke one at the Icemule
+  tavern -- "You toss your glass jar to the ground, causing it to shatter ... some silver coins
+  scattered across the ground" -- and walked off without the silver.) eloot counts them as "breakable", but that routine is made for rocks: it breaks,
   empties your hands and never looks at the floor, so the silver stayed there (11/29 23:14).
 
   Takes each one from wherever you wear it (GET MY EXCREMENT, up to 10), breaks it in your right
@@ -21,10 +23,16 @@
 module ClumpBreak
   def self.max_clumps; 10; end
 
+  # What it breaks: the names as they appear in your hands / containers, and the GET word for each.
+  # A gem jar ("glass jar containing ...", see orb_jars) is not one of these.
+  def self.kinds; { "excrement" => /excrement/i, "dusty glass jar" => /dusty glass jar/i }; end
+
+  def self.broken_text; /As you break apart|causing it to shatter|freeing whatever was inside/i; end
+
   def self.hands; [GameObj.right_hand, GameObj.left_hand]; end
 
   def self.held_clump
-    hands.find { |hand| hand.id && hand.name.to_s =~ /excrement/i }
+    hands.find { |hand| hand.id && kinds.values.any? { |re| hand.name.to_s =~ re } }
   end
 
   # The next one out of your containers, or nil when there are none (or no hand for it).
@@ -33,12 +41,15 @@ module ClumpBreak
       echo "both hands are full: leaving any clumps where they are."
       return nil
     end
-    waitrt?
-    reply = dothistimeout("get my excrement", 5, /You (?:remove|retrieve|get|grab|pull|take|reach|pick)|Get what|What were you referring|free hand/i).to_s
-    return nil if reply.empty? || reply =~ /Get what|What were you referring|free hand/i
-    20.times do
-      return held_clump if held_clump
-      sleep 0.1
+    kinds.each_key do |word|
+      waitrt?
+      reply = dothistimeout("get my #{word}", 5, /You (?:remove|retrieve|get|grab|pull|take|reach|pick)|Get what|What were you referring|free hand/i).to_s
+      return nil if reply =~ /free hand/i
+      next if reply.empty? || reply =~ /Get what|What were you referring/i
+      20.times do
+        return held_clump if held_clump
+        sleep 0.1
+      end
     end
     nil
   end
@@ -55,10 +66,11 @@ module ClumpBreak
     swap if swapped                     # BREAK has only been seen with it in the right hand
     before = hands.map(&:id)
     waitrt?
-    reply = dothistimeout("break ##{clump.id}", 6, /As you break apart|Break what|can't|cannot|What were you referring/i).to_s
-    broke = !(reply =~ /As you break apart/i).nil?
+    reply = dothistimeout("break ##{clump.id}", 6, /As you break apart|causing it to shatter|Break what|can't|cannot|What were you referring/i).to_s
+    broke = !(reply =~ broken_text).nil?
     if broke
       sleep 1
+      # the jar's text arrives as "You toss your glass jar to the ground ... silver coins scattered"
       hands.select { |hand| hand.id && !before.include?(hand.id) }.each do |found|
         echo "it held #{found.name}: stowing it."
         waitrt?
