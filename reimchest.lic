@@ -75,7 +75,7 @@ module ReimChest
     held = [GameObj.right_hand.id, GameObj.left_hand.id]
     waitrt?
     reply = dothistimeout("search ##{box.id}", 6,
-      /tentatively open|vanishes|dirt|scrip|energy|reputation|Roundtime|You search|What were you|can't|cannot/i).to_s
+      /tentatively open|vanishes|dirt|\bscrip\b|energy|reputation|Roundtime|You search|What were you|can't|cannot/i).to_s
     echo "fried: searched one #{box.name}, now resting: #{reply.strip.empty? ? 'no answer' : reply.strip[0, 140]}"
     sleep 1.5
     waited = Time.now.to_f
