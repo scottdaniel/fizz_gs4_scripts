@@ -198,11 +198,11 @@ foe ||= GameObj.targets.find { |t| t.status.to_s !~ /dead|gone/ && t.name !~ /an
 exit if target_dead?(foe)
 
 # Swamp hags are immune to fire AND steam (Scott 11/24), which is everything this routine casts
-# and most of what it waves. Hand the pass to Picko-attack-oteska, which picks shock/cold for
-# hags (Major Shock, shock/cold wands, never coral or fire). ecleanse: add Picko-attack-oteska
+# and most of what it waves. Hand the pass to Picko-attack-leech, which picks shock/cold for
+# hags (Major Shock, shock/cold wands, never coral or fire). ecleanse: add Picko-attack-leech
 # to the pause list, it runs as a child of this script.
 if foe.name.to_s =~ /swamp hag/i
-  Script.run("Picko-attack-oteska")
+  Script.run("Picko-attack-leech")
   exit
 end
 

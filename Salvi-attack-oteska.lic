@@ -20,7 +20,7 @@
 #
 # The one thing added here is the target settle. bigshot (priority: true) swaps to a new target by
 # sending `target #id` and starting this script in the same breath, while XMLData.current_target_id
-# trails the game. Picko-attack-oteska cast the wrong element at a swamp hag that way on 11/10. Here
+# trails the game. Picko-attack-leech cast the wrong element at a swamp hag that way on 11/10. Here
 # the risk is the wrong SPELL (301 on a living hag does nothing), and both routines cast with the
 # implicit target (`incant 301`, `incant 118`, `incant 309`), so the target is read until it holds
 # and re-sent if the game's target isn't the one being fought before handing off.

@@ -1,0 +1,201 @@
+# Picko-attack-reim.lic
+# Picko's attack script for ;reimshot (the Village of Reim, hunted the bigshot way): bigshot runs it
+# once per pass against the target it has locked, it makes ONE attack decision and returns.
+#
+#   EVERYDAY: Minor Steam -- Minor Water (903) EVOKEd (INCANT 903 EVOKE, 5 mana, needs 20 ranks of
+#   Elemental Lore, Fire; gswiki Minor_Water_(903)) -- to save mana (Scott 12/01).
+#
+#   SWARMED (3 or more creatures on their feet): Tremors (909) to knock them down, at most once every
+#   15 seconds and never with another player in the room, otherwise Major Fire (908).
+#
+#   OUT OF MANA (under 6), or steam can't be cast: the pass goes to Picko-attack-leech for what it
+#   does when mana is gone (Symbol of Mana, the reserve scrolls, wands, and the flag that sends
+#   bigshot to rest). If steam is simply unavailable it casts Major Fire as usual.
+#
+#   Then reimchest.lic: when the fight is over and the mind is fried, search ONE chest (see it).
+#
+# No Mana Leech here (Picko-attack-leech leeches servants, and uses Major Fire on the chimeras and
+# snakes at Marsh Keep). A steam that doesn't go off (nothing cast) turns steam off for 10 minutes and
+# says so.
+#
+# UNVERIFIED (first live run still to come): that Minor Steam works well on Reim's creatures. The wiki
+# says they are all non-corporeal undead scaled to your level, and its Minor Steam example is a wraith.
+
+# These are methods, not constants: a script's constants survive between runs.
+def swarm_count
+  3
+end
+
+def evoke_mana
+  5
+end
+
+def tremors_gap_secs
+  15
+end
+
+def spell_mana(num, fallback)
+  c = Spell[num].mana_cost.to_i
+  c.positive? ? c : fallback
+end
+
+def steam_ok?
+  return false if Time.now.to_f < $picko_steam_off_until.to_f
+  Spell[903].known? && Skills.elemental_lore_fire.to_i >= 20
+rescue StandardError
+  false
+end
+
+# Live creatures on their feet (a fallen or flying one doesn't count).
+def standing_foes
+  Array(GameObj.targets).reject do |t|
+    t.status.to_s =~ /dead|gone|lying|prone|sitting|kneeling|sleeping|flying|hovering/i ||
+      t.name.to_s =~ /animated/i
+  end
+end
+
+def swarmed?
+  standing_foes.size >= swarm_count
+end
+
+def target_dead?(foe)
+  return true if foe.nil?
+  return true if foe.status.to_s =~ /dead|gone/
+  !Array(GameObj.targets).any? { |t| t.id.to_i == foe.id.to_i && t.status.to_s !~ /dead|gone/ }
+end
+
+# The target Lich thinks the game has (even if dead, so the caller can hand control back for
+# looting), else the first live creature.
+def current_foe
+  foe = Array(GameObj.targets).find { |t| t.id.to_i == XMLData.current_target_id.to_i } if XMLData.current_target_id
+  foe || Array(GameObj.targets).find { |t| t.status.to_s !~ /dead|gone/ && t.name !~ /animated/ }
+end
+
+def cant_cast_wounded
+  /can't think clearly enough to prepare a spell/i
+end
+
+# Sends cast_cmd and collects every line through the roundtime message (same as Picko-attack-leech).
+def cast_and_collect(cast_cmd)
+  text_lines = []
+  put cast_cmd
+  end_time = Time.now.to_f + 5
+  loop do
+    line = get?
+    if line.nil?
+      sleep 0.1
+    else
+      text_lines << line
+      break if line =~ /Roundtime: \d+ sec|Cast Roundtime \d+ Seconds?\.?/i || line =~ cant_cast_wounded
+    end
+    break if Time.now.to_f >= end_time
+  end
+  text_lines.join(' ')
+end
+
+# A wound that stops casting: run eherbs once, instead of retrying.
+def wounded?(text)
+  return false unless text =~ cant_cast_wounded
+  Script.run("eherbs", "--spellcast")
+  true
+end
+
+# One bolt (Minor Steam or Major Fire) at foe, in stance offensive, then back to defensive.
+# Returns the cast's text, or nil if nothing was sent.
+def bolt_at(foe, command, floor)
+  fput "release" if checkprep != "None"
+  fput "stance offensive" if stance != "offensive"
+  # Live mana right before the cast: casting short overextends you.
+  if checkmana < floor
+    fput "stance defensive"
+    return nil
+  end
+
+  # INCANT hits whatever the game has targeted: if that isn't foe (the swap hasn't settled), skip this
+  # pass rather than cast at the wrong one.
+  unless XMLData.current_target_id.to_i == foe.id.to_i
+    sleep 0.3
+    unless XMLData.current_target_id.to_i == foe.id.to_i
+      echo "target changed under us (wanted #{foe.name}) -- skipping this cast."
+      fput "stance defensive"
+      return nil
+    end
+  end
+
+  text = cast_and_collect(command)
+  wounded?(text)
+  waitcastrt?
+  waitrt?
+  fput "stance defensive"
+  text
+end
+
+def steam_floor
+  evoke_mana + 1
+end
+
+def fire_floor
+  spell_mana(908, 8) + 1
+end
+
+def steam_at(foe)
+  text = bolt_at(foe, "incant 903 evoke", steam_floor)
+  return if text.nil? || text =~ cant_cast_wounded
+  return if text =~ /Cast Roundtime|Roundtime: \d+ sec|hurl/i
+
+  $picko_steam_off_until = Time.now.to_f + 600
+  echo "Minor Steam didn't go off (#{text.strip[0, 120]}) -- off for 10 minutes."
+end
+
+def tremors_wanted?
+  return false unless Spell[909].known?
+  return false if Time.now.to_f - $picko_tremors_at.to_f < tremors_gap_secs
+  return false if checkmana < spell_mana(909, 9) + 1
+  return false unless Array(GameObj.pcs).empty?   # it would knock another player down
+
+  swarmed?
+end
+
+def cast_tremors
+  count = standing_foes.size
+  fput "release" if checkprep != "None"
+  return if checkmana < spell_mana(909, 9) + 1    # overexertion rule
+
+  echo "Tremors: #{count} creatures on their feet"
+  $picko_tremors_at = Time.now.to_f
+  text = cast_and_collect("incant 909")
+  wounded?(text)
+  waitcastrt?
+  waitrt?
+end
+
+foe = current_foe
+
+unless target_dead?(foe)
+  waitrt?
+  waitcastrt?
+
+  # Bigshot sends TARGET and starts this script in the same breath, and the target id trails the game
+  # by a moment: take the target that survives a second read.
+  sleep 0.3
+  latest = current_foe
+  foe = latest if latest && latest.id.to_i != foe.id.to_i
+  fput "target ##{foe.id}" unless target_dead?(foe) || XMLData.current_target_id.to_i == foe.id.to_i
+
+  mana = checkmana
+  if target_dead?(foe)
+    nil
+  elsif tremors_wanted?
+    cast_tremors
+  elsif swarmed? && mana >= fire_floor
+    bolt_at(foe, "incant 908", fire_floor)
+  elsif steam_ok? && mana >= steam_floor
+    steam_at(foe)
+  elsif !steam_ok? && mana >= fire_floor && !swarmed?
+    bolt_at(foe, "incant 908", fire_floor)     # no steam to be had: the ordinary Major Fire
+  else
+    Script.run("Picko-attack-leech")           # out of mana: Symbol of Mana, scrolls, wands, rest
+  end
+end
+
+Script.run("reimchest")

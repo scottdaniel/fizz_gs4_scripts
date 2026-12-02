@@ -368,7 +368,7 @@ end
 # that night, because the profile's wand type is just "wand" and "get wand" hands back whatever is
 # first in the container). So against a hag only the wands below are drawn, by name, never a plain
 # "get wand"; a wrong one in hand goes back to the fresh container. Same lists as
-# Picko-attack-oteska.lic: shock/cold first, then the rest of the damage wands minus every fire
+# Picko-attack-leech.lic: shock/cold first, then the rest of the damage wands minus every fire
 # (golden, drake, electrum, ebony) and steam (green coral) wand. These are methods, not constants,
 # so an edit applies without a Lich restart.
 def hag_foe?(foe)

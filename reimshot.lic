@@ -2,23 +2,32 @@
       author: Fizzleworth
         name: reimshot
         game: gemstone
-        tags: reim, sorcerer, bigshot, hunting, afk
-    requires: Lich > 5.14.2, bigshot, go2, symbolz, Fizzleworth-prep, Fizzleworth-prerest, Fizzleworth-attack-reim
-     version: 0.1
+        tags: reim, bigshot, hunting, afk
+    requires: Lich > 5.14.2, bigshot, go2, symbolz, and the character's own <Name>-prep, <Name>-prerest and <Name>-attack-reim
+     version: 0.2
         note: Written with assistance from Claude (Anthropic).
 
   The Village of Reim, hunted the bigshot way (Scott 11/28). ;fizzreim walks the whole dungeon to
-  the Emperor; this one stays in the first area and treats it as an ordinary hunting ground:
+  the Emperor; this one stays in the first area and treats it as an ordinary hunting ground. Reim
+  is instanced by level group and its creatures scale to you, all non-corporeal undead (gswiki
+  Settlement_of_Reim), so any character can use it; it is a good Voln favor farm.
+
+  CHARACTER-NEUTRAL (12/01). It runs the character's own scripts, found by name:
+      <Name>-prep           run at the inn as `;<Name>-prep here` (its buffs and rubs)
+      <Name>-prerest        bigshot's rest commands, as `script <Name>-prerest reim`: must have a
+                            reim mode (no shopping, no bounties; see Picko-prerest.lic)
+      <Name>-attack-reim    bigshot's hunting command (Picko-attack-reim.lic, Fizzleworth-attack-reim.lic)
+  `;vars set reimshot_prep=X`, `reimshot_prerest=X` and `reimshot_attack=X` pick other scripts. It
+  stops at the start, saying which one is missing.
 
     1. At the Thirsty Penguin Inn, Parlour (3428): rests until mind is 50% and mana full (the
-       profile's rest-till settings), then ;Fizzleworth-prep here (which includes the scroll spell-up
-       while this runs, whatever `prep_scrollbuff` says) and the Voln symbols of Courage,
-       Protection and Supremacy.
+       profile's rest-till settings), then ;<Name>-prep here (for Fizzleworth that includes the
+       scroll spell-up while this runs, whatever `prep_scrollbuff` says) and the Voln symbols of
+       Courage, Protection and Supremacy.
     2. The Base Camp bounty board, when there is something to do there (see TASKS).
     3. Down to the approach and up the chains into the Village.
     4. ;bigshot single on its own profile: it hunts until fried, hurt, encumbered or out of mana,
-       walks to the inn and runs ;Fizzleworth-prerest reim (which readies the runestaff for the
-       logic boost, and skips bounty_chooser and buyitems). Then back to 1.
+       walks to the inn and runs ;<Name>-prerest reim. Then back to 1.
 
   THE QUEST CLOCK. A Reim quest lasts two real hours, resting included. bigshot is called home
   with 3 minutes left, no hunt starts with under 8, and then a finished task is handed in. A
@@ -72,8 +81,9 @@
 
   CHESTS (Scott 11/29, who expects traps): at most ONE per rest, and only once you are fried, just
   before bigshot goes home to rest and heal. This notes where it last saw a "large glowing chest";
-  Fizzleworth-attack-reim, as its fight ends with your mind at the profile's fried value, searches
-  one here or walks to that room for it (see fried_chest there). Never while hunting otherwise.
+  the attack script, as its fight ends with your mind at the profile's fried value, searches
+  one here or walks to that room for it (see fried_chest in Fizzleworth-attack-reim.lic, or
+  reimchest.lic, which Picko-attack-reim uses). Never while hunting otherwise.
   `nochest`: none at all. A "chest" is any room object that is a chest, trunk, box, strongbox or
   coffer, bar the alms box that always stands in one room (Scott's 11/29 SEARCH TRUNK: "You
   tentatively open the runic trunk.", creatures rushed in, it vanished).
@@ -119,6 +129,15 @@ module ReimShot
   def self.logout_wait_seconds; 60; end # AFK and done: this long to say no before QUIT
   def self.symbols; { 9805 => "symbol of courage", 9806 => "symbol of protection", 9816 => "symbol of supremacy" }; end
 
+  # The character's own scripts (see the header). A UserVar picks another one.
+  def self.script_name(kind, default)
+    value = UserVars.send("reimshot_#{kind}").to_s.strip
+    value.empty? ? default : value
+  end
+  def self.prep_script;    script_name("prep",    "#{Char.name}-prep");        end
+  def self.prerest_script; script_name("prerest", "#{Char.name}-prerest");     end
+  def self.attack_script;  script_name("attack",  "#{Char.name}-attack-reim"); end
+
   # treim's TRAP_RESPONSES, plus the chain it lacks (gswiki.play.net/Reim)
   def self.traps
     {
@@ -139,9 +158,9 @@ module ReimShot
                overkill lte_boost bounty_eval] + ("b".."j").map { |l| "hunting_commands_#{l}" }
     blank.to_h { |key| [key, ""] }.merge(
       "profile_current" => profile_name, "save_profile_name" => "",
-      "resting_room_id" => rest_room.to_s, "resting_commands" => "script Fizzleworth-prerest reim",
+      "resting_room_id" => rest_room.to_s, "resting_commands" => "script #{prerest_script} reim",
       "hunting_room_id" => village_room.to_s, "hunting_boundaries" => "24977,24895",
-      "hunting_scripts" => "stand, ecleanse, symbolz", "hunting_commands" => "script Fizzleworth-attack-reim",
+      "hunting_scripts" => "stand, ecleanse, symbolz", "hunting_commands" => "script #{attack_script}",
       "targets" => ".*", "loot_script" => "eloot",
       "fried" => "100", "oom" => "10", "encumbered" => "33",
       "rest_till_exp" => "50", "rest_till_mana" => "100", "rest_till_spirit" => "10",
@@ -307,7 +326,7 @@ module ReimShot
       if !checkstanding
         fput "stand"
       elsif hostiles?
-        Script.run("Fizzleworth-attack-reim")
+        Script.run(attack_script)
       else
         climb_rope
       end
@@ -318,7 +337,7 @@ module ReimShot
   # bigshot can't wander out of a pitfall trap. Climb once nothing in it is alive and the attack
   # and looting have been done for 3 seconds.
   def self.climb_out_of_pit
-    busy = hostiles? || %w[Fizzleworth-attack-reim eloot].any? { |name| Script.running?(name) }
+    busy = hostiles? || [attack_script, "eloot"].any? { |name| Script.running?(name) }
     if !in_pit? || busy
       @pit_clear_since = nil
       return
@@ -535,7 +554,7 @@ module ReimShot
   end
 
   def self.prepare
-    Script.run("Fizzleworth-prep", "here")
+    Script.run(prep_script, "here")
     symbols.each do |num, command|
       next if Spell[num].active?
       waitrt?
@@ -685,7 +704,7 @@ module ReimShot
     if fell
       escape_pit
       walk_to(rest_room, "the inn")
-      Script.run("Fizzleworth-prerest", "reim")   # the rest bigshot didn't get to
+      Script.run(prerest_script, "reim")   # the rest bigshot didn't get to
     end
 
     sleep 1 while $go4invoker_away
@@ -812,7 +831,7 @@ module ReimShot
   end
 
   def self.start_problem
-    missing = %w[bigshot go2 symbolz Fizzleworth-prep Fizzleworth-prerest Fizzleworth-attack-reim].reject { |name| Script.exists?(name) }
+    missing = ["bigshot", "go2", "symbolz", prep_script, prerest_script, attack_script].reject { |name| Script.exists?(name) }
     return "can't find #{missing.join(', ')}." unless missing.empty?
     busy = %w[bigshot fizzreim treim fizzcycle fizzarts].select { |name| Script.running?(name) }
     return "#{busy.join(' and ')} already running: stop it first." unless busy.empty?

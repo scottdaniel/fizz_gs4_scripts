@@ -2,6 +2,11 @@
 
 module PickoPrerest
 
+# `;Picko-prerest reim` (;reimshot's rests at the Icemule inn, on the Reim quest clock): no shopping,
+# no bounty board, and no pawnshop run -- the quest is a two-hour clock, and none of those trips help
+# it. Everything else is the same. Same as Fizzleworth-prerest reim.
+reim = Script.current.vars[1].to_s.downcase == "reim"
+
 # First, get off any unmapped room (go2 "current room not found"): see unlost.lic.
 # Stops here -- bigshot is stopped too -- if it can't walk out.
 Script.run("unlost")
@@ -14,6 +19,9 @@ Script.run("backtorest")
 exit if $backtorest_failed
 
 Script.run("eherbs")
+# Reim chests hand out clumps of dirt with silver or a gem inside; the eloot sell only empties your
+# hands, so open them first (as Fizzleworth-prerest does).
+Script.run("clumpbreak") if reim && Script.exists?("clumpbreak")
 Script.start("eloot_guard") unless Script.running?("eloot_guard")  # unpauses eloot when its containers are full
 Script.run("diskwait")  # eloot only finds the disk's boxes if the disk is here when the sell starts (10/28)
 # While eloot sells, note every appraisal it asks a shopkeeper for: the line
@@ -63,14 +71,14 @@ Script.run("unburden")  # a box eloot left in hand (10/24: crashed pool count) -
 # eloot keeps every statue, cube, coin, gold ring and wand on its exclude list, so sell what is
 # over the limits in data/GSIV/Picko/sell_extras.yaml, plus the spent wands in the buckskin bag
 # (no walking when there is nothing extra).
-Script.run("sell_extras")
+Script.run("sell_extras") unless reim
 Script.run("reservecheck")  # which reserve-scroll spells are still fresh ($reserve_spells)
 # Picks a bounty for what he is hunting (skeletal ice troll / cold guardian / frost giant,
 # plus heirloom and rescue-child tasks in the Ice Plains / Icemule Trail areas); lists live in
 # data/GSIV/Picko/bounty_chooser.yaml. Works without Bounty Boosts. (Was: undead_bounty kill
 # Skeletal ice troll.)
-Script.run("bounty_chooser")
-Script.run("buyitems")
+Script.run("bounty_chooser") unless reim
+Script.run("buyitems") unless reim
 
 # Sweep every wand out of the default stow container into the active bigshot
 # profile's fresh-wand container, staged for waving. "wand" is no longer a STOW

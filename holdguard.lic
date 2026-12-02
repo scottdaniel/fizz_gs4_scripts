@@ -6,7 +6,7 @@
 # do -- while the snake squeezed for 80 seconds. Casting still works while held. The same goes for
 # a hold that starts while bigshot is resting or walking home.
 #
-#   ;holdguard Picko-attack-oteska    the attack script to run; it stays running
+#   ;holdguard Picko-attack-leech    the attack script to run; it stays running
 #   ;kill holdguard
 #
 # It only acts while you're held, and only after no copy of the attack script has run for a few
@@ -93,7 +93,7 @@ end
 
 attack = Script.current.vars[1].to_s.strip
 if attack.empty?
-  say "which attack script? e.g. ;holdguard Picko-attack-oteska"
+  say "which attack script? e.g. ;holdguard Picko-attack-leech"
   exit
 end
 unless Script.exists?(attack)

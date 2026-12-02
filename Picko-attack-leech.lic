@@ -1,9 +1,9 @@
-# Picko-attack-oteska.lic
+# Picko-attack-leech.lic
 # Bigshot custom attack routine for Picko (Wizard) in the Oteska / Miasmal Forest hunt
 # (River's Rest, profile oteska.yaml) and outside Marsh Keep (marsh_keep_outside.yaml).
 # Drop it into bigshot's hunting AND quick command lists as a single command:
 #
-#   script Picko-attack-oteska
+#   script Picko-attack-leech
 #
 # Same contract as Picko-attack-fire.lic: bigshot runs it once against the target it has
 # locked, it makes ONE attack decision and returns, and bigshot calls it again every pass
