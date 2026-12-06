@@ -1,0 +1,102 @@
+# flag_setup.lic
+#
+# Run once on a new character to set its game FLAGs the way all the characters
+# have them. Reads the FLAG table, sends FLAG <name> ON/OFF only for the flags
+# that are wrong, then reads the table again and reports each flag.
+#
+#   ;flag_setup        set the flags below and check they took
+#
+# Running it again is harmless: flags that are already right are left alone.
+#
+# Verified against Lysandar's 12/06 log (all nine set by hand there):
+#   FLAG lists "  <Name>   ON|OFF  <behavior text>" rows under a
+#   "Flag  Status  Behavior for this setting" header, then the prompt.
+#   FLAG <name> ON|OFF answers with one line, e.g.
+#     flag ShowRoomID on   -> "You will now display the room ID."
+#     flag NoMarkedDrop on -> "You will be prevented from using PUT, DROP, PLACE, or EMPTY
+#                              FEET to move an item with your MARK out of your inventory."
+# SaferDrop is left alone on purpose: OFF (the default) is fine.
+#     flag Death on        -> "You will now log off shortly after death if inactive."
+#     flag Inventory off   -> "You have disabled viewing of inventory and container windows."
+
+module FlagSetup
+
+# Kept as a method, not a constant: Lich keeps a script's constants between
+# runs, so an edit to a constant list would not take until Lich restarts.
+def self.wanted
+  {
+    'SaferSpells'   => 'ON',
+    'ShowRoomID'    => 'ON',
+    'NoAmbientMsg'  => 'ON',
+    'NoMarkedDrop'  => 'ON',
+    'Death'         => 'ON',
+    'Dialogs'       => 'OFF',
+    'Inventory'     => 'OFF',
+    'LegacyPetMove' => 'OFF',
+    'SortedView'    => 'ON',
+  }
+end
+
+# Turns the FLAG table's lines into { 'saferspells' => 'ON', ... } (names
+# lowercased, since the game takes them in any case).
+def self.parse_flags(lines)
+  flags = {}
+  Array(lines).each do |line|
+    # Status is always upper case in the table, so "Roxley on the..." from
+    # unrelated game output caught mid-reply is not taken for a flag.
+    flags[Regexp.last_match(1).downcase] = Regexp.last_match(2) if line =~ /^\s*([A-Za-z]+)\s+(ON|OFF)\s/
+  end
+  flags
+end
+
+# The character's flags as a hash, or nil if FLAG didn't answer in time.
+def self.read_flags
+  capture = Lich::Util.capture_command('flag', /Flag\s+Status\s+Behavior/, /<prompt/,
+                                       usexml: false, quiet: true, silent: true, timeout: 8)
+  flags = parse_flags(capture.lines)
+  capture.status == :complete && !flags.empty? ? flags : nil
+end
+
+def self.run
+  before = read_flags
+  if before.nil?
+    echo 'flag_setup: FLAG did not answer, so all nine flags will be sent.'
+    before = {}
+  end
+
+  sent = []
+  wanted.each do |name, state|
+    next if before[name.downcase] == state
+
+    fput "flag #{name} #{state.downcase}"
+    sent << name
+  end
+
+  after = read_flags
+  if after.nil?
+    echo "flag_setup: sent #{sent.empty? ? 'nothing' : sent.join(', ')}, but FLAG did not answer, so nothing is checked. Type FLAG to look."
+    return
+  end
+
+  wrong = []
+  wanted.each do |name, state|
+    now = after[name.downcase]
+    note = if now.nil? then 'NOT IN FLAG LIST'
+           elsif now != state then "is #{now}, wanted #{state}"
+           elsif sent.include?(name) then 'set'
+           else 'already set'
+           end
+    wrong << name unless now == state
+    echo format('flag_setup: %-14s %-3s  %s', name, state, note)
+  end
+
+  if wrong.empty?
+    echo "flag_setup: all #{wanted.size} flags are right (#{sent.size} changed)."
+  else
+    echo "flag_setup: #{wrong.size} flag(s) did not take: #{wrong.join(', ')}."
+  end
+end
+
+end # module
+
+FlagSetup.run
