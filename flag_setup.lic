@@ -59,8 +59,14 @@ def self.parse_flags(lines)
 end
 
 # The character's flags as a hash, or nil if FLAG didn't answer in time.
+# Hides the whole reply, from its first line ("You may also access these
+# settings...", or the table header should that line ever go) through the
+# SaferSpells row, which is the table's last row (Healotic 12/07). Ending on
+# that row rather than the next prompt means a prompt arriving mid-reply can't
+# cut the table short.
 def self.read_flags
-  capture = Lich::Util.capture_command('flag', /Flag\s+Status\s+Behavior/, /<prompt/,
+  capture = Lich::Util.capture_command('flag', /You may also access these settings|Flag\s+Status\s+Behavior/,
+                                       /^\s*SaferSpells\s+(?:ON|OFF)\s/,
                                        usexml: false, quiet: true, silent: true, timeout: 8)
   flags = parse_flags(capture.lines)
   capture.status == :complete && !flags.empty? ? flags : nil
@@ -91,7 +97,7 @@ end
 def self.run
   before = read_flags
   if before.nil?
-    echo "flag_setup: FLAG did not answer, so all #{wanted.size} flags will be sent."
+    echo "FLAG did not answer, so all #{wanted.size} flags will be sent."
     before = {}
   end
 
@@ -108,7 +114,7 @@ def self.run
 
   after = read_flags
   if after.nil?
-    echo "flag_setup: sent #{sent.empty? ? 'nothing' : sent.join(', ')}, but FLAG did not answer, so nothing is checked. Type FLAG to look."
+    echo "sent #{sent.empty? ? 'nothing' : sent.join(', ')}, but FLAG did not answer, so nothing is checked. Type FLAG to look."
   else
     wrong = []
     wanted.each do |name, state|
@@ -119,18 +125,18 @@ def self.run
              else 'already set'
              end
       wrong << name unless now == state
-      echo format('flag_setup: %-14s %-3s  %s', name, state, note)
+      echo format('%-14s %-3s  %s', name, state, note)
     end
   end
-  echo format('flag_setup: %-14s %-3s  %s', 'spell sharing', 'ON', spells)
+  echo format('%-14s %-3s  %s', 'spell sharing', 'ON', spells)
 
   return if after.nil?
 
   if wrong.empty? && spells_ok
-    echo "flag_setup: all #{wanted.size} flags are right (#{sent.size} changed), and spell info is shared."
+    echo "all #{wanted.size} flags are right (#{sent.size} changed), and spell info is shared."
   else
     bad = wrong + (spells_ok ? [] : ['spell sharing'])
-    echo "flag_setup: #{bad.size} setting(s) did not take: #{bad.join(', ')}."
+    echo "#{bad.size} setting(s) did not take: #{bad.join(', ')}."
   end
 end
 
