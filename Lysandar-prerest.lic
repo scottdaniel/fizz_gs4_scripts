@@ -1,0 +1,48 @@
+#Lysandar-prerest.lic
+#Monk version of Brayis-prerest.lic (Lysandar, free account) -- the gburrow_orcs
+#profile's resting chores ("store all", then eherbs, eloot sell, ewaggle) plus the
+#shared ones the other characters run, and the free-account silver banking from
+#Htrow-prerest.lic.
+#
+#Left out on purpose: buyitems (no rub items, no items_to_buy) and bounty_chooser
+#(ebounty runs his bounties; its default_profile is gburrow_orcs).
+
+module LysandarPrerest
+
+# The profile's old resting command: both cestus back into the black silk cloak,
+# hands free for eherbs. Verified 12/07: "You put an imflass-studded cestus in your
+# black silk cloak." (x2).
+fput "store all"
+
+# First, get off any unmapped room (go2 "current room not found"): see unlost.lic.
+# Stops here -- bigshot is stopped too -- if it can't walk out.
+Script.run("unlost")
+exit if $unlost_failed
+
+Script.run("eherbs")
+Script.start("eloot_guard") unless Script.running?("eloot_guard")  # unpauses eloot when its containers are full
+Script.run("diskwait")  # eloot only finds the disk's boxes if the disk is here when the sell starts (10/28); he has a disk from spell-ups
+Script.run("stow_the_shiny", "sell")  # eloot sell under the appraisal recorder; too-valuable refusals go to the locker when encumbered (stow_the_shiny.lic)
+Script.run("unburden")  # a box eloot left in hand -> sell again
+
+# A free account can't hunt carrying 5,000+ silver: every attack is refused with
+# "[Because your account is free, you cannot hunt while carrying 5000 silvers or
+# more. ...]" (Htrowelzzif, 10/30, after eherbs withdrew 8,000 for herbs and kept the
+# change). eloot sell banks what it sells for, but not eherbs' change, so bank
+# whatever is still on hand and come back. (F2P bank accounts cap at 100,000; he had
+# 38,003 on 12/07.)
+if Lich::Util.silver_count > 0
+  home = Room.current.id
+  Script.run("go2", "bank --disable-confirm")
+  fput "deposit all"
+  Script.run("go2", "#{home} --disable-confirm") if home
+end
+
+# Iron Skin (1202) and Foresight (1204): the cast list in data/GSIV/Lysandar/ewaggle.yaml.
+Script.run("ewaggle")
+
+# eloot sell can READY a weapon again when it's done; rest with both cestus put away.
+# Only when a hand really holds one, so this never sends a box or anything else off.
+fput "store all" if [checkright, checkleft].compact.any? { |noun| noun =~ /cestus/i }
+
+end #End of module

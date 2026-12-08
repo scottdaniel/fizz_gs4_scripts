@@ -1,0 +1,48 @@
+#Healotic-prerest.lic
+#Empath version of Brayis-prerest.lic (Healotic, free account) -- the giant_rat
+#profile's resting chores ("store all", then eherbs, eloot sell, ewaggle) plus the
+#shared ones the other characters run, and the free-account silver banking from
+#Htrow-prerest.lic.
+#
+#Left out on purpose: buyitems (no items_to_buy) and timequit (no quit schedule).
+#eherbs does his healing between hunts.
+
+module HealoticPrerest
+
+# The profile's old resting command: mace to the sheath, shield over the shoulder,
+# hands free for eherbs (verified 12/08 11:47:02).
+fput "store all"
+
+# First, get off any unmapped room (go2 "current room not found"): see unlost.lic.
+# Stops here -- bigshot is stopped too -- if it can't walk out.
+Script.run("unlost")
+exit if $unlost_failed
+
+Script.run("eherbs")
+Script.start("eloot_guard") unless Script.running?("eloot_guard")  # unpauses eloot when its containers are full
+Script.run("diskwait")  # eloot only finds the disk's boxes if the disk is here when the sell starts (10/28); "Healotic disk" followed him 12/07
+Script.run("stow_the_shiny", "sell")  # eloot sell under the appraisal recorder; too-valuable refusals go to the locker when encumbered (stow_the_shiny.lic)
+Script.run("unburden")  # a box eloot left in hand -> sell again
+
+# A free account can't hunt carrying 5,000+ silver: every attack is refused with
+# "[Because your account is free, you cannot hunt while carrying 5000 silvers or
+# more. ...]" (Htrowelzzif, 10/30, after eherbs withdrew 8,000 for herbs and kept the
+# change). eloot sell banks what it sells for, but not eherbs' change, so bank
+# whatever is still on hand and come back. (F2P bank accounts cap at 100,000; he had
+# 78,221 on 12/08.)
+if Lich::Util.silver_count > 0
+  home = Room.current.id
+  Script.run("go2", "bank --disable-confirm")
+  fput "deposit all"
+  Script.run("go2", "#{home} --disable-confirm") if home
+end
+
+# Spell-up from the cast list in data/GSIV/Healotic/ewaggle.yaml (12/08: Spirit
+# Warding I 101, Spirit Defense 103, Spirit Shield 202).
+Script.run("ewaggle")
+
+# eloot sell can READY the weapon again when it's done; rest with the mace and
+# shield put away. Only when a hand really holds one, so a box never goes with them.
+fput "store all" if [checkright, checkleft].compact.any? { |noun| noun =~ /mace|shield/i }
+
+end #End of module

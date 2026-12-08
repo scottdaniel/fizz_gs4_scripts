@@ -1,0 +1,250 @@
+# Lysandar-attack.lic
+# Bigshot custom attack routine for Lysandar (Monk, unarmed combat with two imflass-studded
+# cestus). Drop it into a bigshot hunting-commands list as a single command, replacing
+# "unarmed punch (xx)":
+#
+#   script Lysandar-attack
+#
+# bigshot pauses itself, runs this once against the target it already has locked, then
+# resumes to loot / wander / retarget -- so this does exactly ONE attack per call and
+# returns; bigshot re-invokes it every pass while the target is still up. Same shape as
+# Eepo-attack.lic / Fizzlestiks-attack.lic.
+#
+# What it does is bigshot's own unarmed (UCS) routine, the one "unarmed punch" with
+# tier3 = grapple ran on 12/06-12/07, minus its roundtime spam:
+#
+#   - Two or more live creatures, Multi-Strike off cooldown, not overexerted:
+#     MSTRIKE GRAPPLE (unfocused -- 5 ranks of Multi Opponent Combat, 30 needed to
+#     focus one target). Verified 12/07: "You concentrate intently, focusing all your
+#     energies." then a run of jabs. bigshot used it 10 times that night.
+#   - Otherwise, the attack the last swing opened up ("Strike leaves foe vulnerable to
+#     a followup kick attack!" -> KICK); else at excellent positioning GRAPPLE (the
+#     profile's tier3); else PUNCH. All four are "<verb> #<id>" (12/07: 585 punch, 76
+#     kick, 68 grapple, 26 jab sent that way).
+#   - Positioning ("You have decent|good|excellent positioning against ...") and the
+#     opening are tracked per target in $lysandar_uac, the way bigshot tracks them in
+#     $bigshot_unarmed_tier / _followup: an opening is used up once an attack's roll
+#     ends above 100, and replaced whenever a new "Strike leaves foe vulnerable" line
+#     arrives.
+#
+# The roundtime fix: bigshot fires the next punch as soon as it thinks roundtime is over,
+# and Lich often hasn't registered the RT yet -- on 12/07 at 20:29:39 it sent nine
+# punches in one second, each answered "...wait 1 seconds." This sends one attack, reads
+# its reply through the Roundtime line, and on a "...wait N seconds." sleeps N and
+# resends once.
+#
+# Disarm: a monk punches fine bare-handed, so unlike Eepo/Brayis an empty right hand does
+# NOT send him to rest. It tries GIRD once (a cestus may just be in the cloak) and keeps
+# fighting either way; Lysandar-prep stops bigshot in town if GIRD still comes up empty.
+#
+# Free account: he can't hunt carrying 5,000+ silver (every attack refused, no roundtime).
+# A persistent hook notes that refusal and the next pass asks bigshot to rest;
+# Lysandar-prerest banks the coins. Same as Htrow-attack.lic.
+#
+# Written 12/08 from the 12/06-12/07 logs; NOT run live yet.
+
+module LysandarAttack
+
+  # --- knobs (methods, so an edit applies on the next pass without a relog) -----------
+
+  # The plain attack: the profile's "unarmed punch".
+  def self.default_attack
+    "punch"
+  end
+
+  # Used at excellent positioning: the profile's tier3 setting.
+  def self.tier3_attack
+    "grapple"
+  end
+
+  # Unfocused MSTRIKE only with at least this many live creatures in the room
+  # (bigshot's "Unfocused MStrike when Creatures >=" default).
+  def self.mstrike_min_creatures
+    2
+  end
+
+  # --- patterns -------------------------------------------------------------------------
+
+  POSITIONING = /You have (decent|good|excellent) positioning against/ unless defined?(POSITIONING)
+  FOLLOWUP = /Strike leaves foe vulnerable to a followup (\w+) attack!/ unless defined?(FOLLOWUP)
+  # "  UAF: 110 vs UDF: 129 = 0.852 * MM: 76 + d100: 78 = 142"
+  ROLL = /UAF: -?\d+ vs UDF: -?\d+ = [\d.]+(?: \(capped\))? \* MM: -?\d+ \+ d100: -?\d+ = (-?\d+)/ unless defined?(ROLL)
+  UAC_VERBS = /\A(?:jab|punch|kick|grapple)\z/ unless defined?(UAC_VERBS)
+  TIER_OF = { "decent" => 1, "good" => 2, "excellent" => 3 }.freeze unless defined?(TIER_OF)
+  WAIT_REFUSAL = /^\s*\.\.\.wait (\d+) sec|^Wait (\d+) sec/i unless defined?(WAIT_REFUSAL)
+  # The end of one attack's reply: its roundtime, or a refusal that has none.
+  ATTACK_DONE = Regexp.union(
+    /Roundtime: \d+ sec/i, WAIT_REFUSAL, /Try standing up first/, /You are still stunned/,
+    /You don't seem to be able to move/, /You can't do that while entangled/,
+    /What were you referring to/, /You currently have no valid target/,
+    /already did the job for you/, /unable to muster the will to attack/,
+    /account is free, you cannot hunt while carrying/
+  ) unless defined?(ATTACK_DONE)
+  SILVER_CAP_MSG = /account is free, you cannot hunt while carrying/i unless defined?(SILVER_CAP_MSG)
+
+  # --- target ---------------------------------------------------------------------------
+
+  # Monster-agnostic death check: bigshot itself never text-matches kill messages --
+  # it reads GameObj status, which Lich keeps current. "dead" while the corpse lingers,
+  # "gone" once it decays or is looted.
+  def self.target_dead?(foe)
+    return true if foe.nil?
+    return true if foe.status.to_s =~ /dead|gone/
+    !Array(GameObj.targets).any? { |t| t.id.to_i == foe.id.to_i && t.status.to_s !~ /dead|gone/ }
+  end
+
+  def self.live_targets
+    Array(GameObj.targets).reject { |t| t.status.to_s =~ /dead|gone/ }
+  end
+
+  def self.current_foe
+    live = live_targets
+    live.find { |t| t.id.to_i == XMLData.current_target_id.to_i } || live.first
+  end
+
+  # --- UCS state ------------------------------------------------------------------------
+
+  # { id:, tier:, followup: } for the creature being fought; a new target starts at
+  # tier 1 with no opening (bigshot resets the same way when a target dies).
+  def self.state_for(foe)
+    saved = $lysandar_uac
+    return saved if saved.is_a?(Hash) && saved[:id].to_i == foe.id.to_i
+    { id: foe.id.to_i, tier: 1, followup: nil }
+  end
+
+  # Reads one reply line by line, in order, the way bigshot's cmd_unarmed does.
+  def self.read_reply(state, text)
+    tier = state[:tier]
+    followup = state[:followup]
+    text.to_s.each_line do |line|
+      if (m = line.match(POSITIONING))
+        tier = TIER_OF[m[1]]
+      elsif (m = line.match(ROLL))
+        followup = nil if followup && m[1].to_i > 100
+      elsif (m = line.match(FOLLOWUP))
+        verb = m[1].downcase
+        followup = verb if verb =~ UAC_VERBS
+      end
+    end
+    state.merge(tier: tier, followup: followup)
+  end
+
+  def self.choose_attack(state)
+    return state[:followup] if state[:followup].to_s =~ UAC_VERBS
+    state[:tier].to_i >= 3 ? tier3_attack : default_attack
+  end
+
+  def self.mstrike_ready?
+    return false if Skills.multiopponentcombat.to_i < 5
+    return false if Effects::Debuffs.active?("Overexerted")
+    return false if Effects::Cooldowns.active?("Multi-Strike")
+    live = live_targets
+    return false if live.any? { |t| t.noun.to_s =~ /nest/i }
+    live.size >= mstrike_min_creatures
+  rescue StandardError
+    false
+  end
+
+  # --- sending --------------------------------------------------------------------------
+
+  # Sends cmd and returns every line through its roundtime (or the refusal that has
+  # none). clear first, so the previous attack's lines can't end this read early.
+  def self.collect(cmd, timeout = 6)
+    lines = []
+    clear
+    put cmd
+    deadline = Time.now.to_f + timeout
+    loop do
+      line = get?
+      if line.nil?
+        sleep 0.1
+      else
+        lines << line
+        break if line =~ ATTACK_DONE
+      end
+      break if Time.now.to_f >= deadline
+    end
+    lines.join("\n")
+  end
+
+  # One attack. A "...wait N seconds." means Lich hadn't caught up with the last
+  # roundtime: sleep what the game said and send it once more.
+  def self.attack(cmd, foe)
+    text = collect(cmd)
+    if (m = text.match(WAIT_REFUSAL))
+      secs = (m[1] || m[2]).to_i
+      sleep([secs, 5].min) if secs.positive?
+      waitrt?
+      return text if target_dead?(foe)
+      text = collect(cmd)
+    end
+    text
+  end
+
+  # --- free-account silver cap -----------------------------------------------------------
+
+  # Notes the refusal wherever it comes from, including commands bigshot sent itself
+  # between passes. To remove it: ;e DownstreamHook.remove('lysandar_silver_cap')
+  def self.install_silver_hook
+    DownstreamHook.add('lysandar_silver_cap', proc { |server_string|
+      begin
+        $lysandar_silver_capped_at = Time.now if server_string =~ SILVER_CAP_MSG
+      rescue StandardError
+        nil
+      end
+      server_string
+    }, persist: true)
+  end
+
+  def self.silver_capped?
+    $lysandar_silver_capped_at && (Time.now - $lysandar_silver_capped_at) < 20
+  end
+
+  def self.rest_for_silver_cap
+    echo "########## carrying 5,000+ silver -- a free account can't hunt with that ##########"
+    echo "## asking bigshot to rest; Lysandar-prerest banks it"
+    $lysandar_silver_capped_at = nil
+    $bigshot_should_rest = true
+    $rest_reason = "Carrying 5,000+ silver"
+  end
+
+  # --- main -----------------------------------------------------------------------------
+
+  def self.run
+    install_silver_hook
+
+    foe = current_foe
+    # nothing (live) to hit -- hand control straight back to bigshot, which loots
+    return if target_dead?(foe)
+
+    fput "target ##{foe.id}" unless XMLData.current_target_id.to_i == foe.id.to_i
+    waitrt?
+    return if target_dead?(foe)
+
+    if silver_capped?
+      rest_for_silver_cap
+      return
+    end
+
+    # A cestus knocked away: GIRD once, then fight on bare-handed if need be.
+    if checkright.nil?
+      fput "gird"
+      pause 0.5
+      echo "Lysandar-attack: no cestus in the right hand -- punching bare-handed" if checkright.nil?
+    end
+
+    fput "stance offensive" if Char.stance.to_s !~ /offensive/i
+
+    state = state_for(foe)
+    cmd = mstrike_ready? ? "mstrike #{tier3_attack}" : "#{choose_attack(state)} ##{foe.id}"
+    reply = attack(cmd, foe)
+    state = read_reply(state, reply)
+    $lysandar_uac = target_dead?(foe) ? nil : state
+    waitrt?
+
+    rest_for_silver_cap if silver_capped?
+  end
+
+end #End of module
+
+LysandarAttack.run unless defined?(LYSANDAR_ATTACK_NO_RUN)

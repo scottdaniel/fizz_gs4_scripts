@@ -1,0 +1,60 @@
+#Lysandar-prep.lic
+#Monk version of Brayis-prep.lic (Lysandar, free account). Replaces the gburrow_orcs
+#profile's "gird" hunting prep. No rub items and no spell-up here: Iron Skin (1202)
+#and Foresight (1204) come from ewaggle in Lysandar-prerest.
+#
+#Gear (READY LIST, 12/06): weapon AND secondary weapon = an imflass-studded cestus,
+#both kept in the black silk cloak. GIRD takes both out ("You remove an
+#imflass-studded cestus from in your black silk cloak." twice, 12/07) and STORE ALL
+#puts both back.
+
+module LysandarPrep
+
+# Rolling Krynch Stance (CMAN krynch, 1 rank since 12/06) is a martial stance that
+# lasts until something replaces it -- SPELL ACTIVE lists it as "Indefinite". Lich
+# files indefinite effects ten years out, so it reads as active in the effect
+# dialogs. If it's missing (a death, another martial stance), take it again here in
+# town. Verified 12/06: "cman krynch" -> "You assume the Rolling Krynch Stance."
+# CMan.use checks it's known, affordable (20 stamina) and not overexerted first.
+def self.krynch_active?
+  [Effects::Spells, Effects::Buffs].any? { |registry| registry.active?(/Krynch/i) }
+rescue StandardError
+  false
+end
+
+unless krynch_active?
+  if CMan.available?("krynch")
+    CMan.use("krynch")
+  else
+    echo "Lysandar-prep: Rolling Krynch Stance is down and CMAN krynch isn't usable right now (stamina?) -- hunting without it."
+  end
+end
+
+# Both cestus on. GIRD is what the profile used; on cestus already held it just
+# says "You are already holding an imflass-studded cestus." (12/07).
+fput "gird"
+
+# Nothing in the right hand after GIRD: the cestus are really gone (disarmed and
+# never recovered, or the READY setting points at something that isn't there). A
+# monk can punch bare-handed, so Lysandar-attack keeps fighting if one is knocked
+# away mid-hunt -- but a lost imflass cestus is worth going back for, so don't let
+# bigshot walk back out without them. This runs in town, before any travel (bigshot's
+# hunting_prep_commands happen at the start of pre_hunt).
+pause 0.5
+if checkright.nil?
+  echo "Lysandar-prep: no cestus in the right hand after GIRD -- stopping bigshot. " \
+       "Check READY LIST, or RECOVER ITEM if one was knocked away."
+  Script.kill("bigshot") if Script.running?("bigshot")
+  exit
+end
+
+# Puts away loot eloot has no room for and unpauses it, so a full cloak can't
+# leave you fighting with your hands full (see eloot_guard.lic).
+Script.start("eloot_guard") unless Script.running?("eloot_guard")
+
+# Rescue-child bounty: when the child finds you mid-hunt, stop and run echild right there
+# instead of hunting on with her in tow (two children died that way 11/07; see child_watch.lic;
+# ;vars set child_rescue=off to disable). Lysandar has had three rescue tasks (12/07).
+Script.start("child_watch") unless Script.running?("child_watch")
+
+end #End of module
