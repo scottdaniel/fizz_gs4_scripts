@@ -11,6 +11,12 @@
 # and spell sharing ends up on either way.
 #
 # SaferDrop is left alone on purpose: OFF (the default) is fine.
+# SilenceDeath is not set here: ;afk turns it ON when you walk away and OFF
+# when you're back (see afk.lic).
+#
+# Death and ShowDeaths, from https://gswiki.play.net/Lich:Guide_for_the_Recently_Departed
+#   Death OFF      the automatic logout after you die takes longer (more time for a raise)
+#   ShowDeaths ON  shows you when others die
 #
 # Verified against Lysandar's 12/06 log (the flags, set by hand there):
 #   FLAG lists "  <Name>   ON|OFF  <behavior text>" rows under a
@@ -19,7 +25,8 @@
 #     flag ShowRoomID on   -> "You will now display the room ID."
 #     flag NoMarkedDrop on -> "You will be prevented from using PUT, DROP, PLACE, or EMPTY
 #                              FEET to move an item with your MARK out of your inventory."
-#     flag Death on        -> "You will now log off shortly after death if inactive."
+#     flag Death off       -> "You will now log off normally after death if inactive."
+#                             (an older log; Lysandar had set it on)
 #     flag Inventory off   -> "You have disabled viewing of inventory and container windows."
 #
 # SPELL PRIVACY is a toggle with no ON/OFF form. Verified in Salvi's 09/02 and
@@ -38,7 +45,8 @@ def self.wanted
     'ShowRoomID'    => 'ON',
     'NoAmbientMsg'  => 'ON',
     'NoMarkedDrop'  => 'ON',
-    'Death'         => 'ON',
+    'Death'         => 'OFF',
+    'ShowDeaths'    => 'ON',
     'Dialogs'       => 'OFF',
     'Inventory'     => 'OFF',
     'LegacyPetMove' => 'OFF',

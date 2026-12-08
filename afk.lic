@@ -13,6 +13,12 @@
       reset to off whenever voicemail restarts, so they follow whatever you last
       told ;afk this session. If voicemail is not running they are left alone.
 
+  ;afk also sets the game's FLAG SILENCEDEATH: ON when you're away, so nobody is
+  told you died and comes to raise a character deadexit is about to log out; OFF
+  at the keyboard, so others can sense your death and help. (It's a saved game
+  flag, so it stays as last set across logins; ;afk resume leaves it alone.)
+  See https://gswiki.play.net/Lich:Guide_for_the_Recently_Departed
+
   ;afk on also starts the scripts in afk_scripts below (if not already running) and
   ;afk off stops them:
     - go4invoker.lic: takes bigshot to the invoker on Four Winds Isle for a spell-up
@@ -29,9 +35,11 @@
   it set gets no music and an armed deadexit.
 
   Usage:  ;afk off      at the keyboard: music plays, deadexit won't quit on death,
-                        voicemail AFK reply + relay off, go4invoker stopped
+                        voicemail AFK reply + relay off, go4invoker stopped,
+                        SilenceDeath OFF
           ;afk on       walking away: no music (except Fizzlestiks), deadexit armed,
-                        voicemail AFK reply + relay on, go4invoker started
+                        voicemail AFK reply + relay on, go4invoker started,
+                        SilenceDeath ON
           ;afk          show the current setting (and voicemail's and go4invoker's) for
                         this character
           ;afk resume   what deadexit runs after a login (see above)
@@ -68,6 +76,36 @@ module Afk
     $vm_afk   = on
     $vm_relay = on
     $vm_afk_sent.clear if !on && $vm_afk_sent.respond_to?(:clear)
+  end
+
+  # FLAG SILENCEDEATH on/off. The game's reply to it isn't in any log yet, so
+  # show checks the FLAG table afterwards instead of matching the reply.
+  def self.set_silence_death(on)
+    fput "flag SilenceDeath #{on ? 'on' : 'off'}"
+  end
+
+  # The SilenceDeath row of the FLAG table: "ON", "OFF", or nil if FLAG didn't
+  # answer. Reads the table the way flag_setup.lic does: the whole reply is
+  # hidden, from its first line through the SaferSpells row (the last row).
+  def self.silence_death
+    capture = Lich::Util.capture_command("flag", /You may also access these settings|Flag\s+Status\s+Behavior/,
+                                         /^\s*SaferSpells\s+(?:ON|OFF)\s/,
+                                         usexml: false, quiet: true, silent: true, timeout: 8)
+    row = Array(capture.lines).find { |line| line =~ /^\s*SilenceDeath\s+(?:ON|OFF)\s/ }
+    row && row[/\b(ON|OFF)\b/, 1]
+  end
+
+  def self.show_silence_death
+    want = afk_now? ? "ON" : "OFF"
+    now  = silence_death
+    if now.nil?
+      echo "  death message (FLAG SilenceDeath): couldn't read FLAG -- type FLAG to look; it should be #{want}"
+    elsif now == want
+      echo "  death message (FLAG SilenceDeath #{now}): #{now == 'ON' ? 'hidden, nobody is told you died' : 'others can sense your death'}"
+    else
+      echo "  death message: FLAG SilenceDeath is #{now} but should be #{want} -- " \
+           "#{afk_now? ? ';afk on' : ';afk off'} sets it (or FLAG SILENCEDEATH #{want})"
+    end
   end
 
   # Scripts ;afk on starts and ;afk off stops. Methods, not constants, so an edit
@@ -147,6 +185,7 @@ module Afk
               afk_now? ? 'skipped' : 'plays'
             end
     echo "  music in prerest/prep: #{music}; deadexit auto-quit on death: #{afk_now? ? 'armed' : 'off'}"
+    show_silence_death
     show_voicemail
     show_afk_scripts
     return if UserVars.afk_on.nil?
@@ -163,6 +202,7 @@ module Afk
   when AT_KEYBOARD
     UserVars.afk_now = false
     set_voicemail(false)
+    set_silence_death(false)
     stop_afk_scripts
     show
   when /\Aresume\z/i
@@ -170,6 +210,7 @@ module Afk
   when AWAY
     UserVars.afk_now = true
     set_voicemail(true)
+    set_silence_death(true)
     $afk_resumed = true             # nothing left for deadexit to resume this login
     $go4invoker_bigshot_only = false # a copy deadexit started becomes the full one
     start_afk_scripts
