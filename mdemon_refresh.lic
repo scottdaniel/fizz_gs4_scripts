@@ -589,7 +589,10 @@ module MdemonRefresh
     id = (UserVars.op.is_a?(Hash) ? UserVars.op["resting_room_id"].to_s.strip : "")
     return false if id.empty?
     resting = Room.list[id.to_i]
-    !!(resting && Room.current.location == resting.location)
+    # The map names one town several ways (Landing's Town Square Central 228 is "the town of
+    # Wehnimer's Landing", Kilron's pawnshop "Wehnimer's Landing"), so drop that prefix before comparing.
+    town = ->(loc) { loc.to_s.strip.sub(/\Athe (?:town|city|village|free port) of /i, "").downcase }
+    !!(resting && town.(Room.current.location) == town.(resting.location))
   rescue StandardError
     false
   end

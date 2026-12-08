@@ -115,13 +115,31 @@ def self.holding?(item)
   hand_items.any? { |o| o.id == item.id }
 end
 
+# The map names one town several ways: Landing's Town Square Central (228, a
+# common resting room) is "the town of Wehnimer's Landing", Kilron's pawnshop
+# "Wehnimer's Landing". Compared as-is, the pawnshop wasn't "in town" and
+# arm_if_boxed readied Lysandar's cestus while eloot sell was emptying boxes,
+# so nothing came out of them (12/08). Outlying areas keep their own names
+# ("between Wehnimer's Landing and Zul Logoth").
+def self.town_name(location)
+  location.to_s.strip.sub(/\Athe (?:town|city|village|free port) of /i, "").downcase
+end
+
 # Same test as tackle-bot.lic / bard-bot.lic: in the town bigshot rests in.
 def self.town?
   resting_room_id = (defined?(UserVars) && UserVars.op.is_a?(Hash)) ? UserVars.op["resting_room_id"].to_s.strip : ""
   return false if resting_room_id.empty?
   resting_room = Room.list[resting_room_id.to_i]
   return false unless resting_room
-  Room.current.location == resting_room.location
+  town_name(Room.current.location) == town_name(resting_room.location)
+rescue StandardError
+  false
+end
+
+# eloot sell stores the weapon on purpose to work boxes with both hands. Wherever
+# it runs (town check or not), readying the weapon then leaves no hand free.
+def self.eloot_selling?
+  Script.running.any? { |s| s.name.to_s =~ /\Aeloot\z/i && s.vars.to_a.join(" ") =~ /\bsell\b/i }
 rescue StandardError
   false
 end
@@ -249,7 +267,7 @@ end
 # Never stand around with a box in hand and no weapon. The pool room and town are
 # left alone: eloot sets the weapon down on purpose for the sell.
 def self.arm_if_boxed
-  return if town? || pool_room? || dead?
+  return if town? || pool_room? || dead? || eloot_selling?
   return unless boxed? && !weapon_in_hand?
   return if hand_items.length >= 2
   return if Time.now.to_f - @armed_at.to_f < ARM_RETRY_SECONDS

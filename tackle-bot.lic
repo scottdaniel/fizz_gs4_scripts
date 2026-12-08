@@ -85,7 +85,10 @@ def in_town?
   return false if resting_room_id.empty?
   resting_room = Room.list[resting_room_id.to_i]
   return false unless resting_room
-  Room.current.location == resting_room.location
+  # The map names one town several ways (Landing's Town Square Central 228 is "the town of
+  # Wehnimer's Landing", Kilron's pawnshop "Wehnimer's Landing"), so drop that prefix before comparing.
+  town = ->(loc) { loc.to_s.strip.sub(/\Athe (?:town|city|village|free port) of /i, "").downcase }
+  town.(Room.current.location) == town.(resting_room.location)
 end
 
 # True if the creature is already down (prone/stunned/sleeping/etc) -- same
