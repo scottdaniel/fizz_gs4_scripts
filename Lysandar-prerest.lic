@@ -4,8 +4,8 @@
 #shared ones the other characters run, and the free-account silver banking from
 #Htrow-prerest.lic.
 #
-#Left out on purpose: buyitems (no rub items, no items_to_buy) and bounty_chooser
-#(ebounty runs his bounties; its default_profile is gburrow_orcs).
+#Left out on purpose: bounty_chooser (ebounty runs his bounties; its
+#default_profile is gburrow_orcs).
 
 module LysandarPrerest
 
@@ -24,6 +24,14 @@ Script.start("eloot_guard") unless Script.running?("eloot_guard")  # unpauses el
 Script.run("diskwait")  # eloot only finds the disk's boxes if the disk is here when the sell starts (10/28); he has a disk from spell-ups
 Script.run("stow_the_shiny", "sell")  # eloot sell under the appraisal recorder; too-valuable refusals go to the locker when encumbered (stow_the_shiny.lic)
 Script.run("unburden")  # a box eloot left in hand -> sell again
+
+# Restocks the rub items Lysandar-prep uses, buying only what he's short of
+# (buyitems counts what he carries). Scott set his list on 12/08 at 13:30:
+#   ;vars set items_to_buy=small statue, white crystal
+# and put all three rub items in eloot's sell_exclude (;eloot setup, 13:32);
+# eloot pawned a statue of his for 566 on 12/06. The pawnbroker turns the
+# crystals down anyway ("Can't say I'm interested in that one").
+Script.run("buyitems")
 
 # A free account can't hunt carrying 5,000+ silver: every attack is refused with
 # "[Because your account is free, you cannot hunt while carrying 5000 silvers or

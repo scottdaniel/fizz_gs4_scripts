@@ -1,52 +1,137 @@
 #buyitems.lic
 
-# Withdraws 10,000 silver from the bank, then buys whichever rub-items are
-# listed in UserVars.items_to_buy from the pawnshop's arcana/magic table.
-# Each item is stowed right after it's bought. Deposits whatever silver is
-# left back at the bank, then returns to the room it started in (so it
-# doesn't strand you in town when a rest script chains it).
+# Keeps the rub items listed in UserVars.items_to_buy stocked: counts how many
+# of each you carry and buys only what you're short of from the pawnshop's
+# arcana/magic table. Wands and rods on the list are still bought every run
+# (Scott, 12/08: "it's ok to accumulate wands, they get used up so fast
+# anyway"). When nothing is short it does nothing at all -- no bank, no
+# walking. Otherwise it withdraws 10,000 silver, buys, stows each item right
+# after it's bought, deposits whatever silver is left back at the bank, then
+# returns to the room it started in (so it doesn't strand you in town when a
+# rest script chains it).
+#
+# Until 12/08 it bought one of everything on the list every run, used or not:
+# Htrowelzzif had 17 small statues in her cloak and spent ~6,500 silver a rest
+# (11/08), and a dull gold coin never wears out at all. Rubs in the logs up to
+# 12/08: gold coin used up 0 times in 165, small statue about 1 in 5, the
+# crystals about half the time, quartz orb and moonstone cube most rubs.
 #
 # UserVars are per-character, so one copy of this script works for every
 # character -- just set each character's own item list once:
 #
-#   ;vars set items_to_buy=quartz orb, crystal amulet, black crystal, white crystal, small statue, moonstone cube
+#   ;vars set items_to_buy=quartz orb, moonstone cube, white crystal, small statue
 #
-# A comma-separated list given as arguments is bought instead of that var,
-# just this once -- Htrow-prerest uses it to buy only what's run low:
+# It keeps one of each rub item, except quartz orbs and moonstone cubes (two:
+# they crumble almost every rub and the table is sometimes out of them).
 #
-#   ;buyitems quartz orb, moonstone cube
+#   ;buyitems check           -- what you have, what it would buy; no walking
+#   ;buyitems quartz orb, ... -- buys exactly that list once, no counting
+#
+# Counting: your containers and one container down, plus your hands, from the
+# contents Lich tracks, after a fresh LOOK IN of your default stow container.
+# If Lich hasn't seen inside some other container this undercounts -- which
+# means buying one, never skipping one you need.
 #
 # Detects the town via Room.current.location and looks up how to reach that
-# pawnshop's arcana/magic table in TOWN_CONFIG. Add an entry for any town not
+# pawnshop's arcana/magic table in town_configs. Add an entry for any town not
 # already listed (Room.current.location tells you the exact key to use).
+# Settings are methods, not constants: a Lich script's constants outlive the
+# run, so an edited constant wouldn't take effect until Lich restarts.
 
 module Buyitems
 
-TOWN_CONFIG = {
-	"Icemule Trace" => { table_cmd: "out", table_name: "magic table" },
-	"the town of River's Rest" => { table_cmd: "north", table_name: "arcana table" },
-}
-DEFAULT_TABLE_CMD = "go door"
-DEFAULT_TABLE_NAME = "magic table"
+def self.town_configs
+	{
+		"Icemule Trace" => { table_cmd: "out", table_name: "magic table" },
+		"the town of River's Rest" => { table_cmd: "north", table_name: "arcana table" },
+	}
+end
+
+# How many of a rub item to keep on hand.
+def self.keep(item)
+	{ "quartz orb" => 2, "moonstone cube" => 2 }.fetch(item.downcase, 1)
+end
+
+# Wands and rods are bought every run, not counted.
+def self.wand?(item)
+	item =~ /\b(?:wand|rod|baton)\z/i
+end
 
 def self.town_config
 	town = Room.current.location
-	config = TOWN_CONFIG[town]
+	config = town_configs[town]
 	if config.nil?
-		echo "No known pawnshop layout for '#{town}' -- guessing '#{DEFAULT_TABLE_CMD}' / '#{DEFAULT_TABLE_NAME}'. Add an entry to TOWN_CONFIG if that's wrong."
-		config = { table_cmd: DEFAULT_TABLE_CMD, table_name: DEFAULT_TABLE_NAME }
+		echo "No known pawnshop layout for '#{town}' -- guessing 'go door' / 'magic table'. Add an entry to town_configs if that's wrong."
+		config = { table_cmd: "go door", table_name: "magic table" }
 	end
 	config
 end
 
-_arg_list = Script.current.vars[0].to_s.strip
-_item_list = _arg_list.empty? ? UserVars.items_to_buy.to_s : _arg_list
-if _item_list.strip.empty?
-	echo "No items configured -- set your item list first, e.g.:"
-	echo "  ;vars set items_to_buy=quartz orb, crystal amulet, black crystal, white crystal, small statue, moonstone cube"
-	exit
+# "white crystal" -> /\bwhite\b.*\bcrystal$/i: every word of the buy name, in
+# order, with the last one the noun -- so it counts a "heavy quartz orb" and a
+# "dull gold coin", and a "white crystal" never counts a black one.
+def self.item_pattern(item)
+	words = item.downcase.split.map { |w| Regexp.escape(w) }
+	/\b#{words.join("\\b.*\\b")}$/i
 end
-ITEMS = _item_list.split(',').map(&:strip).reject(&:empty?)
+
+def self.op_setting(key)
+	(defined?(UserVars) && UserVars.op.is_a?(Hash)) ? UserVars.op[key].to_s.strip : ""
+end
+
+# Wands go in bigshot's configured fresh_wand_container (Attacking tab of the
+# active profile) instead of a plain stow, so attack scripts find them where
+# they expect. Falls back to a plain stow if that setting is blank.
+def self.fresh_wand_container
+	op_setting("fresh_wand_container")
+end
+
+def self.default_stow
+	StowList.check(silent: true, quiet: true) if StowList.respond_to?(:checked?) && !StowList.checked?
+	StowList.stow_list[:default]
+rescue StandardError
+	nil
+end
+
+# A fresh LOOK IN, so Lich's copy of the contents is current. Opens a closed container.
+def self.refresh(container)
+	return unless container
+	reply = dothistimeout("look in ##{container.id}", 5, /In the|On the|closed|nothing/i)
+	if reply =~ /closed/i
+		fput "open ##{container.id}"
+		dothistimeout("look in ##{container.id}", 5, /In the|On the|nothing/i)
+	end
+	pause 0.3
+end
+
+# Copies carried in your containers (and one container down) plus your hands.
+def self.carried_count(item)
+	pattern = item_pattern(item)
+	seen = {}
+	stack = Array(GameObj.inv).map { |o| [o, 0] }
+	count = [GameObj.right_hand, GameObj.left_hand].compact.count { |o| o.name.to_s =~ pattern }
+	until stack.empty?
+		obj, depth = stack.shift
+		next if seen[obj.id]
+		seen[obj.id] = true
+		Array(GameObj.containers[obj.id]).each do |inner|
+			count += 1 if inner.name.to_s =~ pattern
+			stack << [inner, depth + 1] if depth < 1
+		end
+	end
+	count
+end
+
+# The items to buy: every wand on the list, plus one entry per rub item copy
+# needed to get back up to its keep count.
+def self.shopping_list(wanted)
+	wands, rubs = wanted.partition { |item| wand?(item) }
+	return wands if rubs.empty?
+	refresh(default_stow)
+	stock = rubs.map { |item| [item, keep(item), carried_count(item)] }
+	echo "on hand -- " + stock.map { |item, keep, have| "#{item} #{have}/#{keep}" }.join(", ")
+	wands + stock.flat_map { |item, keep, have| [item] * [keep - have, 0].max }
+end
 
 # "look on <table>" replies across multiple lines, e.g.:
 #   On the magic table:
@@ -71,25 +156,18 @@ def self.table_contents(table_name)
 	lines.join(' ')
 end
 
-BUY_SUCCESS = /You decide to purchase/
-BUY_HANDS_FULL = /hands are full/
-BUY_FAILURE = /#{BUY_HANDS_FULL}|don't have enough|don't see|can't afford/
-
-# Wands go in bigshot's configured fresh_wand_container (Attacking tab of the
-# active profile) instead of a plain stow, so attack scripts find them where
-# they expect. Falls back to a plain stow if that setting is blank.
-_op = (defined?(UserVars) && UserVars.op.is_a?(Hash)) ? UserVars.op : {}
-FRESH_WAND_CONTAINER = _op["fresh_wand_container"].to_s.strip
-
 def self.order_and_buy(item_name)
-	buy_result = dothistimeout "buy #{item_name}", 5, /#{BUY_SUCCESS}|#{BUY_FAILURE}/
-	if buy_result =~ BUY_HANDS_FULL
+	success = /You decide to purchase/
+	hands_full = /hands are full/
+	replies = /#{success}|#{hands_full}|don't have enough|don't see|can't afford/
+	buy_result = dothistimeout "buy #{item_name}", 5, replies
+	if buy_result =~ hands_full
 		fput "stow left"
-		buy_result = dothistimeout "buy #{item_name}", 5, /#{BUY_SUCCESS}|#{BUY_FAILURE}/
+		buy_result = dothistimeout "buy #{item_name}", 5, replies
 	end
-	if buy_result =~ BUY_SUCCESS
-		if item_name =~ /\bwand\b/i && !FRESH_WAND_CONTAINER.empty?
-			fput "put my #{item_name} in my #{FRESH_WAND_CONTAINER}"
+	if buy_result =~ success
+		if item_name =~ /\bwand\b/i && !fresh_wand_container.empty?
+			fput "put my #{item_name} in my #{fresh_wand_container}"
 		else
 			fput "stow my #{item_name}"
 		end
@@ -98,26 +176,47 @@ def self.order_and_buy(item_name)
 	end
 end
 
+# Walks to a named place pass --disable-confirm: without it go2 pauses to ask before a trip of
+# 20 rooms or more, and an unattended character stands where it is (11/30: Picko waited four
+# minutes among the Marsh Keep creatures).
+def self.go_home(start_room)
+	return unless start_room
+	Script.run("go2", "#{start_room} --disable-confirm")
+end
+
+arg_list = Script.current.vars[0].to_s.strip
+check_only = arg_list =~ /\Acheck\z/i
+
+if !arg_list.empty? && !check_only
+	items = arg_list.split(',').map(&:strip).reject(&:empty?)
+else
+	wanted = UserVars.items_to_buy.to_s.split(',').map(&:strip).reject(&:empty?)
+	if wanted.empty?
+		echo "items_to_buy is blank -- nothing to buy. Set a list with e.g.:"
+		echo "  ;vars set items_to_buy=small statue, white crystal, quartz orb"
+		exit
+	end
+	items = shopping_list(wanted)
+	if items.empty?
+		echo "nothing short -- no shopping trip."
+		exit
+	end
+	echo "#{check_only ? 'would buy' : 'buying'} -- #{items.join(', ')}"
+	exit if check_only
+end
+
 if Char.percent_encumbrance > 0
 	echo "You're already #{Char.encumbrance} encumbrance (#{Char.percent_encumbrance}%) -- stow or drop something before running this."
 	exit
 end
 
-# Walks to a named place pass --disable-confirm: without it go2 pauses to ask before a trip of
-# 20 rooms or more, and an unattended character stands where it is (11/30: Picko waited four
-# minutes among the Marsh Keep creatures).
-START_ROOM = (Room.current.id rescue nil)
-
-def self.go_home
-	return unless START_ROOM
-	Script.run("go2", "#{START_ROOM} --disable-confirm")
-end
+start_room = (Room.current.id rescue nil)
 
 Script.run("go2", "bank --disable-confirm")
 have_money = dothistimeout "withdraw 10000 silver", 5, /10,000 silvers/
 if !have_money
 	echo "Couldn't withdraw 10,000 silver from the bank -- stopping."
-	go_home
+	go_home(start_room)
 	exit
 end
 
@@ -126,8 +225,8 @@ config = town_config
 fput config[:table_cmd]
 
 contents = table_contents(config[:table_name]) || ""
-ITEMS.each do |item|
-	if contents =~ /#{item}/i
+items.each do |item|
+	if contents =~ /#{Regexp.escape(item)}/i
 		order_and_buy(item)
 	else
 		echo "'#{item}' isn't on the #{config[:table_name]}, skipping."
@@ -137,6 +236,6 @@ end
 Script.run("go2", "bank --disable-confirm")
 fput "deposit all"
 
-go_home
+go_home(start_room)
 
 end #End of module

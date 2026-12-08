@@ -4,8 +4,8 @@
 #shared ones the other characters run, and the free-account silver banking from
 #Htrow-prerest.lic.
 #
-#Left out on purpose: buyitems (no items_to_buy) and timequit (no quit schedule).
-#eherbs does his healing between hunts.
+#Left out on purpose: timequit (no quit schedule). eherbs does his healing
+#between hunts.
 
 module HealoticPrerest
 
@@ -23,6 +23,13 @@ Script.start("eloot_guard") unless Script.running?("eloot_guard")  # unpauses el
 Script.run("diskwait")  # eloot only finds the disk's boxes if the disk is here when the sell starts (10/28); "Healotic disk" followed him 12/07
 Script.run("stow_the_shiny", "sell")  # eloot sell under the appraisal recorder; too-valuable refusals go to the locker when encumbered (stow_the_shiny.lic)
 Script.run("unburden")  # a box eloot left in hand -> sell again
+
+# Restocks the rub items Healotic-prep uses, buying only what he's short of
+# (buyitems counts what he carries). Scott set his list on 12/08 at 12:18:
+#   ;vars set items_to_buy=small statue, white crystal
+# His sell_exclude in data/GSIV/Healotic/eloot.yaml keeps eloot from pawning
+# them again (it sold his statue for 430 on 12/08, before that was set).
+Script.run("buyitems")
 
 # A free account can't hunt carrying 5,000+ silver: every attack is refused with
 # "[Because your account is free, you cannot hunt while carrying 5000 silvers or

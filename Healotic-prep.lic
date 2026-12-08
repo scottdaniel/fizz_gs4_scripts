@@ -18,10 +18,11 @@ fput "stow all"
 
 # rub stuff, but only if the spell isn't already active -- and only pause after ones
 # that actually ran. Bought 12/08 at Kilron's: one white crystal (542) and one black
-# crystal (956). No small statue yet (12/08 11:41: it wasn't on the table), and
-# there's no buyitems/items_to_buy for him, so a rub of something he doesn't carry
-# just gets qverb's "Could not find". The statue is reusable and goes back in the
-# cloak; the black crystal crumbles after one rub (both seen for Htrowelzzif, 11/08).
+# crystal (956). Salvi gave him a small statue, eloot pawned it at 12:01, and he
+# bought another at 13:01 (1,912). buyitems in Healotic-prerest restocks whatever
+# in his items_to_buy runs out; a rub of something he doesn't carry just gets
+# qverb's "Could not find". The statue goes back in the cloak; about 1 rub in 5
+# uses one up, the crystals about half (Lysandar's white one on its second, 12/08).
 unless Spell[1712].active?   # Spirit Guard
   Script.run("qverb", "rub small statue")
   pause 3
