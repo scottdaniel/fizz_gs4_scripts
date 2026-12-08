@@ -1,23 +1,32 @@
 # flag_setup.lic
 #
 # Run once on a new character to set its game FLAGs the way all the characters
-# have them. Reads the FLAG table, sends FLAG <name> ON/OFF only for the flags
-# that are wrong, then reads the table again and reports each flag.
+# have them, and to turn on spell sharing. Reads the FLAG table, sends
+# FLAG <name> ON/OFF only for the flags that are wrong, then reads the table
+# again and reports each flag. Then makes sure SPELL PRIVACY is sharing.
 #
 #   ;flag_setup        set the flags below and check they took
 #
-# Running it again is harmless: flags that are already right are left alone.
+# Running it again is harmless: flags that are already right are left alone,
+# and spell sharing ends up on either way.
 #
-# Verified against Lysandar's 12/06 log (all nine set by hand there):
+# SaferDrop is left alone on purpose: OFF (the default) is fine.
+#
+# Verified against Lysandar's 12/06 log (the flags, set by hand there):
 #   FLAG lists "  <Name>   ON|OFF  <behavior text>" rows under a
 #   "Flag  Status  Behavior for this setting" header, then the prompt.
 #   FLAG <name> ON|OFF answers with one line, e.g.
 #     flag ShowRoomID on   -> "You will now display the room ID."
 #     flag NoMarkedDrop on -> "You will be prevented from using PUT, DROP, PLACE, or EMPTY
 #                              FEET to move an item with your MARK out of your inventory."
-# SaferDrop is left alone on purpose: OFF (the default) is fine.
 #     flag Death on        -> "You will now log off shortly after death if inactive."
 #     flag Inventory off   -> "You have disabled viewing of inventory and container windows."
+#
+# SPELL PRIVACY is a toggle with no ON/OFF form. Verified in Salvi's 09/02 and
+# Brayis's 09/10 logs (each typed it twice, since the first turned sharing off)
+# and Healotic's 12/07 log:
+#     "You are no longer sharing spell information with other players."
+#     "You are now sharing spell information with other players."
 
 module FlagSetup
 
@@ -57,10 +66,32 @@ def self.read_flags
   capture.status == :complete && !flags.empty? ? flags : nil
 end
 
+# Sends SPELL PRIVACY once: :sharing, :private, or nil if it didn't answer.
+def self.toggle_spell_privacy
+  capture = Lich::Util.capture_command('spell privacy', /You are (?:now|no longer) sharing spell information/,
+                                       :ignore, usexml: false, timeout: 5)
+  text = capture.lines.join(' ')
+  if text.include?('You are now sharing spell information') then :sharing
+  elsif text.include?('You are no longer sharing spell information') then :private
+  end
+end
+
+# Leaves spell sharing on. There is no way to read the setting without
+# changing it, so: toggle, and if that turned sharing off, toggle again.
+# Returns 'set', 'already set', or a note that it failed.
+def self.share_spells
+  case toggle_spell_privacy
+  when :sharing then 'set'
+  when :private
+    toggle_spell_privacy == :sharing ? 'already set' : 'NOT SHARING: the second SPELL PRIVACY did not turn it back on'
+  else 'no answer to SPELL PRIVACY; type it and check it says "now sharing"'
+  end
+end
+
 def self.run
   before = read_flags
   if before.nil?
-    echo 'flag_setup: FLAG did not answer, so all nine flags will be sent.'
+    echo "flag_setup: FLAG did not answer, so all #{wanted.size} flags will be sent."
     before = {}
   end
 
@@ -72,28 +103,34 @@ def self.run
     sent << name
   end
 
+  spells = share_spells
+  spells_ok = ['set', 'already set'].include?(spells)
+
   after = read_flags
   if after.nil?
     echo "flag_setup: sent #{sent.empty? ? 'nothing' : sent.join(', ')}, but FLAG did not answer, so nothing is checked. Type FLAG to look."
-    return
-  end
-
-  wrong = []
-  wanted.each do |name, state|
-    now = after[name.downcase]
-    note = if now.nil? then 'NOT IN FLAG LIST'
-           elsif now != state then "is #{now}, wanted #{state}"
-           elsif sent.include?(name) then 'set'
-           else 'already set'
-           end
-    wrong << name unless now == state
-    echo format('flag_setup: %-14s %-3s  %s', name, state, note)
-  end
-
-  if wrong.empty?
-    echo "flag_setup: all #{wanted.size} flags are right (#{sent.size} changed)."
   else
-    echo "flag_setup: #{wrong.size} flag(s) did not take: #{wrong.join(', ')}."
+    wrong = []
+    wanted.each do |name, state|
+      now = after[name.downcase]
+      note = if now.nil? then 'NOT IN FLAG LIST'
+             elsif now != state then "is #{now}, wanted #{state}"
+             elsif sent.include?(name) then 'set'
+             else 'already set'
+             end
+      wrong << name unless now == state
+      echo format('flag_setup: %-14s %-3s  %s', name, state, note)
+    end
+  end
+  echo format('flag_setup: %-14s %-3s  %s', 'spell sharing', 'ON', spells)
+
+  return if after.nil?
+
+  if wrong.empty? && spells_ok
+    echo "flag_setup: all #{wanted.size} flags are right (#{sent.size} changed), and spell info is shared."
+  else
+    bad = wrong + (spells_ok ? [] : ['spell sharing'])
+    echo "flag_setup: #{bad.size} setting(s) did not take: #{bad.join(', ')}."
   end
 end
 
