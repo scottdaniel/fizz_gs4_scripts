@@ -1,0 +1,65 @@
+#Hylotic-prep.lic
+#Ported 12/08 from Healotic's script: Healotic (he, Empath, F2P) was re-rolled as Hylotic (she/her).
+#Where the comments below tell Healotic's history, "he" is Healotic.
+#Empath version of Brayis-prep.lic (Hylotic, free account). Replaces the giant_rat
+#profile's "gird" hunting prep: clear hands, rub the small statue and the two crystals,
+#then gird. No healing here: eherbs in Hylotic-prerest does that.
+#
+#GIRD readies whatever her READY LIST holds. Healotic's (12/08 11:46): weapon = a dark purple steel mace (put in sheath),
+#shield = a target shield (worn if possible). Verified that day: GIRD -> "You remove a
+#dark purple steel mace from in your sheath." / "You sling a target shield off from
+#over your shoulder."; STORE ALL -> "You put a dark purple steel mace in your sheath."
+#/ "You sling a target shield over your shoulder."
+
+module HyloticPrep
+
+# clear hands -- "store all" sheathes the mace and slings the shield; "stow all"
+# mops up anything else left in a hand.
+fput "store all"
+fput "stow all"
+
+# rub stuff, but only if the spell isn't already active -- and only pause after ones
+# that actually ran. Healotic bought 12/08 at Kilron's: one white crystal (542) and one black
+# crystal (956). Salvi gave him a small statue, eloot pawned it at 12:01, and he
+# bought another at 13:01 (1,912). buyitems in Hylotic-prerest restocks whatever
+# in her items_to_buy runs out; a rub of something she doesn't carry just gets
+# qverb's "Could not find". The statue goes back in the cloak; about 1 rub in 5
+# uses one up, the crystals about half (Lysandar's white one on its second, 12/08).
+unless Spell[1712].active?   # Spirit Guard
+  Script.run("qverb", "rub small statue")
+  pause 3
+end
+unless Spell[509].active?    # Strength
+  Script.run("qverb", "rub white crystal")
+  pause 3
+end
+unless Array(GameObj.loot).find { |i| i.name =~ /#{Char.name} disk/ }
+  Script.run("qverb", "rub black crystal")
+  pause 3
+end
+
+fput "gird"
+
+# Nothing in the right hand after GIRD: the mace is really gone (disarmed and never
+# recovered, or the READY weapon setting points at something that isn't there). Don't
+# let bigshot walk back out unarmed -- stop it here, in town, the same way
+# Brayis-prep.lic does. This runs before any travel (bigshot's hunting_prep_commands
+# happen at the start of pre_hunt).
+pause 0.5
+if checkright.nil?
+  echo "Hylotic-prep: nothing in the right hand after GIRD -- stopping bigshot. " \
+       "Check the READY weapon setting (READY LIST)."
+  Script.kill("bigshot") if Script.running?("bigshot")
+  exit
+end
+
+# Puts away loot eloot has no room for and unpauses it, so a full cloak can't
+# leave you fighting with your hands full (see eloot_guard.lic).
+Script.start("eloot_guard") unless Script.running?("eloot_guard")
+
+# Rescue-child bounty: when the child finds you mid-hunt, stop and run echild right there
+# instead of hunting on with her in tow (two children died that way 11/07; see child_watch.lic;
+# ;vars set child_rescue=off to disable).
+Script.start("child_watch") unless Script.running?("child_watch")
+
+end #End of module

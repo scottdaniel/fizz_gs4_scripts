@@ -1,0 +1,225 @@
+# Hylotic-attack.lic
+# Ported 12/08 from Healotic's script: Healotic (he, Empath, F2P) was re-rolled as Hylotic (she/her).
+# Where the comments below tell Healotic's history, "he" is Healotic.
+# Bigshot custom attack routine for Hylotic (Empath; Healotic used a steel mace and target shield).
+# Drop it into a bigshot hunting-commands list as a single command, replacing
+# "attack (xx)":
+#
+#   script Hylotic-attack
+#
+# bigshot pauses itself, runs this once against the target it already has locked, then
+# resumes to loot / wander / retarget -- so this does exactly ONE swing per call and
+# returns; bigshot re-invokes it every pass while the target is still up. Same shape as
+# Eepo-attack.lic.
+#
+# Each pass:
+#   1. Health first. Under heal_below percent, CURE BLOOD (Heal, 1101: 1 mana per 10 HP
+#      restored, per GSWiki) while she has the mana, up to twice.
+#   2. Still under bail_below percent (no mana left, or a hindrance): don't swing --
+#      ask bigshot to rest (reason "Low health"), the way the disarm check does.
+#   3. stance offensive, one ATTACK.
+#
+# Why: on 12/08 at 00:33:32 two giant rats bit Healotic in the same second, 16 and 26
+# damage, and he died. bigshot's wounded check (70%) only runs between attacks, and
+# his whole health bar is under about 60 (he was above 70% when those bites landed).
+# Two bites in the same second can't be cured between, but starting every swing near
+# full health leaves room to survive them. Healotic knew 1101 (Empath 2 ranks); until Hylotic
+# does (Spell[1101].known?), the cure is skipped and only the rest-at-50% check works.
+#
+# CURE BLOOD is not in Healotic's logs: the message is unverified, so this judges every
+# cure by Char.health / Char.percent_health, never by its text, and stops curing as
+# soon as one doesn't raise her health.
+#
+# Disarm: nothing in the RIGHT hand (the shield is in the left) means the mace is gone.
+# Tries GIRD once; if that fails too, asks bigshot to rest instead of punching -- Brayis
+# died doing that, and Healotic had no Brawling.
+#
+# Free account: she can't hunt carrying 5,000+ silver (every attack refused, no
+# roundtime). A persistent hook notes that refusal and the next pass asks bigshot to
+# rest; Hylotic-prerest banks the coins. Same as Htrow-attack.lic.
+#
+# Written 12/08 from Healotic's 12/07-12/08 logs. Ran live for Healotic 12/08 (73 passes,
+# 34 rats, never under 80% health, so no cure was cast).
+
+module HyloticAttack
+
+  # --- knobs (methods, so an edit applies on the next pass without a relog) -----------
+
+  # Cure blood before swinging when health is under this percent.
+  def self.heal_below
+    80
+  end
+
+  # Under this percent after trying to cure: rest instead of swinging.
+  def self.bail_below
+    50
+  end
+
+  # --- patterns -------------------------------------------------------------------------
+
+  WAIT_REFUSAL = /^\s*\.\.\.wait (\d+) sec|^Wait (\d+) sec/i unless defined?(WAIT_REFUSAL)
+  # The end of one cure's reply: its roundtime, a hindrance, or a refusal.
+  CURE_DONE = /Roundtime|\[Spell Hindrance|^\s*\.\.\.wait|^Wait \d+ sec|nothing to heal/i unless defined?(CURE_DONE)
+  SILVER_CAP_MSG = /account is free, you cannot hunt while carrying/i unless defined?(SILVER_CAP_MSG)
+
+  # --- target ---------------------------------------------------------------------------
+
+  # Monster-agnostic death check: bigshot itself never text-matches kill messages --
+  # it reads GameObj status, which Lich keeps current. "dead" while the corpse lingers,
+  # "gone" once it decays or is looted.
+  def self.target_dead?(foe)
+    return true if foe.nil?
+    return true if foe.status.to_s =~ /dead|gone/
+    !Array(GameObj.targets).any? { |t| t.id.to_i == foe.id.to_i && t.status.to_s !~ /dead|gone/ }
+  end
+
+  def self.current_foe
+    live = Array(GameObj.targets).reject { |t| t.status.to_s =~ /dead|gone/ }
+    live.find { |t| t.id.to_i == XMLData.current_target_id.to_i } || live.first
+  end
+
+  # --- healing --------------------------------------------------------------------------
+
+  # Sends cmd and returns every line through its roundtime (or a refusal). clear first,
+  # so lines left over from the last swing can't end this read early.
+  def self.collect(cmd, timeout = 4)
+    lines = []
+    clear
+    put cmd
+    deadline = Time.now.to_f + timeout
+    loop do
+      line = get?
+      if line.nil?
+        sleep 0.1
+      else
+        lines << line
+        break if line =~ CURE_DONE
+      end
+      break if Time.now.to_f >= deadline
+    end
+    lines.join("\n")
+  end
+
+  # One CURE BLOOD. @return [Boolean] true if her health went up
+  def self.cure_blood
+    return false unless Spell[1101].known?
+    return false if Char.mana < 1
+    waitrt?
+    waitcastrt?
+    before = Char.health
+    reply = collect("cure blood")
+    if (m = reply.match(WAIT_REFUSAL))
+      secs = (m[1] || m[2]).to_i
+      sleep([secs, 5].min) if secs.positive?
+      waitrt?
+      waitcastrt?
+      return false if Char.mana < 1
+      collect("cure blood")
+    end
+    pause 0.3
+    waitcastrt?
+    waitrt?
+    Char.health > before
+  end
+
+  def self.heal_up
+    2.times do
+      break if Char.percent_health >= heal_below
+      break unless cure_blood
+    end
+  end
+
+  def self.rest_for_health
+    echo "########## health #{Char.percent_health}% and no cure left -- not swinging ##########"
+    echo "## asking bigshot to rest"
+    $bigshot_should_rest = true
+    $rest_reason = "Low health"
+  end
+
+  # --- disarm ---------------------------------------------------------------------------
+
+  def self.handle_disarmed
+    echo "########## NO WEAPON IN RIGHT HAND -- not fighting bare-fisted ##########"
+    echo "## asking bigshot to rest"
+    $bigshot_should_rest = true
+    $rest_reason = "Disarmed"
+  end
+
+  # --- free-account silver cap -----------------------------------------------------------
+
+  # Notes the refusal wherever it comes from, including commands bigshot sent itself
+  # between passes. To remove it: ;e DownstreamHook.remove('hylotic_silver_cap')
+  def self.install_silver_hook
+    DownstreamHook.add('hylotic_silver_cap', proc { |server_string|
+      begin
+        $hylotic_silver_capped_at = Time.now if server_string =~ SILVER_CAP_MSG
+      rescue StandardError
+        nil
+      end
+      server_string
+    }, persist: true)
+  end
+
+  def self.silver_capped?
+    $hylotic_silver_capped_at && (Time.now - $hylotic_silver_capped_at) < 20
+  end
+
+  def self.rest_for_silver_cap
+    echo "########## carrying 5,000+ silver -- a free account can't hunt with that ##########"
+    echo "## asking bigshot to rest; Hylotic-prerest banks it"
+    $hylotic_silver_capped_at = nil
+    $bigshot_should_rest = true
+    $rest_reason = "Carrying 5,000+ silver"
+  end
+
+  # --- main -----------------------------------------------------------------------------
+
+  def self.run
+    install_silver_hook
+
+    foe = current_foe
+    # nothing (live) to hit -- hand control straight back to bigshot, which loots
+    return if target_dead?(foe)
+
+    fput "target ##{foe.id}" unless XMLData.current_target_id.to_i == foe.id.to_i
+    waitrt?
+    waitcastrt?
+    return if target_dead?(foe)
+
+    if silver_capped?
+      rest_for_silver_cap
+      return
+    end
+
+    if checkright.nil?
+      fput "gird"
+      pause 0.5
+      if checkright.nil?
+        handle_disarmed
+        return
+      end
+    end
+
+    # A crash while curing should cost one pass's heal, not the swing -- otherwise
+    # bigshot re-runs a crashing script in a tight loop (Felix, 10/27).
+    begin
+      heal_up if Char.percent_health < heal_below
+    rescue StandardError => e
+      echo "Hylotic-attack: cure failed (#{e.class}: #{e.message})"
+    end
+    if Char.percent_health < bail_below
+      rest_for_health
+      return
+    end
+    return if target_dead?(foe)
+
+    fput "stance offensive" if Char.stance.to_s !~ /offensive/i
+    fput "attack"
+    waitrt?
+
+    rest_for_silver_cap if silver_capped?
+  end
+
+end #End of module
+
+HyloticAttack.run unless defined?(HYLOTIC_ATTACK_NO_RUN)
