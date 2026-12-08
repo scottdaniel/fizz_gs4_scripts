@@ -1,0 +1,303 @@
+# nc_settings.lic  (nc = new character; was flag_setup.lic)
+#
+# Run once on a new character to set it up the way all the characters are:
+#   - game FLAGs (wanted_flags below)
+#   - SPELL PRIVACY: share spell info, so others can spell you up
+#   - ESP: untune the Help and General channels
+#   - lnet: ;lnet allow all all, ;tune towncrier, ;tune dreavening
+# then checks each one took and reports it.
+#
+#   ;nc_settings       set everything and report
+#
+# Running it again is harmless: anything already right is left alone (spell
+# sharing ends up on either way, and the lnet tunes are just sent again).
+#
+# SaferDrop is left alone on purpose: OFF (the default) is fine.
+# SilenceDeath is not set here: ;afk turns it ON when you walk away and OFF
+# when you're back (see afk.lic).
+#
+# Death and ShowDeaths, from https://gswiki.play.net/Lich:Guide_for_the_Recently_Departed
+#   Death OFF      the automatic logout after you die takes longer (more time for a raise)
+#   ShowDeaths ON  shows you when others die
+#
+# Verified against Lysandar's 12/06 log (the flags, set by hand there):
+#   FLAG lists "  <Name>   ON|OFF  <behavior text>" rows under a
+#   "Flag  Status  Behavior for this setting" header, then the prompt.
+#   FLAG <name> ON|OFF answers with one line, e.g.
+#     flag ShowRoomID on   -> "You will now display the room ID."
+#     flag NoMarkedDrop on -> "You will be prevented from using PUT, DROP, PLACE, or EMPTY
+#                              FEET to move an item with your MARK out of your inventory."
+#     flag Death off       -> "You will now log off normally after death if inactive."
+#                             (an older log; Lysandar had set it on)
+#     flag Inventory off   -> "You have disabled viewing of inventory and container windows."
+#
+# SPELL PRIVACY is a toggle with no ON/OFF form. Verified in Salvi's 09/02 and
+# Brayis's 09/10 logs (each typed it twice, since the first turned sharing off)
+# and Healotic's 12/07 log:
+#     "You are no longer sharing spell information with other players."
+#     "You are now sharing spell information with other players."
+#
+# ESP (Healotic's 12/08 log and older ones): the reply starts with "Usage:", lists
+# "You are tuned to the following channels:" (one per line, then a blank line) or
+# "You are not tuned to any channels.", and ends "You are not ignoring anyone."
+#     esp untune help -> "You are no longer tuned to the help channel."
+#                        (adds "and your default channel has been cleared." if it was the default)
+#
+# lnet: ;lnet allow and ;tune are read by lnet.lic's input hook, so they're sent
+# with do_client, as if typed. ;lnet allow all all answers "You are now allowing
+# everyone to ..." for each of locate/spells/skills/info/health/bounty, and is
+# checked in LNet.options. ;tune gets no reply in any log, so it can't be checked.
+
+module NcSettings
+
+# Kept as methods, not constants: Lich keeps a script's constants between
+# runs, so an edit to a constant list would not take until Lich restarts.
+def self.wanted_flags
+  {
+    'SaferSpells'   => 'ON',
+    'ShowRoomID'    => 'ON',
+    'NoAmbientMsg'  => 'ON',
+    'NoMarkedDrop'  => 'ON',
+    'Death'         => 'OFF',
+    'ShowDeaths'    => 'ON',
+    'Dialogs'       => 'OFF',
+    'Inventory'     => 'OFF',
+    'LegacyPetMove' => 'OFF',
+    'SortedView'    => 'ON',
+  }
+end
+
+def self.esp_untune
+  %w[Help General]
+end
+
+def self.lnet_tunes
+  %w[towncrier dreavening]
+end
+
+# What ;lnet allow all all sets to 'all' (lnet.lic's own list).
+def self.lnet_actions
+  %w[locate spells skills info health bounty]
+end
+
+def self.line(name, state, note)
+  echo format('%-15s %-4s %s', name, state, note)
+end
+
+# ---- FLAG -------------------------------------------------------------------
+
+# Turns the FLAG table's lines into { 'saferspells' => 'ON', ... } (names
+# lowercased, since the game takes them in any case).
+def self.parse_flags(lines)
+  flags = {}
+  Array(lines).each do |line|
+    # Status is always upper case in the table, so "Roxley on the..." from
+    # unrelated game output caught mid-reply is not taken for a flag.
+    flags[Regexp.last_match(1).downcase] = Regexp.last_match(2) if line =~ /^\s*([A-Za-z]+)\s+(ON|OFF)\s/
+  end
+  flags
+end
+
+# The character's flags as a hash, or nil if FLAG didn't answer in time.
+# Hides the whole reply, from its first line ("You may also access these
+# settings...", or the table header should that line ever go) through the
+# SaferSpells row, which is the table's last row (Healotic 12/07). Ending on
+# that row rather than the next prompt means a prompt arriving mid-reply can't
+# cut the table short.
+def self.read_flags
+  capture = Lich::Util.capture_command('flag', /You may also access these settings|Flag\s+Status\s+Behavior/,
+                                       /^\s*SaferSpells\s+(?:ON|OFF)\s/,
+                                       usexml: false, quiet: true, silent: true, timeout: 8)
+  flags = parse_flags(capture.lines)
+  capture.status == :complete && !flags.empty? ? flags : nil
+end
+
+# Sends the FLAG commands that are needed. Returns the names sent.
+def self.set_flags
+  before = read_flags
+  if before.nil?
+    echo "FLAG did not answer, so all #{wanted_flags.size} flags will be sent."
+    before = {}
+  end
+  wanted_flags.reject { |name, state| before[name.downcase] == state }.map do |name, state|
+    fput "flag #{name} #{state.downcase}"
+    name
+  end
+end
+
+# Reports each flag against a fresh FLAG table. Returns the names that are
+# wrong, or nil if FLAG didn't answer.
+def self.check_flags(sent)
+  after = read_flags
+  if after.nil?
+    echo "sent #{sent.empty? ? 'no FLAG changes' : sent.join(', ')}, but FLAG did not answer, so the flags aren't checked. Type FLAG to look."
+    return nil
+  end
+  wanted_flags.reject do |name, state|
+    now = after[name.downcase]
+    note = if now.nil? then 'NOT IN FLAG LIST'
+           elsif now != state then "is #{now}, wanted #{state}"
+           elsif sent.include?(name) then 'set'
+           else 'already set'
+           end
+    line(name, state, note)
+    now == state
+  end.keys
+end
+
+# ---- SPELL PRIVACY -----------------------------------------------------------
+
+# Sends SPELL PRIVACY once: :sharing, :private, or nil if it didn't answer.
+def self.toggle_spell_privacy
+  capture = Lich::Util.capture_command('spell privacy', /You are (?:now|no longer) sharing spell information/,
+                                       :ignore, usexml: false, timeout: 5)
+  text = capture.lines.join(' ')
+  if text.include?('You are now sharing spell information') then :sharing
+  elsif text.include?('You are no longer sharing spell information') then :private
+  end
+end
+
+# Leaves spell sharing on. There is no way to read the setting without
+# changing it, so: toggle, and if that turned sharing off, toggle again.
+# Returns 'set', 'already set', or a note that it failed.
+def self.share_spells
+  case toggle_spell_privacy
+  when :sharing then 'set'
+  when :private
+    toggle_spell_privacy == :sharing ? 'already set' : 'NOT SHARING: the second SPELL PRIVACY did not turn it back on'
+  else 'no answer to SPELL PRIVACY; type it and check it says "now sharing"'
+  end
+end
+
+# ---- ESP ---------------------------------------------------------------------
+
+# The ESP channels the character is tuned to, lowercased ([] for none), or nil
+# if ESP didn't answer. Hides the whole reply, "Usage:" through the ignore line.
+def self.read_esp
+  capture = Lich::Util.capture_command('esp', /^\s*Usage:\s*$/, /^\s*You are (?:not )?ignoring/,
+                                       usexml: false, quiet: true, silent: true, timeout: 8)
+  return nil unless capture.status == :complete
+
+  lines = capture.lines
+  return [] if lines.any? { |l| l =~ /You are not tuned to any channels/ }
+
+  i = lines.index { |l| l =~ /You are tuned to the following channels:/ }
+  return nil if i.nil?
+
+  lines[(i + 1)..].take_while { |l| !l.strip.empty? }
+                  .flat_map { |l| l.split(',') }.map { |c| c.strip.downcase }.reject(&:empty?)
+end
+
+# Untunes the channels in esp_untune. Returns the names that are still tuned,
+# or nil if ESP didn't answer afterwards.
+def self.untune_esp
+  before = read_esp
+  echo 'ESP did not answer, so every untune will be sent.' if before.nil?
+  sent = esp_untune.select { |name| before.nil? || before.include?(name.downcase) }
+  sent.each { |name| fput "esp untune #{name.downcase}" }
+
+  after = read_esp
+  if after.nil?
+    echo "sent #{sent.empty? ? 'no ESP untunes' : sent.map { |n| "esp untune #{n.downcase}" }.join(', ')}, " \
+         'but ESP did not answer, so the channels aren\'t checked. Type ESP to look.'
+    return nil
+  end
+  esp_untune.select do |name|
+    tuned = after.include?(name.downcase)
+    line("ESP #{name}", 'OFF', tuned ? 'STILL TUNED' : (sent.include?(name) ? 'untuned' : 'already untuned'))
+    tuned
+  end
+end
+
+# ---- lnet --------------------------------------------------------------------
+
+def self.lnet_connected?
+  defined?(LNet) && !LNet.server.nil? && !LNet.server.closed?
+rescue StandardError
+  false
+end
+
+# Starts lnet if it isn't running and waits up to 30 s for it to connect.
+# ;tune with lnet running but not connected would crash lnet (its tune_channel
+# calls .closed? on a nil server), so nothing is sent until this is true.
+def self.lnet_ready?
+  return true if Script.running?('lnet') && lnet_connected?
+
+  unless Script.running?('lnet')
+    return false unless Script.exists?('lnet')
+
+    echo 'lnet is not running; starting it.'
+    Script.start('lnet')
+  end
+  deadline = Time.now + 30
+  sleep 0.5 until (Script.running?('lnet') && lnet_connected?) || Time.now > deadline
+  return false unless Script.running?('lnet') && lnet_connected?
+
+  sleep 2 # let lnet finish logging in to the server on the new connection
+  true
+end
+
+def self.lnet_allows_all?
+  perms = LNet.options['permission'] || {}
+  lnet_actions.all? { |a| perms[a] == 'all' }
+rescue StandardError
+  false
+end
+
+# Returns the names of lnet settings that didn't take.
+def self.lnet_settings
+  unless lnet_ready?
+    line('lnet', '', 'NOT CONNECTED: skipped ;lnet allow all all and the tunes; run ;nc_settings again once lnet is up')
+    return ['lnet']
+  end
+
+  bad = []
+  if lnet_allows_all?
+    line('lnet allow', 'all', 'already set')
+  else
+    do_client("#{$lich_char}lnet allow all all")
+    deadline = Time.now + 5
+    sleep 0.2 until lnet_allows_all? || Time.now > deadline
+    if lnet_allows_all?
+      line('lnet allow', 'all', 'set')
+    else
+      line('lnet allow', 'all', 'DID NOT TAKE; type ;lnet allow all all')
+      bad << 'lnet allow'
+    end
+  end
+
+  lnet_tunes.each do |channel|
+    do_client("#{$lich_char}tune #{channel}")
+    line("lnet #{channel}", 'tune', "sent (lnet doesn't confirm a tune)")
+  end
+  bad
+end
+
+# ---- run ---------------------------------------------------------------------
+
+def self.run
+  sent = set_flags
+  flags_bad = check_flags(sent)
+  spells = share_spells
+  spells_ok = ['set', 'already set'].include?(spells)
+  line('spell sharing', 'ON', spells)
+  esp_bad = untune_esp
+  lnet_bad = lnet_settings
+
+  unchecked = []
+  unchecked << 'FLAG' if flags_bad.nil?
+  unchecked << 'ESP' if esp_bad.nil?
+  bad = Array(flags_bad) + Array(esp_bad).map { |n| "ESP #{n}" } + (spells_ok ? [] : ['spell sharing']) + lnet_bad
+
+  if bad.empty? && unchecked.empty?
+    echo "all done: #{wanted_flags.size} flags right (#{sent.size} changed), spell info shared, " \
+         "ESP #{esp_untune.join('/')} untuned, lnet allowing everyone."
+  else
+    echo "#{bad.size} setting(s) did not take: #{bad.join(', ')}." unless bad.empty?
+    echo "not checked: #{unchecked.join(', ')} did not answer." unless unchecked.empty?
+  end
+end
+
+end # module
+
+NcSettings.run

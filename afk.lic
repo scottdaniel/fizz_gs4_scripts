@@ -85,7 +85,7 @@ module Afk
   end
 
   # The SilenceDeath row of the FLAG table: "ON", "OFF", or nil if FLAG didn't
-  # answer. Reads the table the way flag_setup.lic does: the whole reply is
+  # answer. Reads the table the way nc_settings.lic does: the whole reply is
   # hidden, from its first line through the SaferSpells row (the last row).
   def self.silence_death
     capture = Lich::Util.capture_command("flag", /You may also access these settings|Flag\s+Status\s+Behavior/,
