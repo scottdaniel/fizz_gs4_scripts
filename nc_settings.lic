@@ -4,7 +4,8 @@
 #   - game FLAGs (wanted_flags below)
 #   - SPELL PRIVACY: share spell info, so others can spell you up
 #   - ESP: untune the Help and General channels
-#   - lnet: ;lnet allow all all, ;tune towncrier, ;tune dreavening
+#   - lnet: ;lnet allow all all, ;tune towncrier, ;tune dreavening, then ;tune help
+#     last so help stays the default ;chat channel
 # then checks each one took and reports it.
 #
 #   ;nc_settings       set everything and report
@@ -71,8 +72,10 @@ def self.esp_untune
   %w[Help General]
 end
 
+# Sent in this order. help must stay last: ;tune also makes that channel your
+# default for ;chat, and the default should be help, not towncrier/dreavening.
 def self.lnet_tunes
-  %w[towncrier dreavening]
+  %w[towncrier dreavening help]
 end
 
 # What ;lnet allow all all sets to 'all' (lnet.lic's own list).
