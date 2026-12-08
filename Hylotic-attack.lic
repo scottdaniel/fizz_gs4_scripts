@@ -13,8 +13,10 @@
 # Eepo-attack.lic.
 #
 # Each pass:
-#   1. Health first. Under heal_below percent, CURE BLOOD (Heal, 1101: 1 mana per 10 HP
-#      restored, per GSWiki) while she has the mana, up to twice.
+#   1. Health first. Under heal_below percent, one CURE BLOOD (Heal, 1101: 1 mana per
+#      10 HP restored, per GSWiki) if she has the mana. One per pass: each cure is 10 s
+#      of roundtime, so a second one would mean ~20 s of not swinging while a rat bites
+#      (Scott, 12/08: "one per pass"). Still low next pass -> another cure then.
 #   2. Still under bail_below percent (no mana left, or a hindrance): don't swing --
 #      ask bigshot to rest (reason "Low health"), the way the disarm check does.
 #   3. stance offensive, one ATTACK.
@@ -26,9 +28,14 @@
 # full health leaves room to survive them. Healotic knew 1101 (Empath 2 ranks); until Hylotic
 # does (Spell[1101].known?), the cure is skipped and only the rest-at-50% check works.
 #
-# CURE BLOOD is not in Healotic's logs: the message is unverified, so this judges every
-# cure by Char.health / Char.percent_health, never by its text, and stops curing as
-# soon as one doesn't raise her health.
+# CURE BLOOD, verified from Scott's manual cast for Hylotic, 12/08 15:09:25 (mid-fight):
+#   You focus your thoughts while chanting the mystical phrase for Heal...
+#   Your spell is ready. / You concentrate. / You feel a little better.
+#   Roundtime: 10 sec. / Cast Roundtime 3 Seconds. / (Forcing stance down to guarded)
+# So each cure costs 10 seconds of not swinging. collect stops at the Roundtime line,
+# every cure is judged by Char.health / Char.percent_health (never by its text), and
+# curing stops as soon as one doesn't raise her health. The swing below puts her back
+# in offensive stance.
 #
 # Disarm: nothing in the RIGHT hand (the shield is in the left) means the mace is gone.
 # Tries GIRD once; if that fails too, asks bigshot to rest instead of punching -- Brayis
@@ -122,11 +129,9 @@ module HyloticAttack
     Char.health > before
   end
 
+  # One cure per pass (10 s roundtime each); the next pass cures again if still low.
   def self.heal_up
-    2.times do
-      break if Char.percent_health >= heal_below
-      break unless cure_blood
-    end
+    cure_blood if Char.percent_health < heal_below
   end
 
   def self.rest_for_health
