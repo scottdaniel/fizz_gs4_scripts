@@ -1,7 +1,8 @@
 #Lysandar-prep.lic
 #Monk version of Brayis-prep.lic (Lysandar, free account). Replaces the gburrow_orcs
-#profile's "gird" hunting prep. No rub items and no spell-up here: Iron Skin (1202)
-#and Foresight (1204) come from ewaggle in Lysandar-prerest.
+#profile's "gird" hunting prep: clear hands, rub the small statue and the white and
+#black crystals, keep Rolling Krynch Stance up, gird. No spell-up here: Iron Skin
+#(1202) and Foresight (1204) come from ewaggle in Lysandar-prerest.
 #
 #Gear (READY LIST, 12/06): weapon AND secondary weapon = an imflass-studded cestus,
 #both kept in the black silk cloak. GIRD takes both out ("You remove an
@@ -9,6 +10,31 @@
 #puts both back.
 
 module LysandarPrep
+
+# clear hands so qverb has one free for the rubs -- "store all" puts both cestus in
+# the cloak; "stow all" mops up anything else left in a hand.
+fput "store all"
+fput "stow all"
+
+# rub stuff, but only if the spell isn't already active -- and only pause after ones
+# that actually ran. 12/07 19:55 his cloak held one white crystal and one black
+# crystal; no small statue (he sold the one he had to the pawnbroker), and there's
+# no buyitems/items_to_buy for him, so a rub of something he doesn't carry just gets
+# qverb's "Could not find". The statue is reusable and goes back in the cloak; the
+# black crystal crumbles after one rub (both seen for Htrowelzzif, 11/08).
+unless Spell[1712].active?   # Spirit Guard
+  Script.run("qverb", "rub small statue")
+  pause 3
+end
+unless Spell[509].active?    # Strength
+  Script.run("qverb", "rub white crystal")
+  pause 3
+end
+# black crystal = Floating Disk; skip it when his disk is already here
+unless Array(GameObj.loot).find { |i| i.name =~ /#{Char.name} disk/ }
+  Script.run("qverb", "rub black crystal")
+  pause 3
+end
 
 # Rolling Krynch Stance (CMAN krynch, 1 rank since 12/06) is a martial stance that
 # lasts until something replaces it -- SPELL ACTIVE lists it as "Indefinite". Lich
@@ -30,8 +56,8 @@ unless krynch_active?
   end
 end
 
-# Both cestus on. GIRD is what the profile used; on cestus already held it just
-# says "You are already holding an imflass-studded cestus." (12/07).
+# Both cestus back on. GIRD is what the profile used (12/07: "You remove an
+# imflass-studded cestus from in your black silk cloak." twice).
 fput "gird"
 
 # Nothing in the right hand after GIRD: the cestus are really gone (disarmed and
