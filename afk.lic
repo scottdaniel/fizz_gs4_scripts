@@ -12,6 +12,11 @@
       match (afk on -> both on, afk off -> both off). Those are in-memory flags that
       reset to off whenever voicemail restarts, so they follow whatever you last
       told ;afk this session. If voicemail is not running they are left alone.
+      Dreaven and his Dreavening alts (no_auto_reply below) never get the AFK reply:
+      12/09 14:55 Brayis typed WHISPER DREAVEN LIST and Dreaven's answer got "I am
+      currently AFK. I will get back to you shortly."; 03:14 Kholac's weapon-bless
+      whisper got one too. voicemail has no ignore list, so ;afk on marks them as
+      already answered (its per-sender reply cooldown) until voicemail's AFK goes off.
 
   ;afk also sets the game's FLAG SILENCEDEATH: ON when you're away, so nobody is
   told you died and comes to raise a character deadexit is about to log out; OFF
@@ -71,6 +76,13 @@ module Afk
     Script.running?("voicemail") && defined?($vm_afk) && !$vm_afk.nil?
   end
 
+  # Never sent voicemail's AFK reply: Dreaven and the alts that run the Dreavening with him (the
+  # same party as go4dreavening.lic's, plus Pyo, who is handed every tip). They whisper spell
+  # durations, game cards, bless notices and answers to WHISPER DREAVEN LIST at every event.
+  def self.no_auto_reply
+    %w[Dreaven Iteno Kholac Fulvus Vonaq Ryjin Najash Ardque Snooshezis Dravnib Bochser Pyo]
+  end
+
   def self.set_voicemail(on)
     unless voicemail_running?
       echo "  voicemail isn't running, so its AFK reply / relay were not changed (start it with ;voicemail)"
@@ -80,6 +92,17 @@ module Afk
     $vm_afk   = on
     $vm_relay = on
     $vm_afk_sent.clear if !on && $vm_afk_sent.respond_to?(:clear)
+    mute_auto_reply if on
+  end
+
+  # voicemail's send_afk_reply skips a sender it last answered less than its cooldown ago
+  # ($vm_afk_sent[sender]); a time ten years ahead keeps that true. Its own "afk off" (and ;afk
+  # off) clears the table, and a restarted voicemail starts with AFK off and an empty table.
+  def self.mute_auto_reply
+    return unless defined?($vm_afk_sent) && $vm_afk_sent.respond_to?(:[]=)
+
+    later = Time.now + 10 * 365 * 24 * 3600
+    no_auto_reply.each { |name| $vm_afk_sent[name] = later }
   end
 
   # FLAG SILENCEDEATH on/off. The game's reply to it isn't in any log yet, so
@@ -196,6 +219,11 @@ module Afk
     return echo("  voicemail: not running") unless voicemail_running?
 
     echo "  voicemail: AFK auto-reply #{$vm_afk ? 'ON' : 'off'}, Discord relay #{$vm_relay ? 'ON' : 'off'}"
+    if $vm_afk
+      muted = no_auto_reply.all? { |n| $vm_afk_sent[n].is_a?(Time) && $vm_afk_sent[n] > Time.now + 86_400 } rescue false
+      echo(muted ? "    (no AFK reply to Dreaven and his Dreavening alts)" :
+                   "    (Dreaven and his alts WILL get the AFK reply -- ;afk on again to stop that)")
+    end
     webhook = defined?($vm_settings) && $vm_settings.respond_to?(:[]) ? $vm_settings["webhook_url"].to_s.strip : nil
     return unless webhook && webhook.empty?
 
