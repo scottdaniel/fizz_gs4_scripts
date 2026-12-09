@@ -37,7 +37,10 @@
       23:31:41, and at 23:32:12 "Najash just moved quietly out, with his group following
       closely." took the whole party out at once -- led by an alt, not by Dreaven.
     * Without bigshot (resting by hand), it goes from wherever you are once the table is
-      inviting, unless go2 or a rest chore is moving you or there's a creature in the room.
+      inviting, unless go2 or a rest chore is moving you, there's a creature in the room, or
+      healtable is healing someone. "Dreaven's table" means a Wayside Inn table (its "out" is
+      3619); starting from any other table (healtable's at the Thrak Inn), it comes back to
+      that table's own room outside, not the table (12/09 14:45, Hylotic).
     * Too late (STARTING FINAL GROUP before you're seated) or anything else going wrong: bigshot
       is unpaused either way, and real trouble goes to Discord through deadexit.
     * The group handling at the table (GROUP CLOSE etc.), the spell durations whisper and
@@ -257,8 +260,37 @@ module Go4Dreavening
     nil
   end
 
+  # Dreaven's table: a Wayside Inn table, i.e. one whose "out" is the inn's dining room (all its
+  # tables are mapped that way: 3840 Bleeding Heart, 3732 Dancing Daisy, ...). Any table used to
+  # count: 12/09 14:45:31 Hylotic was sitting at her own Thrak Inn table for healtable, this said
+  # "at the table. Waiting for the spell-up to finish." and stayed; when Scott walked her off at
+  # 14:46:00 it took her back to that table ("no longer at the table -- came back.").
   def at_table?
-    room_id != INN_ROOM && XMLData.room_title.to_s =~ /Table\]/
+    return false if room_id == INN_ROOM || XMLData.room_title.to_s !~ /Table\]/
+
+    room = Room.current
+    # An unmapped table: Dreaven's only if we got here from the inn this trip.
+    room ? room.wayto.key?(INN_ROOM.to_s) : @waved_from_inn ? true : false
+  rescue StandardError
+    false
+  end
+
+  # Where a trip comes back to: the room itself, or for any other table (healtable's, say) the
+  # room it opens onto. A table may not let you back in -- someone else can take it meanwhile --
+  # and healtable claims a table again by itself from its dining room.
+  def home_room
+    room = Room.current
+    return room_id unless room && XMLData.room_title.to_s =~ /Table\]/ && !at_table?
+
+    out = room.wayto.keys.map(&:to_i).first
+    out&.positive? ? out : room_id
+  rescue StandardError
+    room_id
+  end
+
+  # healtable.lic sets this while Hylotic is linking/transferring/curing for one of the others.
+  def healing_someone
+    $healtable_serving
   end
 
   def creatures_here?
@@ -341,6 +373,7 @@ module Go4Dreavening
       @invited_at = nil
       @ignored_at = nil
       waitrt?
+      @waved_from_inn = true
       put "go iteno table"
       wait_for(wave_limit) { @invited_at || @ignored_at || @final_at || at_table? }
       next unless @invited_at && !at_table?
@@ -376,7 +409,8 @@ module Go4Dreavening
 
   # Returns :done, :late, :no_seat, :unreachable, :stuck or :moved.
   def trip
-    home = room_id
+    @waved_from_inn = false
+    home = home_room
     result = nil
     begin
       $go4dreavening_away = true
@@ -456,6 +490,7 @@ module Go4Dreavening
     busy = solo_chores.select { |n| Script.running?(n) }
     why = if busy.any? then "#{busy.join(', ')} running"
           elsif creatures_here? then "a creature in the room"
+          elsif healing_someone then "healing #{healing_someone} at her table"
           end
     if why
       say "waiting to leave for the Dreavening: #{why}." unless @solo_said == @event_id
@@ -551,6 +586,7 @@ module Go4Dreavening
     @invited_at = nil
     @joined_at = nil
     @ignored_at = nil
+    @waved_from_inn = false
     @last_end_at = nil
     reset_event
     arg = arg.to_s.strip.downcase
