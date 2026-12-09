@@ -14,6 +14,13 @@
 # sharing ends up on either way, and the lnet tunes are just sent again).
 #
 # SaferDrop is left alone on purpose: OFF (the default) is fine.
+# Inventory must stay ON. With it OFF the game stops sending container contents for
+# things in the room (your disk, the locksmith's counter), so Lich never sees what's
+# in them and eloot breaks. Lysandar 12/08: nc_settings turned it OFF at 15:18. From
+# 15:46 on, eloot re-put a coffer on his disk five times, then filed it in his cloak.
+# Every sell after that printed "Failed to find table contents" at Larton's and
+# carried the coffer back out unopened. Worn containers still update through Saga's
+# inventory feed, so the damage only shows on disks and counters.
 # SilenceDeath is not set here: ;afk turns it ON when you walk away and OFF
 # when you're back (see afk.lic).
 #
@@ -31,6 +38,9 @@
 #     flag Death off       -> "You will now log off normally after death if inactive."
 #                             (an older log; Lysandar had set it on)
 #     flag Inventory off   -> "You have disabled viewing of inventory and container windows."
+#     flag inventory on    -> "You have enabled viewing of inventory and container windows."
+#                             (wanted ON since 12/08, see the top; ON reply from Lysandar,
+#                             Hylotic and Brayis 12/08 18:12-18:14)
 #
 # SPELL PRIVACY is a toggle with no ON/OFF form. Verified in Salvi's 09/02 and
 # Brayis's 09/10 logs (each typed it twice, since the first turned sharing off)
@@ -62,7 +72,7 @@ def self.wanted_flags
     'Death'         => 'OFF',
     'ShowDeaths'    => 'ON',
     'Dialogs'       => 'OFF',
-    'Inventory'     => 'OFF',
+    'Inventory'     => 'ON',   # OFF breaks eloot: no disk/counter contents (12/08)
     'LegacyPetMove' => 'OFF',
     'SortedView'    => 'ON',
   }
