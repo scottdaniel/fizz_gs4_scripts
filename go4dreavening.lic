@@ -1,0 +1,570 @@
+=begin
+  go4dreavening.lic -- takes you to Dreaven's table for the Dreavening spell-up while AFK.
+
+  Dreavenings run about every 4 hours at the Wayside Inn in Wehnimer's Landing. Dreaven
+  announces them on the LNet [Dreavening] channel (nc_settings tunes it). From the 12/08 19:00
+  event (Brayis's log):
+    18:47:35  "Spells! Regular scheduled Dreavening at Wayside Inn in about 20 minutes!"
+    18:49:24  "I am now inviting people to the cool kid's table."
+    18:49:29  "15 minutes until the next Dreavening. Wayside Inn, Landing room number 3619 then
+               GO ITENO TABLE twice. ..."
+    19:04:38  "We will be starting in 2 minutes! ..."
+    19:07:00  "STARTING FINAL GROUP. IF YOU ARE NOT ALREADY AT DREAVEN'S TABLE THEN IT'S TOO LATE ..."
+    19:14:06  (in the room) Dreaven exclaims, "That's everything for everyone!"
+    19:14:17  "THIS DREAVENING IS FINISHED."
+  lnet.lic hands those channel lines to every running script (Script.new_downstream), so this
+  reads them with get. A DownstreamHook never sees them (see dreavening_weapon's 10/27 history).
+
+  What it does, only while afk_now is on (;afk on starts it on free accounts, ;afk off stops it):
+    * When an event is announced, a hunting bigshot is told to rest ($bigshot_should_rest),
+      up to force_before minutes before the start. A bigshot already resting is caught there.
+    * Once bigshot is resting in its resting room it is paused, its rest chores (the profile's
+      resting and prep scripts, and go2) are left to finish, then: go2 3619, GO ITENO TABLE
+      twice (the first only waves and gets you invited: "You wave to the people seated at the
+      Dancing Daisy Table, hoping they will invite you to sit with them." / "Dreaven waves at
+      you and invites you to come sit at his table."; the second: "You head over to the
+      Dancing Daisy Table."), and wait there.
+    * The spell-up is over at "That's everything for everyone!" (or the channel's "THIS
+      DREAVENING IS FINISHED."). It then waits until Dreaven and his alts have left the room
+      (party below; Dreaven hides under the table during the event, his alts don't), or
+      leave_after minutes, then go2 back to where it started and unpauses bigshot. 12/08 23:31
+      (Brayis stayed to watch): the end at 23:31:32, Dreaven gathered all ten into his group by
+      23:31:41, and at 23:32:12 "Najash just moved quietly out, with his group following
+      closely." took the whole party out at once -- led by an alt, not by Dreaven.
+    * Without bigshot (resting by hand), it goes from wherever you are once the table is
+      inviting, unless go2 or a rest chore is moving you or there's a creature in the room.
+    * Too late (STARTING FINAL GROUP before you're seated) or anything else going wrong: bigshot
+      is unpaused either way, and real trouble goes to Discord through deadexit.
+    * The group handling at the table (GROUP CLOSE etc.), the spell durations whisper and
+      weapon readying are dreavening.lic's and dreavening_weapon.lic's job (both autostart).
+      This starts dreavening if it isn't running.
+    * While fizzbounty or ebounty drives bigshot (bounty mode reads $bigshot_should_rest as
+      "bounty done"), it leaves the event alone.
+
+  Usage:
+    ;go4dreavening            watch and go (;afk on starts this on free accounts)
+    ;go4dreavening bigshot    the same, but only while bigshot runs (deadexit's ;afk resume
+                              starts this after a login that finds afk_now still on)
+    ;go4dreavening now        go to the table right now, wait for the end, come back
+    ;go4dreavening status     what it knows about the next event
+=end
+
+module Go4Dreavening
+  module_function
+
+  INN_ROOM = 3619
+
+  # LNet channel lines, as lnet.lic hands them to scripts: [Dreavening]-GSIV:Dreaven: "..."
+  CHANNEL  = /\[(?:Dreavening|Prime)\]-GSIV:Dreaven: "/
+  MINUTES  = [
+    /"Spells! Regular scheduled Dreavening at .*? in about (\d+) minutes!/,
+    /"(\d+) minutes until the next Dreavening\./,
+    /"Next Dreavening is in (\d+) minutes/,
+    /"We will be starting in (\d+) minutes!/
+  ].freeze
+  INVITING = /"I am now inviting people to the cool kid's table\./
+  FINAL    = /"STARTING FINAL GROUP\.|"Sorry we are currently finishing the final group, it is too late/
+  FINISHED = /"THIS DREAVENING IS FINISHED\./
+  NO_EVENT = /"No Dreavening is scheduled\./
+
+  # In the room (saga logs 12/08 and earlier).
+  EVERYTHING = /\ADreaven exclaims, "That's everything for everyone!"/
+  INVITED    = /waves (?:at|to) you,? (?:and )?invit(?:es|ing) you/
+  JOINED     = /\AYou (?:and your group )?head over to the .*Table\./
+
+  # Tunables are methods so an edit applies on the next start (constants survive in Lich).
+  def force_before;  6; end  # last minute before the start to send a hunting bigshot home
+  def max_lead;     25; end  # a "N minutes" line further out than this is about a later event
+  def leave_after;   4; end  # minutes after the end to leave even if his party is still here
+  def gone_seconds; 10; end  # Dreaven and the party out of the room this long = they've left
+  def stay_limit;   30; end  # minutes after the start to give up waiting at the table
+  def go_limit;    180; end  # one go2 run is stopped after this many seconds
+  def poll_seconds;  2; end
+  def cooldown;     60; end  # minutes after an end during which no new event is started
+
+  # Dreaven and the alts that come in as his casting group (every "Dreaven and his group arrive"
+  # line in the logs lists these nine) plus Iteno, whose table it is.
+  def party; %w[Dreaven Iteno Kholac Fulvus Vonaq Ryjin Najash Ardque Snooshezis Dravnib Bochser]; end
+
+  # Scripts that may be running in the resting room but never need waiting for.
+  def never_wait_for; %w[playsongs rested timequit go4invoker go4dreavening]; end
+
+  # Without bigshot: scripts that move you or are mid-errand, so the trip waits for them.
+  def solo_chores; %w[go2 eherbs ecure eloot unburden buyitems diskwait bounty_chooser undead_bounty ebounty fizzbounty fizzarts charge_me_up_scotty]; end
+
+  # They run bigshot in bounty mode, where $bigshot_should_rest means "bounty done".
+  def bounty_drivers; %w[fizzbounty ebounty]; end
+
+  def now; Time.now; end
+
+  def say(msg)
+    echo "[go4dreavening] #{msg}"
+  end
+
+  # deadexit posts it to Discord with "[Name]" in front.
+  def notice(text)
+    $deadexit_notice = text
+  end
+
+  # Same rule as afk.lic, deadexit and the prerests: unset counts as ON (away).
+  def afk_now?
+    v = UserVars.afk_now
+    return true if v.nil?
+    return v if v == true || v == false
+
+    v.to_s !~ /\A\s*(?:0|false|off|no)\s*\z/i
+  end
+
+  def clock(t)
+    t ? t.strftime("%H:%M") : "?"
+  end
+
+  # ---- what Dreaven has said (filled in by the reader thread) ---------------------------
+
+  def reset_event
+    @event_id = @event_id.to_i + 1
+    @start_at = nil
+    @inviting_at = nil
+    @final_at = nil
+    @end_at = nil
+  end
+
+  def handle(line)
+    line = line.to_s.strip
+    if line =~ CHANNEL
+      handle_channel(line)
+    elsif line =~ EVERYTHING
+      ended
+    elsif line =~ INVITED
+      @invited_at = now
+    elsif line =~ JOINED
+      @joined_at = now
+    end
+  end
+
+  def handle_channel(line)
+    if (m = MINUTES.map { |re| line.match(re) }.compact.first)
+      mins = m[1].to_i
+      return if mins > max_lead || just_ended?
+
+      start = now + mins * 60
+      new_event(start) if @start_at.nil? || event_over? || (start - @start_at).abs > 30 * 60
+      @start_at = start
+    elsif line =~ INVITING
+      return if just_ended?
+
+      new_event(now + 18 * 60) if @start_at.nil? || event_over?
+      @inviting_at ||= now
+    elsif line =~ FINAL
+      @start_at ||= now
+      @final_at ||= now
+    elsif line =~ FINISHED
+      ended
+    elsif line =~ NO_EVENT
+      reset_event unless @start_at && now < @start_at + stay_limit * 60
+    end
+  end
+
+  def ended
+    @end_at ||= now
+    @last_end_at = now
+  end
+
+  # Events are ~4 hours apart: an announcement within cooldown minutes of the last end is a stray.
+  def just_ended?
+    !@last_end_at.nil? && now - @last_end_at < cooldown * 60
+  end
+
+  def new_event(start)
+    reset_event
+    @start_at = start
+    say "Dreavening at about #{clock(start)}."
+  end
+
+  # Ended, or long past its start.
+  def event_over?
+    return true if @start_at.nil?
+
+    !@end_at.nil? || now > @start_at + stay_limit * 60
+  end
+
+  def event_on?
+    !event_over? && @handled_event != @event_id
+  end
+
+  def minutes_to_start
+    @start_at ? (@start_at - now) / 60.0 : nil
+  end
+
+  # The table takes people once Dreaven is inviting; the first announcement is ~2 min earlier.
+  def table_open?
+    !@inviting_at.nil? || (minutes_to_start && minutes_to_start <= 15)
+  end
+
+  def status_line
+    return "no Dreavening announced." if @start_at.nil? || event_over?
+
+    what = if @final_at then "final group started at #{clock(@final_at)}"
+           elsif @inviting_at then "Dreaven is inviting"
+           else "not inviting yet"
+           end
+    "Dreavening at about #{clock(@start_at)} (#{what})#{@handled_event == @event_id ? ', handled' : ''}."
+  end
+
+  # ---- where things are (the same helpers as go4invoker) -----------------------------------
+
+  def op
+    v = UserVars['op']
+    v.is_a?(Hash) ? v : {}
+  end
+
+  def live_bigshot_setting(name)
+    bs = $bigshot
+    return nil unless bs && bigshot? && bs.respond_to?(name)
+
+    bs.public_send(name)
+  rescue StandardError
+    nil
+  end
+
+  def bigshot_list(live_name, op_key)
+    v = live_bigshot_setting(live_name)
+    v = op[op_key] if v.nil?
+    Array(v).join(',').split(',').map(&:strip).reject(&:empty?)
+  end
+
+  def resting_room
+    live = live_bigshot_setting(:RESTING_ROOM_ID)
+    return live.to_i if live.to_s =~ /\A\d+\z/ && live.to_i.positive?
+
+    id = op['resting_room_id'].to_s.strip
+    id =~ /\A\d+\z/ ? id.to_i : nil
+  end
+
+  def room_id
+    Room.current&.id
+  rescue StandardError
+    nil
+  end
+
+  def at_table?
+    room_id != INN_ROOM && XMLData.room_title.to_s =~ /Table\]/
+  end
+
+  def creatures_here?
+    Array(GameObj.targets).any?
+  rescue StandardError
+    false
+  end
+
+  def party_here?
+    names = party
+    Array(GameObj.pcs).any? { |pc| names.include?(pc.noun.to_s) }
+  rescue StandardError
+    false
+  end
+
+  def go(target)
+    Script.run_child("go2", "#{target} --disable-confirm", { quiet: true }, timeout: go_limit)
+  rescue StandardError => e
+    say "!! go2 to #{target} didn't finish in #{go_limit}s (#{e.class}) -- stopped it."
+  end
+
+  # ---- bigshot ---------------------------------------------------------------------------
+
+  def bigshot?
+    Script.running?("bigshot")
+  end
+
+  def resting_at_home?
+    home = resting_room
+    !home.nil? && %i[resting ready].include?($bigshot_status) && room_id == home
+  end
+
+  def rest_chores
+    cmds = bigshot_list(:RESTING_COMMANDS, 'resting_commands') + bigshot_list(:HUNTING_PREP_COMMANDS, 'hunting_prep_commands')
+    named = cmds.filter_map { |c| c[/\Ascript\s+(\S+)/i, 1] }
+    named += bigshot_list(:RESTING_SCRIPTS, 'resting_scripts').filter_map { |s| s.split(/\s+/).first }
+    (named + %w[go2]).uniq(&:downcase).reject { |n| never_wait_for.any? { |x| x.casecmp?(n) } }
+  end
+
+  def busy_chores
+    rest_chores.select { |n| Script.running?(n) }
+  end
+
+  def pause_bigshot
+    return false unless bigshot? && !Script.paused?("bigshot")
+
+    Script.pause("bigshot")
+    @paused_bigshot = true
+  end
+
+  def unpause_bigshot
+    return unless @paused_bigshot
+
+    @paused_bigshot = false
+    Script.unpause("bigshot") if Script.running?("bigshot") && Script.paused?("bigshot")
+  end
+
+  # ---- the trip ----------------------------------------------------------------------------
+
+  def wait_for(seconds)
+    deadline = now + seconds
+    until yield
+      return false if now >= deadline
+
+      sleep 0.25
+    end
+    true
+  end
+
+  # GO ITENO TABLE: the first one waves and gets an invite, the second sits you down. Retries
+  # like dreavening.lic's own `running` command. False if it never got a seat.
+  def join_table
+    6.times do
+      return true if at_table?
+      return false if @final_at
+
+      @invited_at = nil
+      waitrt?
+      put "go iteno table"
+      wait_for(4) { @invited_at || at_table? }
+      return true if at_table?
+
+      if @invited_at
+        put "go iteno table"
+        return true if wait_for(4) { at_table? }
+      end
+      sleep 5
+    end
+    at_table?
+  end
+
+  # Seated: the spell-up is over at "That's everything for everyone!", then wait for Dreaven's
+  # party to leave (gone_seconds in a row, since Dreaven hides under the table) or leave_after
+  # minutes. Returns :done, :stuck (no end by stay_limit) or :moved (not at the table any more).
+  def wait_for_end(arrived)
+    gone_since = nil
+    limit = (@start_at || arrived) + stay_limit * 60
+    loop do
+      return :moved unless at_table?
+
+      if @end_at
+        if party_here?
+          gone_since = nil
+        else
+          gone_since ||= now
+          return :done if now - gone_since >= gone_seconds
+        end
+        return :done if now - @end_at >= leave_after * 60
+      elsif now > limit
+        return :stuck
+      end
+      sleep 0.5
+    end
+  end
+
+  # Returns :done, :late, :no_seat, :unreachable, :stuck or :moved.
+  def trip
+    home = room_id
+    result = nil
+    begin
+      $go4dreavening_away = true
+      Script.start("dreavening") if Script.exists?("dreavening") && !Script.running?("dreavening")
+      waitrt?
+      waitcastrt?
+      unless at_table?
+        go(INN_ROOM)
+        go(INN_ROOM) if room_id != INN_ROOM
+        if room_id != INN_ROOM
+          result = :unreachable
+          return result
+        end
+        unless join_table
+          result = @final_at ? :late : :no_seat
+          return result
+        end
+      end
+      say "at the table. Waiting for the spell-up to finish."
+      result = wait_for_end(now)
+    ensure
+      if home && room_id != home
+        go(home)
+        go(home) if room_id != home
+      end
+      unless home.nil? || room_id == home
+        say "!! couldn't get back to room #{home} (in #{room_id.inspect})."
+        notice("go4dreavening could not get back to room #{home} after the Dreavening (now in #{room_id.inspect}).")
+      end
+      $go4dreavening_away = nil
+    end
+    result
+  end
+
+  def report(result)
+    case result
+    when :done then say "spelled up and back."
+    when :late then say "the final group started before getting a seat -- no Dreavening this time."
+    when :no_seat then say "!! never got invited to the table (GO ITENO TABLE)."
+    when :unreachable
+      say "!! couldn't get to room #{INN_ROOM}."
+      notice("go4dreavening couldn't get to the Wayside Inn (room #{INN_ROOM}).")
+    when :stuck
+      say "!! no end to the Dreavening #{stay_limit} min after its start -- left anyway."
+      notice("go4dreavening waited at Dreaven's table #{stay_limit} min past the start with no end; left.")
+    when :moved then say "no longer at the table -- came back."
+    end
+  end
+
+  # bigshot is resting at home: hold it, let the chores finish, go.
+  def run_visit
+    pause_bigshot
+    say "holding bigshot for the Dreavening."
+    said = false
+    until (busy = busy_chores).empty?
+      if @final_at
+        say "rest chores (#{busy.join(', ')}) ran into the final group -- skipping this Dreavening."
+        return :late
+      end
+      say "waiting for #{busy.join(', ')} to finish." unless said
+      said = true
+      sleep 1
+    end
+    sleep 1 until table_open? || @final_at || event_over?
+    return :late if @final_at || event_over?
+
+    result = trip
+    report(result)
+    result
+  ensure
+    unpause_bigshot
+  end
+
+  def solo_tick
+    return :solo_waiting unless table_open?
+
+    busy = solo_chores.select { |n| Script.running?(n) }
+    why = if busy.any? then "#{busy.join(', ')} running"
+          elsif creatures_here? then "a creature in the room"
+          end
+    if why
+      say "waiting to leave for the Dreavening: #{why}." unless @solo_said == @event_id
+      @solo_said = @event_id
+      return :solo_blocked
+    end
+
+    @handled_event = @event_id
+    say "bigshot isn't running -- going to Dreaven's table from room #{room_id.inspect}."
+    report(trip)
+    :solo_visited
+  end
+
+  # One poll of the watcher. Returns a symbol saying what it did (for tests).
+  def tick
+    return :at_keyboard unless afk_now?
+    return :no_event unless event_on?
+    if @final_at && !at_table?
+      @handled_event = @event_id
+      return :too_late
+    end
+    return :invoker_trip if $go4invoker_away
+    if (driver = bounty_drivers.find { |n| Script.running?(n) })
+      say "#{driver} is running bigshot -- leaving this Dreavening alone." unless @bounty_said == @event_id
+      @bounty_said = @event_id
+      return :bounty_running
+    end
+    unless bigshot?
+      return :no_bigshot if $go4dreavening_bigshot_only
+
+      return solo_tick
+    end
+    return :bigshot_paused if Script.paused?("bigshot") # someone else (deader, go4invoker) paused it
+    return :no_resting_room if resting_room.nil?
+
+    if resting_at_home?
+      @handled_event = @event_id
+      run_visit
+      return :visited
+    end
+    return :resting_elsewhere if $bigshot_status == :resting # on its way home
+    return :too_late_to_force if minutes_to_start < force_before
+    return :forced if @forced_event == @event_id
+
+    @forced_event = @event_id
+    $rest_reason = "Dreavening spell-up." if $rest_reason.to_s.strip.empty?
+    $bigshot_should_rest = true
+    say "Dreavening at about #{clock(@start_at)} -- sending bigshot home to rest first."
+    :force_rest
+  end
+
+  def start_reader
+    @reader = Thread.new do
+      loop do
+        line = get
+        begin
+          handle(line)
+        rescue StandardError
+          nil
+        end
+      end
+    end
+  end
+
+  def watch
+    say "watching#{' (only while bigshot runs)' if $go4dreavening_bigshot_only}. #{status_line}"
+    loop do
+      exit if checkdead
+      begin
+        tick
+      rescue StandardError => e
+        say "error: #{e.class} #{e.message}"
+        unpause_bigshot
+      end
+      $go4dreavening_status = status_line
+      sleep poll_seconds
+    end
+  end
+
+  def now_command
+    pause_bigshot
+    report(trip)
+  ensure
+    unpause_bigshot
+  end
+
+  def run(arg)
+    @paused_bigshot = false
+    @handled_event = nil
+    @forced_event = nil
+    @solo_said = nil
+    @bounty_said = nil
+    @invited_at = nil
+    @joined_at = nil
+    @last_end_at = nil
+    reset_event
+    arg = arg.to_s.strip.downcase
+    $go4dreavening_bigshot_only = arg == "bigshot"
+    case arg
+    when "", "bigshot"
+      start_reader
+      watch
+    when "now"
+      start_reader
+      now_command
+    when "status"
+      say "#{status_line} (only knows what it has heard since it started)"
+      say "afk_now #{afk_now? ? 'ON' : 'off'}; bigshot #{bigshot? ? 'running' : 'not running'}; resting room #{resting_room.inspect}"
+    else
+      say "Unknown option '#{arg}'. Use ;go4dreavening, ;go4dreavening bigshot, ;go4dreavening now or ;go4dreavening status."
+    end
+  end
+end
+
+before_dying do
+  Go4Dreavening.unpause_bigshot
+  $go4dreavening_away = nil
+  $go4dreavening_status = nil
+  $go4dreavening_bigshot_only = nil
+end
+
+Go4Dreavening.run(Script.current.vars[1])

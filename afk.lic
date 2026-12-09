@@ -24,6 +24,8 @@
     - go4invoker.lic: takes bigshot to the invoker on Four Winds Isle for a spell-up
       about every 4 hours. A character with no FWI trinket set in go2 just gets a
       message and the script exits.
+    - go4dreavening.lic (free accounts only, for now): takes bigshot to Dreaven's table
+      at the Wayside Inn when a Dreavening is announced, waits out the spell-up, comes back.
     Logging out stops them but leaves afk_now on (11/25 Salvi logged back in at 10:24 and
     missed the 14:00 invoker, bigshot running the whole time). So deadexit runs ;afk resume
     once per login, when bigshot is running and afk_now was set ON (unset doesn't count):
@@ -110,8 +112,18 @@ module Afk
 
   # Scripts ;afk on starts and ;afk off stops. Methods, not constants, so an edit
   # applies on the next run without restarting Lich.
+  # go4dreavening: free accounts only while it's being tried out (12/08, Scott: "we'll test
+  # this first only with our free 2 play characters"). To give it to everyone, drop the test.
   def self.afk_scripts
-    %w[go4invoker]
+    %w[go4invoker] + (free_account? ? %w[go4dreavening] : [])
+  end
+
+  # The same check eherbs uses, with Infomon's account.type ("FREE") as a fallback. 12/08:
+  # Brayis, Htrowelzzif, Lysandar and Hylotic are FREE, everyone else PREMIUM.
+  def self.free_account?
+    [Account.subscription, Account.type].any? { |v| v.to_s =~ /\A(?:F2P|FREE)\z/i }
+  rescue StandardError
+    false
   end
 
   # Characters whose prep/prerest play music even when AFK (display only: the
@@ -161,6 +173,8 @@ module Afk
       running = Script.running?(name)
       detail = name == "go4invoker" && running && $go4invoker_status ? " -- #{$go4invoker_status}" : ""
       detail += " (only while bigshot runs)" if name == "go4invoker" && running && $go4invoker_bigshot_only
+      detail = " -- #{$go4dreavening_status}" if name == "go4dreavening" && running && $go4dreavening_status
+      detail += " (only while bigshot runs)" if name == "go4dreavening" && running && $go4dreavening_bigshot_only
       echo "  #{name}: #{running ? 'running' : 'not running'}#{detail}"
     end
   end
@@ -213,6 +227,7 @@ module Afk
     set_silence_death(true)
     $afk_resumed = true             # nothing left for deadexit to resume this login
     $go4invoker_bigshot_only = false # a copy deadexit started becomes the full one
+    $go4dreavening_bigshot_only = false
     start_afk_scripts
     show
   else
