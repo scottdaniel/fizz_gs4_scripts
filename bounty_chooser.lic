@@ -5,7 +5,7 @@
         game: gemstone
         tags: bounty, adventurer's guild
     requires: Lich > 5.4.0
-     version: 1.10
+     version: 1.11
 
   undead_bounty.lic with the "must be undead" test replaced by an allowed list, and
   with heirloom and rescue-child tasks accepted by AREA.
@@ -23,6 +23,7 @@
            contains anything on your creature list
          heirloom and rescue-child tasks: the attacking creature is on your creature list
            (you must kill it to loot the heirloom / free the child), or the task's AREA
+           (a search-type heirloom -- SEARCH the area -- is always removed: bigshot can't do it)
            contains anything on your areas list
          gem orders: any gem (they drop while hunting anywhere); optionally only from
            certain towns' dealers (`gem_towns:` in the yaml, empty = any town)
@@ -47,6 +48,10 @@
   started in. See undead_bounty.lic for those details.
 
   changelog:
+    1.11
+      - search-type heirlooms ("SEARCH the area until you find it") are rejected. Nothing in
+        bigshot kneels and SEARCHes rooms, so Salvi sat on one for 90 minutes (12/09, Marsh Keep).
+        Only the loot type (kill the attacker, loot the heirloom) is kept.
     1.10
       - `;bounty_chooser gem`: for rests where hunting tasks can't be worked (;reimshot, 11/29).
         Finished tasks are turned in as usual; a task you already hold is left alone, whatever it
@@ -965,6 +970,9 @@ module BountyChooser
     when :cull, :dangerous
       creature_task_allowed?(task, rules, undead: true)
     when *AREA_TASK_TYPES
+      # a search-type heirloom is found by kneeling and SEARCHing room after room (ebounty does
+      # that); bigshot only kills, so it would sit there forever (Salvi, 12/09)
+      return false if task.respond_to?(:search_heirloom?) && task.search_heirloom?
       creature_task_allowed?(task, rules) || area_allowed?(task.location, rules.areas)
     when :gem
       gem_town_allowed?(task.town, rules.gem_towns)
