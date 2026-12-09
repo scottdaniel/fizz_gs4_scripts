@@ -23,7 +23,12 @@
       twice (the first only waves and gets you invited: "You wave to the people seated at the
       Dancing Daisy Table, hoping they will invite you to sit with them." / "Dreaven waves at
       you and invites you to come sit at his table."; the second: "You head over to the
-      Dancing Daisy Table."), and wait there.
+      Dancing Daisy Table."), and wait there. The table's name changes between events.
+      A wave that gets no invite stays open about a minute: until the table says "Looks like
+      that table is ignoring you at the moment." another GO only gets "You just asked for an
+      invitation to the ... Table; why not wait a little longer?" (Salvi, 08/31). Then it
+      waves again, until the final group is called. 12/09 02:55: Brayis and Hylotic waved in
+      the same second, the bots invited only Brayis, and Hylotic gave up after six quick tries.
     * The spell-up is over at "That's everything for everyone!" (or the channel's "THIS
       DREAVENING IS FINISHED."). It then waits until Dreaven and his alts have left the room
       (party below; Dreaven hides under the table during the event, his alts don't), or
@@ -71,6 +76,7 @@ module Go4Dreavening
   EVERYTHING = /\ADreaven exclaims, "That's everything for everyone!"/
   INVITED    = /waves (?:at|to) you,? (?:and )?invit(?:es|ing) you/
   JOINED     = /\AYou (?:and your group )?head over to the .*Table\./
+  IGNORED    = /\ALooks like that table is ignoring you at the moment\./
 
   # Tunables are methods so an edit applies on the next start (constants survive in Lich).
   def force_before;  6; end  # last minute before the start to send a hunting bigshot home
@@ -78,6 +84,8 @@ module Go4Dreavening
   def leave_after;   4; end  # minutes after the end to leave even if his party is still here
   def gone_seconds; 10; end  # Dreaven and the party out of the room this long = they've left
   def stay_limit;   30; end  # minutes after the start to give up waiting at the table
+  def wave_limit;   90; end  # seconds to wait on one wave before waving again
+  def join_limit;   20; end  # minutes of waving before giving up (the final group ends it sooner)
   def go_limit;    180; end  # one go2 run is stopped after this many seconds
   def poll_seconds;  2; end
   def cooldown;     60; end  # minutes after an end during which no new event is started
@@ -139,6 +147,8 @@ module Go4Dreavening
       @invited_at = now
     elsif line =~ JOINED
       @joined_at = now
+    elsif line =~ IGNORED
+      @ignored_at = now
     end
   end
 
@@ -318,26 +328,26 @@ module Go4Dreavening
     true
   end
 
-  # GO ITENO TABLE: the first one waves and gets an invite, the second sits you down. Retries
-  # like dreavening.lic's own `running` command. False if it never got a seat.
+  # GO ITENO TABLE: the first one waves and a bot at the table invites you, the second sits you
+  # down. With no invite, wait for the table to drop the wave (IGNORED, or wave_limit seconds)
+  # and wave again. Keeps at it until seated, the final group is called, or join_limit
+  # minutes. False if it never got a seat.
   def join_table
-    6.times do
+    give_up = now + join_limit * 60
+    loop do
       return true if at_table?
-      return false if @final_at
+      return false if @final_at || now > give_up || (room_id && room_id != INN_ROOM)
 
       @invited_at = nil
+      @ignored_at = nil
       waitrt?
       put "go iteno table"
-      wait_for(4) { @invited_at || at_table? }
-      return true if at_table?
+      wait_for(wave_limit) { @invited_at || @ignored_at || @final_at || at_table? }
+      next unless @invited_at && !at_table?
 
-      if @invited_at
-        put "go iteno table"
-        return true if wait_for(4) { at_table? }
-      end
-      sleep 5
+      put "go iteno table"
+      wait_for(4) { at_table? }
     end
-    at_table?
   end
 
   # Seated: the spell-up is over at "That's everything for everyone!", then wait for Dreaven's
@@ -404,8 +414,8 @@ module Go4Dreavening
   def report(result)
     case result
     when :done then say "spelled up and back."
-    when :late then say "the final group started before getting a seat -- no Dreavening this time."
-    when :no_seat then say "!! never got invited to the table (GO ITENO TABLE)."
+    when :late then say "the final group was called before getting a seat -- no Dreavening this time."
+    when :no_seat then say "!! never got invited to the table in #{join_limit} min of GO ITENO TABLE."
     when :unreachable
       say "!! couldn't get to room #{INN_ROOM}."
       notice("go4dreavening couldn't get to the Wayside Inn (room #{INN_ROOM}).")
@@ -540,6 +550,7 @@ module Go4Dreavening
     @bounty_said = nil
     @invited_at = nil
     @joined_at = nil
+    @ignored_at = nil
     @last_end_at = nil
     reset_event
     arg = arg.to_s.strip.downcase
