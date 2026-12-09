@@ -11,7 +11,8 @@
   board, climb in, one bigshot hunt, home, then it ends quietly (no AFK logout, no profile left behind).
   `;reimshot check` only asks whether a trip is possible. Both leave their answer in $reimshot_result
   (:hunted, :ready, :none with $reimshot_why, or :stopped with $reimshot_why); check also leaves
-  $reimshot_home and $reimshot_rest (the profile's rest-till numbers) for fizzcycle's own rests.
+  $reimshot_home and $reimshot_rest (the profile's rest-till numbers) for fizzcycle's own rests. With orbs
+  allowed they still say :none while the free entry is due back within 45 minutes.
 
   The Village of Reim, hunted the bigshot way (Scott 11/28). ;fizzreim walks the whole dungeon to
   the Emperor; this one stays in the first area and treats it as an ordinary hunting ground. Reim
@@ -775,6 +776,15 @@ module ReimShot
     :done
   end
 
+  def self.free_wait_minutes; 45; end # with orbs allowed, a free entry this close is waited for
+
+  # minutes in a REIM INFO wait like "20 hours and 54 minutes", or nil
+  def self.wait_minutes(text)
+    t = text.to_s
+    return nil unless t =~ /\d+\s*(?:day|hour|minute)/i
+    t[/(\d+)\s*days?/i, 1].to_i * 1440 + t[/(\d+)\s*hours?/i, 1].to_i * 60 + t[/(\d+)\s*minutes?/i, 1].to_i
+  end
+
   # Why a trip can't start now (a sentence), or nil. info = REIM INFO.
   def self.unavailable(info)
     left = minutes_left(info)
@@ -782,6 +792,8 @@ module ReimShot
     return nil if left
     return nil unless premium_state(info) == :cooldown
     return "no quest is running and the free daily entry is used (#{info[:premium_wait]}), and you said noorb" if arg?("noorb")
+    soon = wait_minutes(info[:premium_wait])
+    return "the free entry is back in #{soon} minutes: waiting for it rather than spending a charge" if soon && soon <= free_wait_minutes
     since = @quest_started_at && ((Time.now - @quest_started_at) / 60).floor
     return "a quest was started only #{since} minutes ago: not spending another charge" if since && since < quest_gap_minutes
     nil

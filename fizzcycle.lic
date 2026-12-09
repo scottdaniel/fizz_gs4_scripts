@@ -52,7 +52,8 @@
   Reim is what's being hunted, and the reimshot profile's own rest-till numbers (50% mind, full mana).
     * The two-hour quest clock runs the whole time, guild visits included: a hunt only goes in while a quest
       is running with 8 minutes or more left, or a new one can start. A new quest takes the free daily entry;
-      an ORB CHARGE (real money) only if you start it with `orb` (`;fizzcycle reim orb`).
+      an ORB CHARGE (real money) only if you start it with `orb` (`;fizzcycle reim orb`), and then not when
+      the free entry is due back within 45 minutes (it waits for it) or the `until` time is under an hour away.
     * When Reim can't be hunted (the quest is over and the free entry used, under 8 minutes left, or REIM
       INFO doesn't answer) the hunting half is the LOADED BIGSHOT PROFILE, as without `reim`, with its own
       resting room; Reim is asked about again every 15 minutes (every 10 while it's on).
@@ -111,8 +112,19 @@ module FizzCycle
 
   # --- Reim, or the loaded profile ----------------------------------------------------
 
+  # `orb` is off again when the `until` time is less than this away: a charge buys a two-hour quest
+  def self.orb_min_run_seconds; 60 * 60; end
+
   def self.orb_arg
-    @orb ? "" : " noorb"
+    return " noorb" unless @orb
+    if @stop_at && @stop_at - Time.now < orb_min_run_seconds
+      unless @orb_late_said
+        @orb_late_said = true
+        say "less than an hour to #{stop_clock}: no orb charge for a new quest from here."
+      end
+      return " noorb"
+    end
+    ""
   end
 
   def self.set_kind(kind, until_time, why = nil)
@@ -479,6 +491,7 @@ module FizzCycle
     @reim_rest = nil
     @hunt_since = nil
     @hunt_called = false
+    @orb_late_said = false
     @args = Script.current.vars[1..].to_a.join(" ").downcase
     @reim = @args =~ /\breim\b/ ? true : false
     @orb = @args =~ /\borb\b/ ? true : false
