@@ -75,4 +75,9 @@ Script.start("child_watch") unless Script.running?("child_watch")
 # leave you fighting with your hands full (see eloot_guard.lic).
 Script.start("eloot_guard") unless Script.running?("eloot_guard")
 
+# Keeps him attacking while a necrotic snake holds him (Marsh Keep): with more creatures than
+# bigshot's flee count, bigshot stops fighting and tries to walk away instead (see holdguard.lic).
+# It only ever acts on a snake hold, so it does nothing on other hunts.
+Script.start("holdguard", "Salvi-attack") unless Script.running?("holdguard")
+
 end #End of module

@@ -7,6 +7,12 @@ module SalviPrerest
 Script.run("unlost")
 exit if $unlost_failed
 
+# Errands only start from the resting room. If bigshot's walk home failed (a necrotic snake can
+# hold you), get there first; if that can't be done, this quits the game and stops bigshot.
+# See backtorest.lic.
+Script.run("backtorest")
+exit if $backtorest_failed
+
 # A rescue child who followed him to the rest goes to the guard FIRST, before the shopping
 # walk below can lose her (bounty_chooser deliver; does nothing without a child in the room).
 Script.run("bounty_chooser", "deliver")
@@ -74,6 +80,10 @@ if stow_default.respond_to?(:id) && stow_default.name.to_s !~ /\b#{Regexp.escape
   fput "open my #{fresh_wand_container}"
   Script.run("foreach", "wand in ##{stow_default.id}; get item; put item in my #{fresh_wand_container}")
 end
+
+# Check again: an errand's walk back can fail too, and spells are only cast somewhere safe.
+Script.run("backtorest")
+exit if $backtorest_failed
 
 Script.run("ewaggle")
 Script.run("timequit")

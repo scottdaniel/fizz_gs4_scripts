@@ -154,8 +154,8 @@ prefix `Htrow-`.
 |---|---|---|
 | `Salvi-attack.lic` | Prayer of Holding (301) then Condemn (309), holding while the DoT ticks; low mana falls back to Symbol of Mana, then a wand. Tracks banked empowered-Condemn charges with `condemn_charges`. | cmd |
 | `Salvi-attack-web.lic` | Variant for living targets (Holding doesn't affect them): Web (118) then Condemn. Same `condemn_charges` tracking. | cmd |
-| `Salvi-prep.lic` | Cleric version of `Fizzleworth-prep`: stop `playsongs`, clear hands, rub items, ready weapon, run `condemn_charges` to sync the banked Condemn count, start `eloot_guard`. (Sanctify moved out to `sanctify_runestaff`, run during the rest.) | - |
-| `Salvi-prerest.lic` | `unlost`, `bounty_chooser deliver` (hands in a rescued child first), eherbs, `eloot_guard`, `stow_the_shiny sell`, `unburden`, `bounty_chooser` (shadow mare / shadow steed list), buyitems, sweeps wands into the bigshot profile's fresh-wand container, ewaggle, timequit, `sanctify_runestaff`, `playsongs` if you're at the keyboard. | config |
+| `Salvi-prep.lic` | Cleric version of `Fizzleworth-prep`: stop `playsongs`, clear hands, rub items, ready weapon, run `condemn_charges` to sync the banked Condemn count, start `eloot_guard` and `holdguard` (snake holds, Marsh Keep). (Sanctify moved out to `sanctify_runestaff`, run during the rest.) | - |
+| `Salvi-prerest.lic` | `unlost`, `backtorest` (again before ewaggle), `bounty_chooser deliver` (hands in a rescued child first), eherbs, `eloot_guard`, `stow_the_shiny sell`, `unburden`, `bounty_chooser` (list in `data/GSIV/Salvi/bounty_chooser.yaml`), buyitems, sweeps wands into the bigshot profile's fresh-wand container, ewaggle, timequit, `sanctify_runestaff`, `playsongs` if you're at the keyboard. | config |
 | `Salvi-rest.lic` | Keeps Elemental Defense I up before resting (reads the live Active Spells timer). | - |
 | `Salvi-duskattack.lic` | Duskruin routine: Smite (302) / Holy Bolt (306) stance dance, pray, Symbol of Mana, then incant 1700 as a no-mana fallback. | - |
 
