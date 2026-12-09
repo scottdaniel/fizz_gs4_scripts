@@ -19,6 +19,10 @@ fput "store all"
 Script.run("unlost")
 exit if $unlost_failed
 
+# Hurt, resting in the Landing, and Hylotic is at her Thrak Inn table (healtable.lic)? Get
+# healed there first, so eherbs below only pays for what she can't fix. go4heal does
+# nothing (one line saying why) when she is not there, can't help, or the table is far.
+Script.run("go4heal")
 Script.run("eherbs")
 Script.start("eloot_guard") unless Script.running?("eloot_guard")  # unpauses eloot when its containers are full
 Script.run("diskwait")  # eloot only finds the disk's boxes if the disk is here when the sell starts (10/28); he has a disk from spell-ups

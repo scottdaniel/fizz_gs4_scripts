@@ -25,6 +25,10 @@ end
 # routes the mace to its sheath per the in-game STORE config).
 fput "store weapon"
 
+# Hurt, resting in the Landing, and Hylotic is at her Thrak Inn table (healtable.lic)? Get
+# healed there first, so eherbs below only pays for what she can't fix. go4heal does
+# nothing (one line saying why) when she is not there, can't help, or the table is far.
+Script.run("go4heal")
 Script.run("eherbs")
 # Purify this trip's gems with Purification Song (1004) before the gem shop buys them
 # (11/12). Gems go back where they were (eloot sells them); orb gems go to the linen

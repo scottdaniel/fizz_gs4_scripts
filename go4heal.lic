@@ -1,0 +1,411 @@
+=begin
+  go4heal.lic -- hurt and resting in Wehnimer's Landing? Walk to the empath sitting at her table in
+  the Raging Thrak Inn (healtable.lic, Hylotic), get healed, walk back. The -prerest scripts run it
+  just before eherbs, so eherbs only pays for whatever she couldn't fix.
+
+  Written 12/09. Nothing here has run live yet.
+
+  Usage:
+    ;go4heal          go if it's worth it (below); otherwise one line saying why not
+    ;go4heal status   is a healer at a table, what would she take from you, would you go
+
+  It goes only when all of these hold:
+    * a healer file (data/<game>/healtable/healer-<Name>.json, rewritten by healtable every 10 s)
+      is less than a minute old and says "open" or "busy" -- so a healer who logged out, is
+      hunting, is away from her table or is low on mana is skipped;
+    * you have a wound or scar she can cure (her file lists the worst she can cure in each area,
+      and she won't take a body part carrying a scar she can't cure), or you're missing at least
+      blood_pct of your health and she's taking that much blood;
+    * you're in the same town as her table and at most max_rooms rooms from the room outside it.
+  Then it writes data/<game>/healtable/patient-<Name>.json ("coming"), walks to the room outside
+  her table (the Thrak Inn dining room, 1194), and sends GO <healer> TABLE. The first GO only waves
+  ("You wave to the people seated at the ... Table, hoping they will invite you to sit with
+  them."); once she invites you ("Dreaven waves at you and invites you to come sit at his table."
+  was Dreaven's) the second takes you in ("You head over to the ... Table."). With no invite it
+  waits for the table to drop the wave ("Looks like that table is ignoring you at the moment.")
+  and tries again, three times in all. At the table it writes your wounds, scars and health
+  ("seated") and waits for her answer in her file, up to wait_minutes, leaving early if her file
+  goes stale or she leaves. Then it deletes its file and walks back to where it started.
+
+  It walks you there once and back once. If you walk off the table yourself while it waits, it
+  stops and doesn't walk you anywhere.
+=end
+
+require 'json'
+require 'fileutils'
+
+module Go4Heal
+  module_function
+
+  # Tunables are methods so an edit applies on the next start (constants survive in Lich).
+  def max_rooms;     40; end  # farthest walk to her table, in rooms
+  def fresh_seconds; 60; end  # a healer file older than this means she isn't there
+  def wait_minutes;  10; end  # longest wait at the table (she may be healing someone first)
+  def blood_pct;     20; end  # blood alone is worth the trip when this much health is missing
+  def wave_seconds;  20; end  # how long one wave waits for her invite
+
+  # Body parts (XMLData.injuries keys) and what healtable calls the area each is in.
+  def part_groups
+    { 'head' => 'head', 'neck' => 'head', 'nsys' => 'nerves', 'rightEye' => 'organs',
+      'leftEye' => 'organs', 'chest' => 'organs', 'abdomen' => 'organs', 'back' => 'organs',
+      'rightHand' => 'limbs', 'leftHand' => 'limbs', 'rightArm' => 'limbs', 'leftArm' => 'limbs',
+      'rightLeg' => 'limbs', 'leftLeg' => 'limbs' }
+  end
+
+  def words(part)
+    { 'nsys' => 'nerves' }[part] || part.gsub(/([A-Z])/) { " #{Regexp.last_match(1).downcase}" }
+  end
+
+  def say(msg)
+    echo "[go4heal] #{msg}"
+  end
+
+  def now; Time.now; end
+
+  def wait_secs(seconds)
+    deadline = now + seconds
+    until yield
+      return false if now > deadline
+
+      sleep 0.2
+    end
+    true
+  end
+
+  # ---- shared files ------------------------------------------------------------------------
+
+  def share_dir
+    File.join(DATA_DIR, XMLData.game.to_s, "healtable")
+  end
+
+  def my_file
+    File.join(share_dir, "patient-#{Char.name}.json")
+  end
+
+  def write_json(path, data)
+    FileUtils.mkdir_p(File.dirname(path))
+    tmp = "#{path}.#{Process.pid}.#{Thread.current.object_id}.tmp"
+    File.write(tmp, JSON.generate(data))
+    File.rename(tmp, path)
+  end
+
+  def read_json(path)
+    JSON.parse(File.read(path))
+  rescue StandardError
+    nil
+  end
+
+  def drop_request
+    File.delete(my_file) if File.exist?(my_file)
+  rescue StandardError
+    nil
+  end
+
+  def healers
+    Dir.glob(File.join(share_dir, "healer-*.json")).map { |f| read_json(f) }.compact
+       .reject { |h| h['name'] == Char.name }
+  end
+
+  def fresh?(healer)
+    healer && now.to_f - healer['at'].to_f < fresh_seconds
+  end
+
+  def usable?(healer)
+    fresh?(healer) && %w[open busy].include?(healer['status']) && healer['outside'].to_i.positive?
+  end
+
+  def healer
+    healers.select { |h| usable?(h) }.max_by { |h| h['at'].to_f }
+  end
+
+  def why_none
+    list = healers
+    return "no healer file in #{share_dir}" if list.empty?
+
+    list.map do |h|
+      age = (now.to_f - h['at'].to_f).round
+      "#{h['name']} #{fresh?(h) ? h['status'] : "last seen #{age}s ago"}"
+    end.join('; ')
+  end
+
+  # ---- you -----------------------------------------------------------------------------------
+
+  def injuries
+    part_groups.keys.each_with_object({}) do |part, found|
+      w = begin
+        Wounds.send(part).to_i
+      rescue StandardError
+        0
+      end
+      s = begin
+        Scars.send(part).to_i
+      rescue StandardError
+        0
+      end
+      found[part] = [w, s] if w.positive? || s.positive?
+    end
+  end
+
+  # The body parts she'd take from you.
+  def wanted(healer, inj)
+    wounds = healer['wounds'].to_h
+    scars = healer['scars'].to_h
+    inj.select do |part, (w, s)|
+      area = part_groups[part]
+      w.to_i <= wounds[area].to_i && (s.to_i.zero? || s.to_i <= scars[area].to_i)
+    end.keys
+  end
+
+  def missing_health
+    maxhealth.to_i - checkhealth.to_i
+  end
+
+  def blood_wanted?(healer)
+    missing_health >= (maxhealth.to_i * blood_pct / 100.0).ceil && missing_health <= healer['blood'].to_i
+  end
+
+  def town(room)
+    room.location.to_s.sub(/\A(?:the )?(?:town|city|village|hamlet|free port|port) of /i, '')
+  end
+
+  # Rooms from here to `dest`, nil when it's in another town or there's no path.
+  def route_length(dest)
+    room = Room.current
+    target = Map[dest]
+    return nil unless room && target && !town(room).empty? && town(room) == town(target)
+    return 0 if room.id == dest
+
+    path = room.path_to(dest)
+    path ? path.size : nil
+  rescue StandardError
+    nil
+  end
+
+  def at_table_with?(name)
+    XMLData.room_title.to_s =~ /Table\]/ && Array(GameObj.pcs).any? { |pc| pc.noun.to_s == name } ? true : false
+  end
+
+  def at_a_table?
+    XMLData.room_title.to_s =~ /Table\]/ ? true : false
+  end
+
+  def write_request(status, at)
+    @wrote = true
+    write_json(my_file, {
+                 'name' => Char.name, 'at' => at, 'status' => status,
+                 'room' => (Room.current && Room.current.id),
+                 'health' => checkhealth.to_i, 'max_health' => maxhealth.to_i,
+                 'injuries' => injuries
+               })
+  end
+
+  # ---- game lines ----------------------------------------------------------------------------
+
+  def start_reader
+    @lines = []
+    @seq = 0
+    @reader = Thread.new do
+      loop do
+        line = get.to_s.strip
+        @seq += 1
+        @lines << [@seq, line]
+        @lines.shift while @lines.size > 300
+      end
+    end
+  end
+
+  def mark
+    @seq
+  end
+
+  # Lines starting with "[" (room titles, LNet and other channels) never count.
+  def line_since(since, pattern)
+    hit = @lines.dup.find { |s, l| s > since && l !~ /\A\[/ && l =~ pattern }
+    hit && hit[1]
+  end
+
+  def wait_line(since, pattern, seconds)
+    line = nil
+    wait_secs(seconds) { (line = line_since(since, pattern)) }
+    line
+  end
+
+  def go_pattern
+    /\AYou (?:and your group )?head over to the|\AYou wave to the people seated at|\AYou just asked for an invitation|\AI could not find|\AWhat were you referring|\AYou can't|\AWhere are you/
+  end
+
+  # "Dreaven waves at you and invites you to come sit at his table." (logs); a friend is waved in
+  # ("you immediately wave for him to join you", gswiki) -- that one's wording here isn't seen yet.
+  def invite_pattern
+    /waves? (?:at|to|for) you.{0,40}(?:invit|join)|waves you (?:over|in)/
+  end
+
+  def go_table(name)
+    waitrt?
+    m = mark
+    put "go #{name} table"
+    [m, wait_line(m, go_pattern, 10)]
+  end
+
+  def join_table(name)
+    3.times do
+      return true if at_table_with?(name)
+
+      m, line = go_table(name)
+      case line
+      when /head over to/
+        wait_secs(4) { at_table_with?(name) }
+      when /You wave to the people seated at|You just asked for an invitation/
+        if wait_secs(wave_seconds) { at_table_with?(name) || line_since(m, invite_pattern) }
+          _, again = go_table(name) unless at_table_with?(name)
+          wait_secs(4) { at_table_with?(name) } if again =~ /head over to/
+        else
+          say "no invite from #{name} yet -- waiting for the table to drop the wave."
+          wait_line(m, /\ALooks like that table is ignoring you/, 75)
+        end
+      else
+        say "GO #{name.upcase} TABLE: #{line || 'no answer'}"
+        return false
+      end
+    end
+    at_table_with?(name)
+  end
+
+  # [:served, entry] / [:stale] / [:away] / [:left] / [:timeout]
+  def wait_for(name, since)
+    deadline = now + wait_minutes * 60
+    loop do
+      h = healers.find { |x| x['name'] == name }
+      return [:stale] unless fresh?(h) && h['status'] != 'closed'
+
+      entry = (h['served'] || {})[Char.name]
+      return [:served, entry] if entry && entry['at'].to_f >= since
+      return [:left] unless at_a_table?
+      return [:away] unless at_table_with?(name)
+      return [:timeout] if now > deadline
+
+      sleep 1
+    end
+  end
+
+  # ---- the trip ------------------------------------------------------------------------------
+
+  def plan_text(parts, blood)
+    list = parts.map { |p| words(p) }
+    list << "blood (#{missing_health} HP)" if blood
+    list.join(', ')
+  end
+
+  def visit
+    if Script.running?("healtable")
+      say "this character is the healer."
+      return
+    end
+    inj = injuries
+    if inj.empty? && missing_health <= 0
+      say "not hurt."
+      return
+    end
+    h = healer
+    unless h
+      say "no healer at a table (#{why_none}) -- eherbs it is."
+      return
+    end
+    parts = wanted(h, inj)
+    blood = blood_wanted?(h)
+    if parts.empty? && !blood
+      say "#{h['name']} can't heal what you have yet -- eherbs it is."
+      return
+    end
+    outside = h['outside'].to_i
+    dist = route_length(outside)
+    unless dist && dist <= max_rooms
+      say "#{h['name']}'s table is #{dist ? "#{dist} rooms" : 'not within reach'} from here -- eherbs it is."
+      return
+    end
+
+    start = Room.current.id
+    say "going to #{h['name']} at the #{h['table']} for #{plan_text(parts, blood)}."
+    write_request('coming', now.to_f)
+    result = trip(h['name'], outside)
+    report(h['name'], inj, result)
+    walk_back(start) unless result.first == :left
+  ensure
+    drop_request if @wrote
+  end
+
+  def trip(name, outside)
+    Script.run("go2", outside.to_s) unless Room.current && Room.current.id == outside
+    return [:no_walk] unless Room.current && Room.current.id == outside
+    return [:no_seat] unless join_table(name)
+
+    since = now.to_f
+    write_request('seated', since)
+    say "at #{name}'s table; waiting for her."
+    wait_for(name, since)
+  end
+
+  def report(name, before, result)
+    case result.first
+    when :served
+      entry = result[1]
+      say "#{name}: #{entry['result']} -- #{entry['note']}"
+    when :no_walk then say "couldn't walk to the room outside #{name}'s table."
+    when :no_seat then say "#{name} never let you in."
+    when :stale then say "#{name} stopped answering (her file went stale or closed)."
+    when :away then say "#{name} left the table."
+    when :left then say "you left the table; not walking you anywhere."
+    when :timeout then say "waited #{wait_minutes} minutes without an answer from #{name}."
+    end
+    left = injuries
+    healed = before.keys.reject { |part| left.key?(part) }
+    say "healed here: #{healed.map { |p| words(p) }.join(', ')}" unless healed.empty?
+  end
+
+  def walk_back(start)
+    return if Room.current && Room.current.id == start
+
+    Script.run("go2", start.to_s)
+  end
+
+  def show_status
+    inj = injuries
+    say "you: #{inj.empty? ? 'no wounds or scars' : inj.map { |p, (w, s)| "#{words(p)} #{w}/#{s}" }.join(', ')}; " \
+        "health #{checkhealth}/#{maxhealth}"
+    healers.each do |x|
+      age = (now.to_f - x['at'].to_f).round
+      say "#{x['name']}: #{x['status']} at #{x['table'] || "room #{x['room']}"} (written #{age}s ago), mana #{x['mana']}/#{x['max_mana']}, " \
+          "wounds #{x['wounds'].to_h.map { |k, v| "#{k} #{v}" }.join(' ')}, scars #{x['scars'].to_h.map { |k, v| "#{k} #{v}" }.join(' ')}, blood #{x['blood']}"
+    end
+    h = healer
+    unless h
+      say "no usable healer (#{why_none})."
+      return
+    end
+    parts = wanted(h, inj)
+    blood = blood_wanted?(h)
+    dist = route_length(h['outside'].to_i)
+    say "#{h['name']} would take: #{parts.empty? && !blood ? 'nothing' : plan_text(parts, blood)}; " \
+        "her table is #{dist ? "#{dist} rooms" : 'not within reach'} away (limit #{max_rooms})."
+  end
+
+  def main(arg)
+    instance_variables.each { |v| remove_instance_variable(v) }
+    case arg.to_s.strip.downcase
+    when ""
+      start_reader
+      visit
+    when "status"
+      show_status
+    else
+      say "Usage: ;go4heal (visit the healer if it's worth it) or ;go4heal status"
+    end
+  end
+end
+
+before_dying do
+  # Only the run that wrote the request removes it (a ;go4heal status mid-trip must not).
+  Go4Heal.drop_request if Go4Heal.instance_variable_get(:@wrote)
+end
+
+Go4Heal.main(Script.current.vars[1])

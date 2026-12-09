@@ -1,0 +1,753 @@
+=begin
+  healtable.lic -- an empath sits at a private table in the Raging Thrak Inn (Wehnimer's Landing)
+  and heals your other characters, who come to her with go4heal.lic (their -prerest scripts run it
+  just before eherbs).
+
+  Written 12/09 for Hylotic (she, F2P Empath). Nothing here has run live yet.
+
+  Usage:
+    ;healtable          walk to the Thrak Inn dining room (room 1194) once, take an empty table, sit,
+                        and heal whichever of your characters comes to the table
+    ;healtable status   what she can heal right now, and who is waiting
+
+  How the others know she's there: every 10 seconds she rewrites
+  data/<game>/healtable/healer-<Name>.json (her table room, the room outside it, her mana, the worst
+  wound / scar she can cure in each body area, how much blood she'll take, who she has served).
+  go4heal on the other characters (same computer, so same Lich data folder) reads it; a file more
+  than a minute old, or one saying "away" / "closed", means nobody's home. A patient writes
+  data/<game>/healtable/patient-<Name>.json with its own wounds, scars and health when it sits
+  down; she reads that instead of APPRAISE, and answers in her own file's "served" list.
+
+  Tables (gswiki Table, saga logs):
+    * A table is a semi-private room: nobody gets in until someone seated invites them. Walking
+      up: "You wave to the people seated at the Dancing Daisy Table, hoping they will invite you to
+      sit with them." The people seated see "You see Gaebulg waving at your table, clearly hoping
+      that you will invite him to sit with you.  If you would like, you may invite Gaebulg to allow
+      him to join you." -> she sends INVITE <name>, for your own characters only. Strangers get
+      "Looks like that table is ignoring you at the moment." after about a minute.
+    * Tables are sanctuaries and mana nodes.
+    * NOT SEEN YET (the first live run will tell): what GO <table> TABLE says at an EMPTY table
+      (this expects "You head over to the ... Table.", the joining text), whether INVITE <name> is
+      the right syntax, and what a seated owner sees when a FRIEND waves (the wiki says friends are
+      waved in: "you immediately wave for him to join you").
+  Healing (gswiki TRANSFER, Empathic linking, CURE, Empath Base; Davu's log 11/14; Hylotic 12/08):
+    * Free-account empaths must link first: TOUCH <name> LINK, 30 seconds, then "You sense a
+      successful empathic link has been forged between you and <name>." It lasts 180 seconds or
+      until UNLINK, one link at a time ("You are unable to establish another empathic link until
+      your previous link is dissolved."), and ends with "You sense your empathic link with <name>
+      fade away."
+    * TRANSFER <name> <location> takes that wound; TRANSFER <name> takes blood. The patient sees
+      "Your right arm wound gradually fades, forming on Lalcoolique's right arm instead." and, for
+      blood, "The gentle infusion of Lalcoolique's strength restores you somewhat."
+    * CURE <location> heals her own wound there one step per cast ("Your right leg feels better.");
+      CURE BLOOD heals blood (12/08: "You feel a little better.", 10 s roundtime).
+    * What she can cure goes by Empath Base ranks (Spells.empath): Limb Repair 1102 (arms, hands,
+      legs: minor from 2 ranks, medium and major from 7 at 7 mana a step), System Repair 1103
+      (nerves: 3 / 8), Head Repair 1104 (head, neck: 4 / 9), Organ Repair 1105 (chest, abdomen,
+      back, eyes: 5 / 10). Scars: 1111-1114, minor from 11-14 ranks, worse from 15-18, and taking
+      scars needs Mental Lore, Transference. She only takes what she can cure on the spot with the
+      mana she has, and never a body part carrying a scar she can't cure (she'd be stuck with it).
+    * Blood only when she'd still have half her health afterwards.
+
+  If she leaves the table (you walk her somewhere, go4dreavening, go4invoker) she is not walked
+  back: she shows "away" and carries on once she's at a table again. One exception, so an
+  unattended run recovers: standing in the dining room itself for two minutes with nothing moving
+  her (a walk back to a table that someone else took) makes her take another table.
+
+  Optional setting:
+    ;vars set healtable_clients=Picko, Salvi, Brayis   who she invites and heals (default: every
+                                                       character with a data/<game> folder here)
+=end
+
+require 'json'
+require 'fileutils'
+
+module HealTable
+  module_function
+
+  # Tunables are methods so an edit applies on the next start (constants survive in Lich).
+  def dining_room;     1194; end  # [Raging Thrak Inn, Dining Room]
+  def beat_seconds;      10; end  # how often healer-<Name>.json is rewritten
+  def request_minutes;   15; end  # a patient file older than this is ignored
+  def regroup_seconds;  120; end  # this long in the dining room with nothing moving her -> new table
+  def link_seconds;      45; end  # TOUCH <name> LINK takes 30
+  def keep_health_pct;   50; end  # a blood transfer must leave her at least this much health
+  def open_mana;          7; end  # under this she shows "low mana" and patients go to eherbs
+
+  # The Thrak Inn tables (the map's exits from room 1194: "go <name> table"), quiet ones first.
+  # Rolling, Dancing, Tipsy, Fat and Ferocious show up most in other people's LNet listings.
+  def tables
+    ["Sleeping Thrak", "Ancient Thrak", "Skinny Thrak", "Curious Thrak", "One-eyed Thrak",
+     "Sea Thrak", "Pink Thrak", "Giant Thrak", "Galloping Thrak", "Kittens and Thraks",
+     "Card Playing Thraks", "Two-headed Thrak", "Twin Thrak", "Thrakling", "Cavorting Thrak",
+     "Ferocious Thrak", "Fat Thrak", "Tipsy Thrak", "Dancing Thrak", "Rolling Thrak"]
+  end
+
+  # Body parts (XMLData.injuries keys) and the words TRANSFER / CURE take, in the order she
+  # takes them when two are equally bad.
+  def part_words
+    { 'head' => 'head', 'neck' => 'neck', 'nsys' => 'nerves', 'rightEye' => 'right eye',
+      'leftEye' => 'left eye', 'chest' => 'chest', 'abdomen' => 'abdomen', 'back' => 'back',
+      'rightHand' => 'right hand', 'leftHand' => 'left hand', 'rightArm' => 'right arm',
+      'leftArm' => 'left arm', 'rightLeg' => 'right leg', 'leftLeg' => 'left leg' }
+  end
+
+  # area => [wound spell, scar spell, body parts]
+  def groups
+    {
+      'limbs'  => [1102, 1111, %w[rightHand leftHand rightArm leftArm rightLeg leftLeg]],
+      'nerves' => [1103, 1112, %w[nsys]],
+      'head'   => [1104, 1113, %w[head neck]],
+      'organs' => [1105, 1114, %w[rightEye leftEye chest abdomen back]]
+    }
+  end
+
+  def say(msg)
+    echo "[healtable] #{msg}"
+  end
+
+  def now; Time.now; end
+
+  def wait_secs(seconds)
+    deadline = now + seconds
+    until yield
+      return false if now > deadline
+
+      sleep 0.2
+    end
+    true
+  end
+
+  # ---- shared files ------------------------------------------------------------------------
+
+  def share_dir
+    File.join(DATA_DIR, XMLData.game.to_s, "healtable")
+  end
+
+  def my_file
+    File.join(share_dir, "healer-#{Char.name}.json")
+  end
+
+  def write_json(path, data)
+    FileUtils.mkdir_p(File.dirname(path))
+    tmp = "#{path}.#{Process.pid}.#{Thread.current.object_id}.tmp" # the heartbeat thread writes too
+    File.write(tmp, JSON.generate(data))
+    File.rename(tmp, path)
+  end
+
+  def read_json(path)
+    JSON.parse(File.read(path))
+  rescue StandardError
+    nil
+  end
+
+  # ---- who and what ------------------------------------------------------------------------
+
+  def clients
+    set = UserVars['healtable_clients'].to_s.split(/[,\s]+/).map(&:strip).reject(&:empty?)
+    if set.empty?
+      dir = File.join(DATA_DIR, XMLData.game.to_s)
+      set = Dir.children(dir).select { |d| d =~ /\A[A-Z][a-z]+\z/ && File.directory?(File.join(dir, d)) }
+    end
+    set.map(&:capitalize) - [Char.name]
+  rescue StandardError
+    []
+  end
+
+  def client?(name)
+    clients.include?(name.to_s.capitalize)
+  end
+
+  def free_account?
+    [Account.subscription, Account.type].any? { |v| v.to_s =~ /\A(?:F2P|FREE)\z/i }
+  rescue StandardError
+    true
+  end
+
+  def empath_ranks
+    Spells.empath.to_i
+  rescue StandardError
+    0
+  end
+
+  def transference_ranks
+    Skills.mental_lore_transference.to_i
+  rescue StandardError
+    0
+  end
+
+  def spell_known?(num)
+    Spell[num] && Spell[num].known? ? true : false
+  rescue StandardError
+    false
+  end
+
+  def group_of(part)
+    found = groups.find { |_g, (_w, _s, parts)| parts.include?(part) }
+    found && found[0]
+  end
+
+  # Worst wound (0-3) she can cure in an area: minor once she knows the spell, medium and major
+  # 5 ranks later (gswiki Empath Base: "All healing spells can heal more serious wounds after +5
+  # ranks, and more serious scars after +4 ranks").
+  def wound_cap(group)
+    spell = groups[group][0]
+    return 0 unless spell_known?(spell)
+
+    empath_ranks >= spell % 100 + 5 ? 3 : 1
+  end
+
+  def scar_cap(group)
+    spell = groups[group][1]
+    return 0 unless spell_known?(spell) && transference_ranks > 0
+
+    empath_ranks >= spell % 100 + 4 ? 3 : 1
+  end
+
+  # Mana for one CURE step on a wound / scar of this rank, and to cure it all the way down.
+  def wound_step(group, rank)
+    base = groups[group][0] % 100
+    rank >= 2 ? base + 5 : base
+  end
+
+  def scar_step(group, rank)
+    base = groups[group][1] % 100
+    rank >= 2 ? base + 4 : base
+  end
+
+  def wound_cost(group, rank)
+    (1..rank.to_i).sum { |r| wound_step(group, r) }
+  end
+
+  def scar_cost(group, rank)
+    (1..rank.to_i).sum { |r| scar_step(group, r) }
+  end
+
+  def my_wound(part)
+    Wounds.send(part).to_i
+  rescue StandardError
+    0
+  end
+
+  def my_scar(part)
+    Scars.send(part).to_i
+  rescue StandardError
+    0
+  end
+
+  # Blood (hit points) she would take from a patient right now.
+  def blood_room
+    return 0 unless spell_known?(1101)
+
+    [checkhealth.to_i - (maxhealth.to_i * keep_health_pct / 100.0).ceil, 0].max
+  end
+
+  def at_table?
+    XMLData.room_title.to_s =~ /Table\]/ && !(Room.current && Room.current.id == dining_room) ? true : false
+  end
+
+  def table_name
+    XMLData.room_title.to_s[/\[([^\]]*Table)\]/, 1]
+  end
+
+  # The room the table opens onto ("out"), where a patient starts its GO <name> TABLE.
+  def outside_room
+    return nil unless at_table? && Room.current
+
+    Room.current.wayto.keys.map(&:to_i).first
+  end
+
+  def strangers
+    Array(GameObj.pcs).map { |pc| pc.noun.to_s } - clients
+  end
+
+  def present?(name)
+    Array(GameObj.pcs).any? { |pc| pc.noun.to_s == name }
+  end
+
+  # ---- heartbeat -----------------------------------------------------------------------------
+
+  def current_status
+    return 'busy' if @serving
+    return @phase if @phase
+    return 'away' unless at_table?
+
+    checkmana.to_i < open_mana ? 'low mana' : 'open'
+  end
+
+  def snapshot
+    {
+      'name' => Char.name, 'at' => now.to_f, 'status' => current_status,
+      'room' => (Room.current && Room.current.id), 'table' => (at_table? ? table_name : nil),
+      'outside' => outside_room,
+      'mana' => checkmana.to_i, 'max_mana' => maxmana.to_i,
+      'wounds' => groups.keys.to_h { |g| [g, wound_cap(g)] },
+      'scars' => groups.keys.to_h { |g| [g, scar_cap(g)] },
+      'blood' => blood_room,
+      'serving' => @serving, 'served' => @served
+    }
+  end
+
+  def beat
+    write_json(my_file, snapshot)
+  rescue StandardError => e
+    say "couldn't write #{my_file}: #{e.message}"
+  end
+
+  def start_heartbeat
+    @heart = Thread.new do
+      loop do
+        beat
+        sleep beat_seconds
+      end
+    end
+  end
+
+  def close_shop
+    data = (read_json(my_file) || {}).merge('status' => 'closed', 'at' => now.to_f, 'serving' => nil)
+    write_json(my_file, data)
+  rescue StandardError
+    nil
+  end
+
+  # ---- game lines ----------------------------------------------------------------------------
+
+  # Every line goes through here (get); the main thread waits on @lines. Invites are sent from
+  # their own thread so a patient waving while she heals someone else still gets in.
+  def start_reader
+    @lines = []
+    @seq = 0
+    @to_invite = []
+    @reader = Thread.new do
+      loop do
+        line = get.to_s.strip
+        @seq += 1
+        @lines << [@seq, line]
+        @lines.shift while @lines.size > 300
+        begin
+          heard(line)
+        rescue StandardError
+          nil
+        end
+      end
+    end
+    @inviter = Thread.new do
+      loop do
+        name = @to_invite.shift
+        if name
+          waitrt?
+          put "invite #{name}"
+          say "invited #{name}."
+        end
+        sleep 0.5
+      end
+    end
+  end
+
+  def heard(line)
+    if line =~ /\AYou see (\w+) waving at your table, clearly hoping that you will invite/
+      name = Regexp.last_match(1)
+      @to_invite << name if client?(name) && !@to_invite.include?(name)
+    elsif line =~ /\AYou sense your empathic link with (\w+) fade away/
+      @linked = nil if @linked == Regexp.last_match(1)
+    end
+  end
+
+  def mark
+    @seq
+  end
+
+  # First line after `since` matching `pattern`, or nil after `seconds`. Lines starting with "["
+  # (room titles, LNet and other channels) never count.
+  def wait_line(since, pattern, seconds)
+    deadline = now + seconds
+    loop do
+      hit = @lines.dup.find { |s, l| s > since && l !~ /\A\[/ && l =~ pattern }
+      return hit[1] if hit
+      return nil if now > deadline
+
+      sleep 0.1
+    end
+  end
+
+  def send_and_wait(cmd, pattern, seconds)
+    waitrt?
+    waitcastrt?
+    m = mark
+    put cmd
+    wait_line(m, pattern, seconds)
+  end
+
+  # ---- the table -----------------------------------------------------------------------------
+
+  def try_pattern
+    /\AYou (?:and your group )?head over to the|\AYou wave to the people seated at|\AYou just asked for an invitation|\ALooks like that table is ignoring you|\AI could not find|\AWhat were you referring|\AYou can't/
+  end
+
+  # :in, :occupied or :fail
+  def try_table(table)
+    2.times do
+      line = send_and_wait("go #{table} table", try_pattern, 8)
+      case line
+      when /head over to/
+        wait_secs(4) { at_table? }
+        return at_table? ? :in : :fail
+      when /You wave to the people/
+        return :occupied
+      when /You just asked for an invitation/
+        # An earlier wave is still open; the table drops it within about a minute (Salvi, 08/31).
+        wait_line(mark, /\ALooks like that table is ignoring you/, 90)
+      else
+        return :fail
+      end
+    end
+    :fail
+  end
+
+  def sit_down
+    return if sitting?
+
+    send_and_wait("sit", /\AYou pull out a chair|\AYou (?:are already|sit)|\AYou can't/, 4)
+  end
+
+  def claim_table
+    return true if at_table?
+
+    @phase = 'claiming'
+    Script.run("go2", dining_room.to_s) unless Room.current && Room.current.id == dining_room
+    unless Room.current && Room.current.id == dining_room
+      say "couldn't get to the Thrak Inn dining room (#{dining_room})."
+      return false
+    end
+    last = UserVars['healtable_table'].to_s
+    ([last] + tables).reject(&:empty?).uniq.each do |table|
+      next unless try_table(table) == :in
+
+      unless strangers.empty?
+        say "#{strangers.join(', ')} already at the #{table_name} -- trying another."
+        Script.run("go2", dining_room.to_s)
+        next
+      end
+      UserVars['healtable_table'] = table
+      sit_down
+      say "sitting at the #{table_name}."
+      return true
+    end
+    say "no empty table in the dining room right now; trying again in a few minutes."
+    false
+  ensure
+    @phase = nil
+  end
+
+  # Something else is moving her (a walk, a Dreavening or invoker trip, a hunt).
+  def moving?
+    Script.running?("go2") || Script.running?("bigshot") || $go4dreavening_away || $go4invoker_away ? true : false
+  end
+
+  def away_tick
+    unless @away_said
+      say "not at a table -- showing \"away\" until she is back at one."
+      @away_said = true
+    end
+    @off_since ||= now
+    return unless Room.current && Room.current.id == dining_room
+    return if moving?
+    return if now - @off_since < regroup_seconds
+    return if @last_claim && now - @last_claim < 300
+
+    @last_claim = now
+    claim_table
+  end
+
+  # ---- healing herself -----------------------------------------------------------------------
+
+  def cure_pattern
+    /feels? better|\AThere is nothing to heal|\ACure what|\AYou don't|\AYou do not|not enough|\AYou can't|\AYour spell fails|\ABut you|Roundtime/
+  end
+
+  # Cure her own wound / scar on one body part, as far as skill and mana go. true when it's gone.
+  def cure_part(part)
+    group = group_of(part)
+    8.times do
+      w = my_wound(part)
+      s = my_scar(part)
+      return true if w.zero? && s.zero?
+
+      if w.positive?
+        return false if w > wound_cap(group) || checkmana.to_i < wound_step(group, w)
+      elsif s > scar_cap(group) || checkmana.to_i < scar_step(group, s)
+        return false
+      end
+      send_and_wait("cure #{part_words[part]}", cure_pattern, 8)
+      waitrt?
+      waitcastrt?
+      wait_secs(2) { my_wound(part) != w || my_scar(part) != s }
+      return false if my_wound(part) == w && my_scar(part) == s
+    end
+    my_wound(part).zero? && my_scar(part).zero?
+  end
+
+  def cure_blood_to(pct)
+    6.times do
+      break if percenthealth >= pct || checkmana.to_i < 2 || !spell_known?(1101)
+
+      before = checkhealth.to_i
+      send_and_wait("cure blood", /\AYou feel|\AThere is nothing|\ACure what|\AYou don't|not enough|Roundtime/, 15)
+      waitrt?
+      waitcastrt?
+      break if checkhealth.to_i <= before
+    end
+  end
+
+  def heal_myself
+    stuck = []
+    part_words.each_key do |part|
+      next if my_wound(part).zero? && my_scar(part).zero?
+
+      stuck << part_words[part] unless cure_part(part)
+    end
+    cure_blood_to(70) if percenthealth < 70
+    return if stuck.empty? || stuck == @stuck_said
+
+    say "can't cure her own #{stuck.join(', ')} yet (skill or mana) -- won't take from those parts until then."
+    @stuck_said = stuck
+  end
+
+  # ---- patients ------------------------------------------------------------------------------
+
+  def patients
+    Dir.glob(File.join(share_dir, "patient-*.json")).map { |f| read_json(f) }.compact
+  end
+
+  def served_since?(patient)
+    r = @served[patient['name']]
+    r && r['at'].to_f >= patient['at'].to_f
+  end
+
+  def next_patient
+    patients.select do |p|
+      p['status'] == 'seated' && client?(p['name']) && present?(p['name'].to_s) &&
+        now.to_f - p['at'].to_f < request_minutes * 60 && !served_since?(p)
+    end.min_by { |p| p['at'].to_f }
+  end
+
+  # [[part, wound, scar, mana], ...] she can take and cure with the mana she has, worst first.
+  def plan_for(patient)
+    items = []
+    (patient['injuries'] || {}).each do |part, ranks|
+      w, s = Array(ranks).map(&:to_i)
+      w = w.to_i
+      s = s.to_i
+      group = group_of(part)
+      next if group.nil? || (w.zero? && s.zero?)
+      next if w > wound_cap(group)
+      next if s.positive? && s > scar_cap(group)
+      next unless my_wound(part).zero? && my_scar(part).zero? || cure_part(part)
+
+      items << [part, w, s, wound_cost(group, w) + scar_cost(group, s)]
+    end
+    order = part_words.keys
+    items.sort_by! { |part, w, s, _| [-[w, s].max, order.index(part)] }
+    budget = checkmana.to_i
+    items.select do |item|
+      next false if item[3] > budget
+
+      budget -= item[3]
+      true
+    end
+  end
+
+  def blood_for(patient)
+    missing = patient['max_health'].to_i - patient['health'].to_i
+    missing.positive? && missing <= blood_room ? missing : 0
+  end
+
+  def link_pattern(name)
+    /\AYou sense a successful empathic link has been forged between you and #{name}|\AYou are unable to establish another empathic link|\AI could not find|\AWhat were you referring|\AYou can't/
+  end
+
+  # Free accounts need TOUCH <name> LINK before any TRANSFER (gswiki); the link lasts 180 s.
+  def linked_with?(name)
+    return true unless free_account?
+    return true if @linked == name && @linked_until && now < @linked_until - 15
+
+    if @linked
+      put "unlink"
+      @linked = nil
+      sleep 1
+    end
+    2.times do
+      line = send_and_wait("touch #{name} link", link_pattern(name), link_seconds)
+      case line
+      when /successful empathic link/
+        @linked = name
+        @linked_until = now + 180
+        waitrt?
+        return true
+      when /unable to establish another/
+        put "unlink"
+        sleep 2
+      else
+        say "no empathic link with #{name}#{line ? " (#{line})" : ' (no answer in 45 s)'}."
+        return false
+      end
+    end
+    false
+  end
+
+  def transfer_pattern
+    /gradually fades|forming on your|standards of conduct|\ATransfer from whom|\AYou must heal your own|\AYou strain to do the transfer|too weak to act on|does not appear to be|\AYou need/
+  end
+
+  # TRANSFER one body part; true once it has really landed on her.
+  def take(name, part)
+    w0 = my_wound(part)
+    s0 = my_scar(part)
+    2.times do
+      line = send_and_wait("transfer #{name} #{part_words[part]}", transfer_pattern, 8)
+      # healbot_actions repeats the command on this one (a confirm step).
+      break unless line =~ /standards of conduct/
+    end
+    wait_secs(4) { my_wound(part) > w0 || my_scar(part) > s0 }
+    my_wound(part) > w0 || my_scar(part) > s0
+  end
+
+  def take_blood(name)
+    h0 = checkhealth.to_i
+    send_and_wait("transfer #{name}", transfer_pattern, 8)
+    wait_secs(4) { checkhealth.to_i < h0 }
+    checkhealth.to_i < h0
+  end
+
+  def finish(name, result, note)
+    @served[name] = { 'at' => now.to_f, 'result' => result, 'note' => note }
+    beat
+    say "#{name}: #{result} -- #{note}"
+  end
+
+  def serve(patient)
+    name = patient['name'].to_s
+    @serving = name
+    beat
+    plan = plan_for(patient)
+    blood = blood_for(patient)
+    if plan.empty? && blood.zero?
+      return finish(name, 'nothing', "nothing she can heal right now (mana #{checkmana}, health #{checkhealth}/#{maxhealth})")
+    end
+
+    say "healing #{name}: #{(plan.map { |part, *| part_words[part] } + (blood.positive? ? ["#{blood} blood"] : [])).join(', ')}."
+    return finish(name, 'failed', 'no empathic link') unless linked_with?(name)
+
+    done = []
+    missed = []
+    plan.each do |part, *|
+      unless present?(name)
+        missed << part_words[part]
+        next
+      end
+      cure_blood_to(keep_health_pct + 20) if percenthealth < keep_health_pct
+      if linked_with?(name) && take(name, part)
+        done << part_words[part]
+        missed << "#{part_words[part]} (still on her)" unless cure_part(part)
+      else
+        missed << part_words[part]
+      end
+    end
+    if blood.positive? && present?(name) && blood <= blood_room && linked_with?(name)
+      if take_blood(name)
+        done << "blood"
+        cure_blood_to(80)
+      else
+        missed << "blood"
+      end
+    end
+    if @linked
+      put "unlink"
+      @linked = nil
+    end
+    # What she didn't even try (past her skill or mana, or a scar she can't cure): eherbs' job.
+    planned = plan.map(&:first)
+    left = (patient['injuries'] || {}).keys.reject { |part| planned.include?(part) }.map { |part| part_words[part] || part }
+    left << "blood" if blood.zero? && patient['max_health'].to_i > patient['health'].to_i
+    result = if done.empty? then 'failed'
+             elsif missed.empty? && left.empty? then 'healed'
+             else 'partial'
+             end
+    finish(name, result, "took #{done.empty? ? 'nothing' : done.join(', ')}" \
+                         "#{"; missed #{missed.join(', ')}" unless missed.empty?}" \
+                         "#{"; not tried #{left.join(', ')}" unless left.empty?}")
+  ensure
+    @serving = nil
+  end
+
+  # ---- main ----------------------------------------------------------------------------------
+
+  def tick
+    if at_table?
+      if @off_since || !@seated_once
+        sit_down
+        @seated_once = true
+        say "at the #{table_name}: open for #{clients.join(', ')}."
+      end
+      @off_since = nil
+      @away_said = false
+      heal_myself
+      patient = next_patient
+      serve(patient) if patient
+    else
+      away_tick
+    end
+  end
+
+  def watch
+    start_reader
+    start_heartbeat
+    claim_table
+    loop do
+      exit if checkdead
+      begin
+        tick
+      rescue StandardError => e
+        say "error: #{e.class} #{e.message}"
+        @serving = nil
+      end
+      sleep 1
+    end
+  end
+
+  def show_status
+    say "at #{at_table? ? "the #{table_name}" : "room #{Room.current&.id.inspect} (not a table)"}; " \
+        "mana #{checkmana}/#{maxmana}; health #{checkhealth}/#{maxhealth}; Empath Base #{empath_ranks}, " \
+        "Transference #{transference_ranks}; #{free_account? ? 'free account (links first)' : 'premium'}."
+    groups.each_key do |g|
+      say "  #{g}: wounds up to #{wound_cap(g)}, scars up to #{scar_cap(g)}"
+    end
+    say "  blood: takes up to #{blood_room} HP now"
+    say "clients: #{clients.join(', ')}"
+    file = read_json(my_file)
+    say "#{my_file}: #{file ? "#{file['status']}, written #{(now.to_f - file['at'].to_f).round}s ago" : 'none'}"
+    patients.each do |p|
+      say "  patient #{p['name']}: #{p['status']} #{(now.to_f - p['at'].to_f).round}s ago, " \
+          "#{(p['injuries'] || {}).map { |k, v| "#{part_words[k] || k} #{Array(v).join('/')}" }.join(', ')}"
+    end
+  end
+
+  def main(arg)
+    instance_variables.each { |v| remove_instance_variable(v) }
+    @served = {}
+    case arg.to_s.strip.downcase
+    when ""
+      watch
+    when "status"
+      show_status
+    else
+      say "Usage: ;healtable (sit at a Thrak Inn table and heal your characters) or ;healtable status"
+    end
+  end
+end
+
+before_dying do
+  HealTable.close_shop if HealTable.instance_variable_get(:@heart)
+end
+
+HealTable.main(Script.current.vars[1])

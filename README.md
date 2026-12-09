@@ -179,6 +179,13 @@ Scripts here are not tied to one character's name, though some need a particular
 | `unlost.lic` | First line of every `-prerest`: if Lich can't tell which room you're in (an unmapped room makes every `;go2` fail), walks exits until it recognises one. If it can't, stops bigshot and posts to the Discord webhook. Silent when you're on the map. | called from the rest chain |
 | `stow_the_shiny.lic` | Called from the `-prerest` scripts right after `;eloot sell` (`;stow_the_shiny sell` does both): puts valuables eloot refused to sell (appraised above your limits) in the locker, but only while you're over bigshot's encumbrance limit. | called from the rest chain |
 
+### Healing
+
+| Script | What it does | Bigshot |
+|---|---|---|
+| `healtable.lic` | Empath healbot (written for Hylotic, F2P): `;healtable` walks her to the Raging Thrak Inn dining room (1194) once, takes an empty table (the last one used first, then the quiet ones), sits, and heals your own characters when they come to the table: INVITE when one of them waves (strangers are ignored), TOUCH <name> LINK (free accounts need it before TRANSFER), then TRANSFER and CURE one body part at a time, worst first, only what she can cure on the spot with the mana she has, never a part with a scar she can't cure, and blood only if she keeps half her health. Every 10 s it writes `data/<game>/healtable/healer-<Name>.json` (status, table, the room outside it, mana, the worst wound/scar she can cure per area, blood she'll take, who she served); `closed` when it stops. If she leaves the table it shows `away` and does not walk her back, except after two idle minutes in the dining room itself, when it takes another table. `;healtable status`; `;vars set healtable_clients=...` limits who she heals (default: every character with a data folder here). Not run live yet. | - |
+| `go4heal.lic` | Patient side, run by the `-prerest` scripts right before eherbs (all but Felixopedes and Hylotic): when you have a wound or scar the healer can cure (or are missing 20%+ of your health and she's taking that much blood), her file is fresh and `open`/`busy`, and her table is in your town within 40 rooms, it walks to the room outside her table, GO <healer> TABLE until invited, writes your wounds/scars/health to `patient-<Name>.json`, waits up to 10 minutes for her answer, and walks back. Otherwise one line saying why not, and eherbs does the healing. Walks you there and back once; leave the table yourself and it stops without moving you. `;go4heal status`. Not run live yet. | rest chain |
+
 ### Gems
 
 | Script | What it does |
@@ -375,6 +382,7 @@ A profile's `resting_commands` runs a `-prerest` script (the Fizzlestiks profile
 | `unlost` | First line: if Lich can't tell which room you're in, walk exits until it does; stops bigshot if it can't. |
 | `bounty_chooser deliver` | Salvi only: hand in a rescued child before the shopping walk. |
 | `demonsilver get` | Fizzleworth only: take back the silver the demon carried through the hunt, before it's spent or banked. |
+| `go4heal` | If you're hurt and the empath at her Thrak Inn table (`healtable`) can help, get healed there first (all but Felixopedes and Hylotic). |
 | `eherbs` / `ecure` | Heal (outside script; Felixopedes uses `ecure`). |
 | `clumpbreak` | Fizzleworth only: open Reim excrement clumps and take the coins before `eloot` can break them. |
 | `eloot_guard` | Started (stays running): unsticks eloot when its containers are full. |

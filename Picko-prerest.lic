@@ -18,6 +18,10 @@ exit if $unlost_failed
 Script.run("backtorest")
 exit if $backtorest_failed
 
+# Hurt, resting in the Landing, and Hylotic is at her Thrak Inn table (healtable.lic)? Get
+# healed there first, so eherbs below only pays for what she can't fix. go4heal does
+# nothing (one line saying why) when she is not there, can't help, or the table is far.
+Script.run("go4heal")
 Script.run("eherbs")
 # Reim chests hand out clumps of dirt with silver or a gem inside; the eloot sell only empties your
 # hands, so open them first (as Fizzleworth-prerest does).
