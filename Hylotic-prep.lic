@@ -5,15 +5,16 @@
 #profile's "gird" hunting prep: clear hands, rub the small statue and the two crystals,
 #then gird. No healing here: eherbs in Hylotic-prerest does that.
 #
-#GIRD readies whatever her READY LIST holds. Healotic's (12/08 11:46): weapon = a dark purple steel mace (put in sheath),
-#shield = a target shield (worn if possible). Verified that day: GIRD -> "You remove a
-#dark purple steel mace from in your sheath." / "You sling a target shield off from
-#over your shoulder."; STORE ALL -> "You put a dark purple steel mace in your sheath."
-#/ "You sling a target shield over your shoulder."
+#GIRD readies whatever her READY LIST holds. Since 12/08 22:47: weapon = a fine ora bastard
+#sword (put in sheath), shield = a thick ora buckler (Healotic's were a dark purple steel mace
+#and a target shield). Verified 12/08 22:49: GIRD -> "You remove a fine ora bastard sword from
+#in your leather sheath." / "You sling a thick ora buckler off from over your shoulder.";
+#STORE ALL -> "You put a fine ora bastard sword in your leather sheath." / "You sling a thick
+#ora buckler over your shoulder."
 
 module HyloticPrep
 
-# clear hands -- "store all" sheathes the mace and slings the shield; "stow all"
+# clear hands -- "store all" sheathes the sword and slings the buckler; "stow all"
 # mops up anything else left in a hand.
 fput "store all"
 fput "stow all"
@@ -40,7 +41,7 @@ end
 
 fput "gird"
 
-# Nothing in the right hand after GIRD: the mace is really gone (disarmed and never
+# Nothing in the right hand after GIRD: the sword is really gone (disarmed and never
 # recovered, or the READY weapon setting points at something that isn't there). Don't
 # let bigshot walk back out unarmed -- stop it here, in town, the same way
 # Brayis-prep.lic does. This runs before any travel (bigshot's hunting_prep_commands
@@ -52,6 +53,12 @@ if checkright.nil?
   Script.kill("bigshot") if Script.running?("bigshot")
   exit
 end
+
+# The bastard sword can be held either way; GRIP ONE puts the weapon in the right hand in a
+# one-handed grip, to go with the buckler (GRIP HELP, 12/08). Already one-handed it just
+# says "You are already gripping the ora bastard sword with one hand." After the empty-hand
+# check above, like Brayis-prep's grip two.
+fput "grip one"
 
 # Puts away loot eloot has no room for and unpauses it, so a full cloak can't
 # leave you fighting with your hands full (see eloot_guard.lic).

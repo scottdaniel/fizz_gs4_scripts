@@ -60,8 +60,9 @@ end
 # Warding I 101, Spirit Defense 103, Spirit Shield 202).
 Script.run("ewaggle")
 
-# eloot sell can READY the weapon again when it's done; rest with the mace and
+# eloot sell can READY the weapon again when it's done; rest with the weapon and
 # shield put away. Only when a hand really holds one, so a box never goes with them.
-fput "store all" if [checkright, checkleft].compact.any? { |noun| noun =~ /mace|shield/i }
+# sword/buckler since the 12/08 bastard sword + buckler; mace/shield were Healotic's.
+fput "store all" if [checkright, checkleft].compact.any? { |noun| noun =~ /sword|buckler|mace|shield/i }
 
 end #End of module
