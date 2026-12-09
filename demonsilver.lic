@@ -5,7 +5,7 @@
         game: gemstone
         tags: sorcerer, demon, minor summoning, silver, encumbrance
     requires: Lich > 5.14.2
-     version: 0.3
+     version: 0.4
         note: Written with assistance from Claude (Anthropic).
 
   Your minor demon (Minor Summoning, 725) can carry silver for you. Out hunting, the coins you
@@ -67,6 +67,10 @@
     You command your glossy raven to follow you around.  It accepts with reluctance.
     ... then, if it wasn't in the room: Your glossy raven acknowledges your order and begins to travel
     to your location.
+
+  v0.4 (12/08): arashan can't hold silver, whatever illusion they wear (Scott: "arashan / spiders").
+  A demon called a spider, weaver, spinner or tarantula, or that answers a give with "How do you
+  expect the weaver to hold coins?", gets no more gives, and the get doesn't wait 180s for it.
 =end
 
 module Demonsilver
@@ -133,6 +137,20 @@ module Demonsilver
 
   def self.away
     /^How do you expect your .+ isn't in the same room as you/
+  end
+
+  # Arashan by name, or the spider shapes their illusions take ("enormous web weaver", 12/08).
+  def self.no_pockets
+    /\barashan|\b(?:spider|weaver|spinner|tarantula)\b/i
+  end
+
+  def self.refused
+    /How do you expect .+ to hold coins/i
+  end
+
+  # $demonsilver_cant: a demon that has said so itself, by id.
+  def self.cant_hold?(d)
+    $demonsilver_cant == d[:id].to_s || !("#{d[:name]} #{d[:noun]}" =~ no_pockets).nil?
   end
 
   # What this Lich session knows the demon holds of yours: { id:, coins:, full: }. A different
@@ -218,7 +236,7 @@ module Demonsilver
 
   # By #id only (worked 15 times on 11/13), never a bare word, which can match a player's name.
   def self.give_to(d, amount)
-    ask("give ##{d[:id]} #{amount}", Regexp.union(grabbed, too_few, not_found, /^You give /)).to_s
+    ask("give ##{d[:id]} #{amount}", Regexp.union(grabbed, too_few, not_found, refused, /^You give /)).to_s
   end
 
   # A demon that has taken coins stops following (see the header). Harmless when it still is.
@@ -235,6 +253,12 @@ module Demonsilver
 
     d = lookup
     return no_demon(d, quiet) unless d.is_a?(Hash)
+
+    # :full is what makes demonsilver_watch drop the coins instead of trying again
+    if cant_hold?(d)
+      $demonsilver_last = :full
+      return quiet ? nil : echo("your #{d[:name]} can't hold silver -- keeping it on you.")
+    end
 
     unless d[:here]
       $demonsilver_last = :away
@@ -278,6 +302,10 @@ module Demonsilver
         end
         $demonsilver_last = 0
         return quiet ? nil : echo("you don't have #{amount} silver on you.")
+      elsif r =~ refused
+        $demonsilver_cant = d[:id].to_s
+        $demonsilver_last = :full
+        return echo("your #{d[:name]} can't hold silver -- no more gives to it.")
       elsif r =~ not_found
         $demonsilver_last = :away
         return quiet ? nil : echo("your #{d[:name]} isn't in the room after all -- try again when it is.")
@@ -300,6 +328,9 @@ module Demonsilver
     return no_demon(d, false) unless d.is_a?(Hash)
 
     h = held_for(d[:id])
+    if cant_hold?(d) && !(h && h[:coins] > 0)
+      return echo("your #{d[:name]} can't hold silver, so there's nothing to get back.")
+    end
     unless d[:here]
       # Nothing of ours on it: don't hold up the rest waiting for it.
       return echo("your #{d[:name]} isn't here, and it holds none of your silver.") if h && h[:coins].zero?

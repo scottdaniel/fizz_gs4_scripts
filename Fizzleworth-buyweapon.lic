@@ -150,52 +150,7 @@ module FizzBuyWeapon
        txt =~ /faint form of\b[^.\n]*\b#{Regexp.escape(NOUN)}\b[^.\n]*suspended within/i)   # false, never nil: nil means "demon unknown"
   end
 
-  # Symbol of Blessing (Voln step 2+): blesses a weapon HELD IN THE RIGHT HAND so
-  # it can hurt undead; permanent but each swing uses up one of its
-  # (level + 2*rank) blesses; costs favor. gswiki Symbol_of_Blessing. Done to a
-  # freshly bought claidhmore before it goes to the demon, so the animate swings a
-  # blessed weapon. OFF unless `;vars set reanim_bless=on` (off since 11/07 while hunting
-  # minotaurs, which aren't undead; `=off` turns it off again).
-  BLESS_OK   = /wave of power flows outward from you|white light wraps around/i
-  BLESS_FAIL = /already (?:blessed|has a bless)|not blessable|cannot be blessed|can't be blessed|must be (?:holding|wielding)|right hand|do not have enough favor|don't have enough favor|not a member|You are not|could not find|What were you referring/i
-
-  def bless_enabled?
-    v = UserVars.reanim_bless
-    return false if v.nil?
-    return v if v == true || v == false
-    v.to_s =~ /\A\s*(?:1|true|on|yes)\s*\z/i ? true : false
-  end
-
-  def holds_weapon?(hand)
-    o = GameObj.send(hand)
-    !!(o && !o.id.nil? && o.name.to_s.downcase.include?(NOUN.downcase))
-  end
-
-  # `symbol of blessing` takes no target: it blesses whatever is in the right
-  # hand. A bought weapon often lands in the LEFT hand, so swap it over first
-  # (and swap back afterwards so the readied weapon ends up where it was).
-  def bless_weapon
-    return unless bless_enabled?
-    swapped = false
-    if !holds_weapon?(:right_hand) && holds_weapon?(:left_hand)
-      fput "swap"
-      sleep 0.6
-      swapped = true
-    end
-    unless holds_weapon?(:right_hand)
-      echo "[buyweapon] can't bless: the #{NOUN} isn't in my right hand."
-      fput "swap" if swapped
-      return
-    end
-    r = dothistimeout("symbol of blessing", 5, Regexp.union(BLESS_OK, BLESS_FAIL)).to_s
-    waitrt?
-    fput "swap" if swapped
-    if r =~ BLESS_OK
-      echo "[buyweapon] blessed the #{NOUN} (Symbol of Blessing)."
-    else
-      echo "[buyweapon] couldn't bless the #{NOUN}: #{r.strip[0, 120].empty? ? 'no response' : r.strip[0, 120]}"
-    end
-  end
+  # No Symbol of Blessing on a weapon meant for an animate (Scott 12/08: animates don't need it).
 
   # Still in my hands? GLANCE says, whatever the demon answered (an igaesha can't
   # hold a claidhmore). No answer counts as "still there".
@@ -273,11 +228,7 @@ module FizzBuyWeapon
     end
 
     bought = r =~ /Sold for|hands you (?:a|an|the)/i
-    if bought
-      bless_weapon
-    else
-      echo "[buyweapon] !! couldn't buy a #{NOUN} (order ##{number}): #{r.strip[0, 120]}"
-    end
+    echo "[buyweapon] !! couldn't buy a #{NOUN} (order ##{number}): #{r.strip[0, 120]}" unless bought
 
     Script.run("go2", "bank")
     fput "deposit all"
