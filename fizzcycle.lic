@@ -4,8 +4,11 @@
         game: gemstone
         tags: alchemy, guild, bigshot, hunting, afk
     requires: Lich > 5.14.2, bigshot, fizzarts, go2 (and fizzfuse, if mdemon_refresh runs)
-     version: 0.4
+     version: 0.5
         note: Written with assistance from Claude (Anthropic).
+
+  0.5 (12/09, Scott): `;fizzcycle reim` hunts the Village of Reim in the hunting half (see REIM below),
+  and `until 20:30` stops it in time for something else.
 
   Alternates guild work with single bigshot hunts, so the guild's waits are spent hunting
   (Scott 11/28, who had been doing it by hand):
@@ -41,7 +44,28 @@
   bigshot runs in a row never get to hunting. fizzarts exiting for any other reason (an error,
   nothing left to train) puts guild work off 30 minutes; after 3 in a row it only hunts.
 
+  REIM (`;fizzcycle reim`, 0.5). The hunting half is a trip into the Village of Reim instead of the loaded
+  bigshot profile: `;reimshot once`, which does the inn rest's last chores, the spell-up, the bounty board,
+  the climb in, one `;bigshot single` hunt on the reimshot profile and the walk back to the Thirsty Penguin.
+  The guild half is the same ;fizzarts alternate, at the guild ;fizzarts setup names (Home Guild: Icemule Trace
+  for Scott). Everything else works as above, with the inn (not the profile's resting room) as home while
+  Reim is what's being hunted, and the reimshot profile's own rest-till numbers (50% mind, full mana).
+    * The two-hour quest clock runs the whole time, guild visits included: a hunt only goes in while a quest
+      is running with 8 minutes or more left, or a new one can start. A new quest takes the free daily entry;
+      an ORB CHARGE (real money) only if you start it with `orb` (`;fizzcycle reim orb`).
+    * When Reim can't be hunted (the quest is over and the free entry used, under 8 minutes left, or REIM
+      INFO doesn't answer) the hunting half is the LOADED BIGSHOT PROFILE, as without `reim`, with its own
+      resting room; Reim is asked about again every 15 minutes (every 10 while it's on).
+    * Needs reimshot 0.3 and its prep, prerest and attack scripts. Don't run ;reimshot or ;fizzreim yourself.
+
+  UNTIL (`;fizzcycle until 20:30`, or `8:30pm`; with or without `reim`, 0.5). From 6 minutes before that time
+  nothing new starts: a running fizzarts stops at its next turn-in, a running hunt is sent home when it is
+  hunting, and then this script stops where you are (no logout, no Discord). Past times mean tomorrow's.
+
   Usage:  ;fizzcycle
+          ;fizzcycle reim
+          ;fizzcycle reim orb          (an orb charge for a new quest when the free entry is used)
+          ;fizzcycle reim until 20:30
   Stop:   ;kill fizzcycle   (a fizzarts or bigshot already running carries on by itself)
 =end
 
@@ -55,6 +79,9 @@ module FizzCycle
   def self.max_craft_failures;   3; end
   def self.max_empty_hunts;      3; end
   def self.refresh_wait_seconds; 90; end
+  def self.reim_check_seconds;   10 * 60; end # Reim is asked about this often while it's what we hunt
+  def self.reim_backoff_seconds; 15 * 60; end # and this often after "can't hunt it now"
+  def self.stop_lead_seconds;    6 * 60; end  # `until`: nothing new starts this close to the time
 
   def self.say(msg)
     echo "[fizzcycle] #{msg}"
@@ -75,8 +102,82 @@ module FizzCycle
 
   # --- bigshot's loaded profile -------------------------------------------------
 
+  # While Reim is what we hunt, its profile's rest numbers and the inn answer for the resting room and the
+  # rest-till settings (reimshot's `check` leaves them in $reimshot_rest); anything else is bigshot's.
   def self.setting(name)
+    return @reim_rest[name].to_s.strip if @kind == :reim && @reim_rest && @reim_rest.key?(name)
     UserVars.op.is_a?(Hash) ? UserVars.op[name].to_s.strip : ""
+  end
+
+  # --- Reim, or the loaded profile ----------------------------------------------------
+
+  def self.orb_arg
+    @orb ? "" : " noorb"
+  end
+
+  def self.set_kind(kind, until_time, why = nil)
+    if kind != @kind
+      @homed = false # home moves with the kind
+      @said = nil
+      if kind == :reim
+        say "Reim can be hunted: the hunting half is ;reimshot (the inn is home)."
+      else
+        say "no Reim hunt now (#{why}): hunting the loaded profile (#{UserVars.op.is_a?(Hash) ? UserVars.op['profile_current'] : '?'}) instead, asking again in #{((until_time - Time.now) / 60.0).ceil} minutes."
+      end
+    end
+    @kind = kind
+    @kind_until = until_time
+  end
+
+  # Without `reim` it's always the loaded profile. With it, reimshot is asked every few minutes.
+  def self.hunt_kind
+    return @kind = :bigshot unless @reim
+    return @kind if @kind && Time.now < @kind_until
+    $reimshot_result = nil
+    $reimshot_why = nil
+    Script.run("reimshot", "check#{orb_arg}")
+    case $reimshot_result
+    when :ready
+      @reim_rest = $reimshot_rest
+      set_kind(:reim, Time.now + reim_check_seconds)
+    when :none
+      set_kind(:bigshot, Time.now + reim_backoff_seconds, $reimshot_why)
+    else
+      set_kind(:bigshot, Time.now + 5 * 60, "REIM INFO didn't answer")
+    end
+    @kind
+  end
+
+  # --- until --------------------------------------------------------------------------
+
+  # "until 20:30", "until 8:30pm", "until 8pm": a Time, or nil when the text names none. A time that has
+  # passed today is tomorrow's.
+  def self.parse_stop_time(text)
+    m = text.match(/\buntil\s+(\d{1,2})(?::(\d\d))?\s*([ap])?m?\b/i)
+    return nil unless m
+    return nil unless m[2] || m[3]
+    hour = m[1].to_i
+    minute = m[2].to_i
+    hour = hour % 12 + (m[3].downcase == "p" ? 12 : 0) if m[3]
+    return nil if hour > 23 || minute > 59
+    now = Time.now
+    at = Time.local(now.year, now.month, now.day, hour, minute)
+    at += 24 * 60 * 60 if at <= now
+    at
+  end
+
+  def self.stop_clock
+    @stop_at.strftime("%H:%M")
+  end
+
+  # Nothing new from here on; what's running is wrapped up.
+  def self.winding_down?
+    !!@stop_at && Time.now >= @stop_at - stop_lead_seconds
+  end
+
+  def self.time_up
+    say "it's #{Time.now.strftime('%H:%M')}: stopping, as you asked (until #{stop_clock})."
+    exit
   end
 
   def self.number(name, fallback)
@@ -176,7 +277,8 @@ module FizzCycle
     started = Time.now
     run_to_end("fizzarts", "alternate") do
       next if $fizzarts_wrap_up
-      why = if Time.now - started >= craft_limit_seconds then "it has had #{craft_limit_seconds / 60} minutes"
+      why = if winding_down? then "it's nearly #{stop_clock}"
+            elsif Time.now - started >= craft_limit_seconds then "it has had #{craft_limit_seconds / 60} minutes"
             elsif invoker_due_within?(invoker_wrap_seconds) then "the invoker is due"
             end
       next unless why
@@ -224,31 +326,65 @@ module FizzCycle
   end
 
   # bigshot finishes its fight, walks home and does its rest chores, as when go4invoker calls it.
-  def self.call_home
-    say "the guild is ready: sending bigshot home."
-    $rest_reason = "the guild is ready." if $rest_reason.to_s.strip.empty?
+  def self.call_home(why = "the guild is ready")
+    say "#{why}: sending bigshot home."
+    $rest_reason = "#{why}." if $rest_reason.to_s.strip.empty?
     $bigshot_should_rest = true
   end
 
+  # Run every second while a hunt (bigshot's or reimshot's) is going: sends bigshot home when the guild is
+  # ready and the hunt has had its time, or at once when `until` is near.
+  def self.watch_hunt
+    return unless $bigshot_status == :hunting
+    @hunt_since ||= Time.now
+    return if @hunt_called
+    why = if winding_down? then "it's nearly #{stop_clock}"
+          elsif craft_due? && Time.now - @hunt_since >= min_hunt_seconds then "the guild is ready"
+          end
+    return unless why
+    @hunt_called = true
+    call_home(why)
+  end
+
   def self.hunt
-    since = nil # when it first got to hunting
-    called = false
+    @hunt_since = nil # when it first got to hunting
+    @hunt_called = false
+    return reim_hunt if @kind == :reim
     say "hunting: ;bigshot single (profile #{setting('profile_current')})."
     @homed = false
-    run_to_end("bigshot", "single") do
-      next unless $bigshot_status == :hunting
-      since ||= Time.now
-      next if called || !craft_due? || Time.now - since < min_hunt_seconds
-      called = true
-      call_home
-    end
+    run_to_end("bigshot", "single") { watch_hunt }
+    finish_hunt
+  end
+
+  # A hunt is over: where bigshot should have left you, and whether it ever got to hunting.
+  def self.finish_hunt
     sleep 1 while $go4invoker_away
     stop("you're dead.") if checkdead
     unless room_id == resting_room
       stop("bigshot ended in room #{room_id}, not the resting room #{resting_room}, so it looks like it was stopped.")
     end
-    @empty_hunts = since ? 0 : @empty_hunts + 1
+    @empty_hunts = @hunt_since ? 0 : @empty_hunts + 1
     stop("#{@empty_hunts} bigshot runs in a row never got to hunting.") if @empty_hunts >= max_empty_hunts
+  end
+
+  # One trip into the Village (see REIM in the header). :none = nothing to hunt after all: the loaded
+  # profile is the hunting half for a while.
+  def self.reim_hunt
+    say "hunting Reim: ;reimshot once#{orb_arg}."
+    @homed = false
+    $reimshot_result = nil
+    $reimshot_why = nil
+    run_to_end("reimshot", "once#{orb_arg}") { watch_hunt }
+    sleep 1 while $go4invoker_away
+    stop("you're dead.") if checkdead
+    case $reimshot_result
+    when :hunted
+      finish_hunt
+    when :none
+      set_kind(:bigshot, Time.now + reim_backoff_seconds, $reimshot_why)
+    else
+      stop("reimshot ended without finishing#{$reimshot_why ? " (#{$reimshot_why.to_s.sub(/\.\z/, '')})" : ': it was stopped or crashed, see the log'}.")
+    end
   end
 
   # --- main -----------------------------------------------------------------------
@@ -256,6 +392,7 @@ module FizzCycle
   # One decision: hold for the invoker, do guild work, rest, or hunt.
   def self.step
     stop("you're dead.") if checkdead
+    return time_up if winding_down?
     if $go4invoker_away
       sleep 5
       return
@@ -265,6 +402,7 @@ module FizzCycle
       sleep 5
       return
     end
+    hunt_kind # Reim or the loaded profile: home and the rest numbers follow it
     if wandered_off?
       say_once(:away, "you've left the resting room: nothing more until you're back (;go2 #{resting_room}).")
       sleep 5
@@ -308,11 +446,22 @@ module FizzCycle
 
   def self.start_problem
     return "bigshot's loaded profile has no resting room." if resting_room.zero?
-    missing = %w[bigshot fizzarts go2].reject { |name| Script.exists?(name) }
+    wanted = %w[bigshot fizzarts go2]
+    wanted << "reimshot" if @reim
+    missing = wanted.reject { |name| Script.exists?(name) }
     return "can't find #{missing.join(', ')}." unless missing.empty?
-    busy = %w[bigshot fizzarts].select { |name| Script.running?(name) }
+    watched = %w[bigshot fizzarts]
+    watched += %w[reimshot fizzreim treim] if @reim
+    busy = watched.select { |name| Script.running?(name) }
     return "#{busy.join(' and ')} already running: stop it first, then start ;fizzcycle." unless busy.empty?
+    return "`until` needs a time like 20:30 or 8:30pm (you said: #{@args.strip})." if @args =~ /\buntil\b/ && !@stop_at
+    return "you're in Reim (#{XMLData.room_title}): walk out first (;reimshot once brings you to the inn after a hunt)." if in_reim?
+    return "bigshot has the reimshot profile loaded (a crash left it): load your usual one first (;bigshot profile load <name>)." if UserVars.op.is_a?(Hash) && UserVars.op["profile_current"] == "reimshot"
     nil
+  end
+
+  def self.in_reim?
+    XMLData.room_title.to_s =~ /Reim (?:Settlement|Castle)|Pitfall Trap/i ? true : false
   end
 
   def self.run
@@ -325,10 +474,21 @@ module FizzCycle
     @hunt_next = false
     @homed = false
     @said = nil
+    @kind = nil
+    @kind_until = Time.at(0)
+    @reim_rest = nil
+    @hunt_since = nil
+    @hunt_called = false
+    @args = Script.current.vars[1..].to_a.join(" ").downcase
+    @reim = @args =~ /\breim\b/ ? true : false
+    @orb = @args =~ /\borb\b/ ? true : false
+    @stop_at = parse_stop_time(@args)
     problem = start_problem
     return say(problem) if problem
 
-    say "alternating ;fizzarts with ;bigshot single (profile #{setting('profile_current')}, resting room #{resting_room}). ;kill fizzcycle to stop."
+    hunts = @reim ? "Reim hunts (;reimshot once#{@orb ? ', an orb charge for a new quest when the free entry is used' : ', free entry only'}; the loaded bigshot profile, #{setting('profile_current')}, resting in room #{resting_room}, when Reim can't be hunted)" : ";bigshot single (profile #{setting('profile_current')}, resting room #{resting_room})"
+    say "alternating ;fizzarts with #{hunts}. ;kill fizzcycle to stop."
+    say "stopping at #{stop_clock}#{@stop_at.day == Time.now.day ? '' : ' tomorrow'}: nothing new starts from #{(@stop_at - stop_lead_seconds).strftime('%H:%M')}." if @stop_at
     if Script.running?("go4invoker") && !$go4invoker_next_visit
       say "!! this go4invoker can't tell me when its visits are: ;kill go4invoker, then ;go4invoker."
     end

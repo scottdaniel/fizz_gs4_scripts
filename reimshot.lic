@@ -4,8 +4,14 @@
         game: gemstone
         tags: reim, bigshot, hunting, afk
     requires: Lich > 5.14.2, bigshot, go2, symbolz, and the character's own <Name>-prep, <Name>-prerest and <Name>-attack-reim
-     version: 0.2
+     version: 0.3
         note: Written with assistance from Claude (Anthropic).
+
+  0.3 (12/09): `;reimshot once` is ONE trip for ;fizzcycle reim to call between guild visits: rest, prep,
+  board, climb in, one bigshot hunt, home, then it ends quietly (no AFK logout, no profile left behind).
+  `;reimshot check` only asks whether a trip is possible. Both leave their answer in $reimshot_result
+  (:hunted, :ready, :none with $reimshot_why, or :stopped with $reimshot_why); check also leaves
+  $reimshot_home and $reimshot_rest (the profile's rest-till numbers) for fizzcycle's own rests.
 
   The Village of Reim, hunted the bigshot way (Scott 11/28). ;fizzreim walks the whole dungeon to
   the Emperor; this one stays in the first area and treats it as an ordinary hunting ground. Reim
@@ -105,6 +111,8 @@
           ;reimshot notask     leave the bounty board and your task alone
           ;reimshot nochest    never search a chest
           ;reimshot status     quest time, premium entry and task; change nothing
+          ;reimshot once       one hunt, then end quietly (what ;fizzcycle reim runs; add noorb as wanted)
+          ;reimshot check      can a hunt start now? answer in $reimshot_result; change nothing
   Stop:   ;kill reimshot       (a bigshot already running carries on by itself)
   Don't run it with ;fizzreim or ;treim.
 =end
@@ -192,9 +200,19 @@ module ReimShot
   def self.stop(why)
     $deadexit_notice = "reimshot stopped: #{why}"
     say "stopping: #{why}"
-    leave_game("reimshot stopping (#{why.sub(/\.\z/, '')})") if @underway
+    result(:stopped, why)
+    leave_game("reimshot stopping (#{why.sub(/\.\z/, '')})") if @underway && !once?
     exit
   end
+
+  # ;fizzcycle's way of hearing how a `once` or `check` ended (see the header)
+  def self.result(what, why = nil)
+    $reimshot_result = what
+    $reimshot_why = why
+  end
+
+  def self.once?;  arg?("once");  end
+  def self.check?; arg?("check"); end
 
   # The rule deadexit and ;afk use: unset counts as away.
   def self.afk?
@@ -734,10 +752,66 @@ module ReimShot
 
   # Stop for good: a finished task handed in, and home.
   def self.finish(why)
+    return no_more(why) if once?
     wrap_up(why)
     say "done#{last_count}."
     leave_game("reimshot finishing (#{why})")
     :done
+  end
+
+  # `once`: there is no hunt to be had. A finished task is still handed in (it only walks for that);
+  # what comes next is ;fizzcycle's call, and nothing here logs you out.
+  def self.no_more(why)
+    say "no hunt: #{why}."
+    hand_in unless @away
+    result(:none, why)
+    :done
+  end
+
+  # `once` is done after its one hunt
+  def self.after_hunt
+    return :again unless once?
+    result(:hunted)
+    :done
+  end
+
+  # Why a trip can't start now (a sentence), or nil. info = REIM INFO.
+  def self.unavailable(info)
+    left = minutes_left(info)
+    return "only #{left} minutes of quest left" if left && left < start_minutes
+    return nil if left
+    return nil unless premium_state(info) == :cooldown
+    return "no quest is running and the free daily entry is used (#{info[:premium_wait]}), and you said noorb" if arg?("noorb")
+    since = @quest_started_at && ((Time.now - @quest_started_at) / 60).floor
+    return "a quest was started only #{since} minutes ago: not spending another charge" if since && since < quest_gap_minutes
+    nil
+  end
+
+  # The profile's numbers (the file once it exists, else what it will be made with), as fizzcycle's
+  # own rests need them. Blank = bigshot's own defaults.
+  def self.rest_numbers
+    data = nil
+    if File.exist?(profile_path)
+      data = YAML.safe_load(File.read(profile_path), permitted_classes: [Symbol], aliases: true) rescue nil
+    end
+    data = profile_overrides unless data.is_a?(Hash)
+    num = lambda { |key, fallback| data[key].to_s.strip =~ /\A\d+\z/ ? data[key].to_s.strip.to_i : fallback }
+    {
+      "resting_room_id"  => rest_room,
+      "rest_till_exp"    => num.call("rest_till_exp", 100),
+      "rest_till_mana"   => num.call("rest_till_mana", 0),
+      "rest_till_spirit" => spirit_goal(num.call("rest_till_spirit", 0)),
+    }
+  end
+
+  # `;reimshot check`: nothing moves.
+  def self.check
+    info = info!
+    $reimshot_home = rest_room
+    $reimshot_rest = rest_numbers
+    why = unavailable(info)
+    result(why ? :none : :ready, why)
+    say(why ? "no hunt now: #{why}." : (info[:time_left] ? "a quest is running (#{info[:time_left]} left)." : "no quest running: a hunt would start one."))
   end
 
   def self.repeat?; arg?("repeat"); end
@@ -804,7 +878,7 @@ module ReimShot
     if in_village? && left && left > leave_minutes
       @entered = true
       hunt
-      return :again
+      return after_hunt
     end
 
     return end_quest("only #{left} minutes of quest left") if left && left < start_minutes
@@ -825,11 +899,17 @@ module ReimShot
     return end_quest("the quest is over") if @entered && left.nil?
     return end_quest("only #{left} minutes of quest left") if left && left < start_minutes
     starting = left.nil?
-    stop("couldn't get into Reim.") unless enter(info)
-    @quest_started_at = Time.now if starting
+    unless enter(info)
+      return no_more("couldn't get into Reim") if once?
+      stop("couldn't get into Reim.")
+    end
+    if starting
+      @quest_started_at = Time.now
+      $reimshot_quest_started_at = @quest_started_at   # a `once` run is a new process each time
+    end
     @entered = true
     hunt
-    :again
+    after_hunt
   end
 
   def self.status
@@ -849,7 +929,9 @@ module ReimShot
   def self.start_problem
     missing = ["bigshot", "go2", "symbolz", prep_script, prerest_script, attack_script].reject { |name| Script.exists?(name) }
     return "can't find #{missing.join(', ')}." unless missing.empty?
-    busy = %w[bigshot fizzreim treim fizzcycle fizzarts].select { |name| Script.running?(name) }
+    others = %w[bigshot fizzreim treim fizzcycle fizzarts]
+    others -= ["fizzcycle"] if once?   # it is the one that asked
+    busy = others.select { |name| Script.running?(name) }
     return "#{busy.join(' and ')} already running: stop it first." unless busy.empty?
     return "you're in #{title}: walk back to the Village or out of Reim first (;reimesc from the vault)." if in_reim? && !in_village? && !in_pit?
     nil
@@ -862,14 +944,26 @@ module ReimShot
     @empty_hunts = 0
     @summary = nil
     @previous_op = nil
-    @quest_started_at = nil
+    @quest_started_at = once? || check? ? $reimshot_quest_started_at : nil
     @away = false
     @underway = false
     @dodges = []
+    result(nil)
     return status if arg?("status")
+    return check if check?
 
     problem = start_problem
-    return say(problem) if problem
+    if problem
+      result(:stopped, problem)
+      return say(problem)
+    end
+
+    if once?
+      # nothing to hunt (the quest is over, the free entry used): say so before the profile or the inn
+      info = info!
+      why = unavailable(info)
+      return no_more(why) if why
+    end
 
     load_profile
     off = symbols_unticked
@@ -878,9 +972,12 @@ module ReimShot
       ReimShot.note_line(line)
       line
     })
-    plan = repeat? ? "one quest after another while the Tutelage lasts#{arg?('noorb') ? '' : ' (an orb charge each once the free entry is used)'}" : "one quest"
+    plan = if once? then "one hunt, for ;fizzcycle"
+           elsif repeat? then "one quest after another while the Tutelage lasts#{arg?('noorb') ? '' : ' (an orb charge each once the free entry is used)'}"
+           else "one quest"
+           end
     say "the Village of Reim, #{plan}. ;kill reimshot to stop."
-    say "you're AFK, so it logs you out when it's over (;afk off if you're staying)." if afk?
+    say "you're AFK, so it logs you out when it's over (;afk off if you're staying)." if afk? && !once?
     @underway = true
     nil until step == :done
   rescue StandardError => e
