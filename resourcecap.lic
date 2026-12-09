@@ -1,0 +1,411 @@
+=begin
+  resourcecap.lic -- watches the weekly resource count (RESOURCE: Essence for a Wizard,
+  Devotion for a Cleric...) while bigshot hunts, and logs out for the week once it is full.
+
+  The service characters (Picko, Salvi) hunt only to fill the weekly 50,000 -- levelling up is
+  secondary. The game stops adding to the count at 50,000 a week (RESOURCE shows
+  "Essence: 50,000/50,000 (Weekly)"), so after that a hunt earns nothing for them.
+
+  The weekly count resets with the Gift of Lumnis, at its scheduled time: Sundays 18:00 for
+  Picko, Tuesdays 18:00 for Salvi (Scott, 12/09). It can also reset mid-session: Picko's count
+  started over at 12:06 on 12/09 when his Lumnis restarted as he absorbed experience. The
+  5-minute RESOURCE read catches either.
+
+  What it does, only while bigshot is running:
+    * Every few minutes it reads RESOURCE (right after it starts, and then every 5 minutes).
+      It never trusts the number Infomon saved from the last login: the weekly reset happens
+      while you're logged out, so it always asks the game this session first.
+    * After a login the game shows LAST week's count (RESOURCE says 50,000/50,000) until you
+      have absorbed some experience; only then does it start over at 0 (Scott, 12/09). So a
+      FULL reading is only believed once 100 exp has been absorbed since this script started.
+      Until then it says "not confirmed yet" and looks again every minute.
+    * When the weekly count has reached its cap:
+        - afk_now ON  (away): tells bigshot to rest, waits for it to be home with its rest
+          chores (selling, spell-up, bounty...) finished, pauses it, and sets $deadexit_request.
+          deadexit posts one line to Discord ("Game quit due to ...") and types QUIT.
+        - afk_now OFF (at the keyboard): one Discord line saying the cap is full and that it is
+          NOT quitting. Nothing else changes; hunt on if you like.
+    * Below the cap it does nothing at all.
+  With bigshot not running it does nothing (you're playing by hand), so a leftover afk_now ON
+  can't log you out while you're at the keyboard. While ;reimshot or ;fizzcycle run it only
+  sends the Discord line: they find their own stopping point and log out themselves.
+
+  Started by ;afk on (and by deadexit's ;afk resume after a login) on Picko and Salvi only --
+  the list is service_chars in afk.lic. ;afk off stops it.
+
+  Usage:  ;resourcecap            watch (what ;afk on starts)
+          ;resourcecap status     read RESOURCE now and say where it stands, nothing else
+          ;resourcecap test       the cap-reached path once, as if the cap were full: says what
+                                  it would do and sends the Discord line, but never rests,
+                                  pauses or quits
+
+  The Discord line goes through deadexit (webhook_url in data/exp_check.yaml; `death: false`
+  there mutes the quit line, `notice: false` the not-quitting one), so deadexit has to be running.
+
+      author: Claude (Anthropic) for Scott
+        name: resourcecap
+        game: gemstone
+        tags: resource, essence, devotion, afk, discord
+    requires: Lich > 5.4.0
+     version: 1.0
+
+  changelog:
+    1.0 (12/09)
+      - new. Picko and Salvi quit for the week once the weekly cap is full.
+=end
+
+module ResourceCap
+  CHECK_EVERY   = 300 # seconds between RESOURCE reads
+  POLL_SECONDS  = 20
+  MIN_ABSORBED  = 100 # exp that must have been absorbed this run before a FULL reading is believed
+  REST_RETRY    = 120 # seconds between "go rest" nudges while bigshot is still hunting
+  GIVE_UP_AFTER = 45 * 60 # a rest that never finishes: quit-request anyway after this long
+
+  WEEKLY_LINE = /(?<label>[A-Z][A-Za-z' ]+): (?<weekly>[\d,]+)\/(?<cap>[\d,]+) \(Weekly\)\s+(?<total>[\d,]+)\/(?<total_cap>[\d,]+) \(Total\)/.freeze
+  START_LINE  = /^Health: \d+\/(?:<pushBold\/>)?\d+(?:<popBold\/>)?\s+Mana: \d+\/(?:<pushBold\/>)?\d+(?:<popBold\/>)?\s+Stamina: \d+\/(?:<pushBold\/>)?\d+(?:<popBold\/>)?\s+Spirit: \d+\/(?:<pushBold\/>)?\d+/.freeze
+
+  # ---- the numbers -------------------------------------------------------------------
+
+  # { label:, weekly:, cap:, total:, total_cap: } from a fresh RESOURCE, or nil if the game
+  # didn't answer (or the line wasn't there). Read from the reply itself, not from Infomon.
+  def self.read_resource
+    lines = Lich::Util.issue_command("resource", START_LINE, /<prompt/, silent: true, quiet: true)
+    text = Array(lines).join("\n").gsub(/<[^>]+>/, "")
+    m = text.match(WEEKLY_LINE)
+    return nil unless m
+
+    num = ->(s) { s.delete(",").to_i }
+    { label: m[:label].strip, weekly: num[m[:weekly]], cap: num[m[:cap]],
+      total: num[m[:total]], total_cap: num[m[:total_cap]] }
+  rescue StandardError => e
+    say "couldn't read RESOURCE (#{e.class}: #{e.message})"
+    nil
+  end
+
+  def self.full?(r)
+    r && r[:cap].positive? && r[:weekly] >= r[:cap]
+  end
+
+  def self.describe(r)
+    "#{r[:label]} #{fmt(r[:weekly])}/#{fmt(r[:cap])} weekly (#{fmt(r[:total])}/#{fmt(r[:total_cap])} banked)"
+  end
+
+  def self.fmt(n)
+    n.to_s.reverse.scan(/\d{1,3}/).join(",").reverse
+  end
+
+  # ---- helpers (the same reads go4invoker uses) -----------------------------------------
+
+  def self.say(text)
+    respond "[resourcecap: #{text}]"
+  end
+
+  def self.afk_now?
+    value = UserVars.afk_now
+    return true if value.nil?
+    return value if value == true || value == false
+
+    value.to_s !~ /\A\s*(?:0|false|off|no)\s*\z/i
+  end
+
+  def self.bigshot?
+    Script.running?("bigshot")
+  end
+
+  def self.other_unattended?
+    %w[reimshot fizzcycle].any? { |name| Script.running?(name) }
+  end
+
+  def self.op
+    v = UserVars["op"]
+    v.is_a?(Hash) ? v : {}
+  end
+
+  # The running bigshot's own settings win over UserVars.op, which ;huntplan can rewrite under it.
+  def self.live_bigshot_setting(name)
+    bs = $bigshot
+    return nil unless bs && bigshot? && bs.respond_to?(name)
+
+    bs.public_send(name)
+  rescue StandardError
+    nil
+  end
+
+  def self.bigshot_list(live_name, op_key)
+    v = live_bigshot_setting(live_name)
+    v = op[op_key] if v.nil?
+    Array(v).join(",").split(",").map(&:strip).reject(&:empty?)
+  end
+
+  def self.resting_room
+    live = live_bigshot_setting(:RESTING_ROOM_ID)
+    return live.to_i if live.to_s =~ /\A\d+\z/ && live.to_i.positive?
+
+    id = op["resting_room_id"].to_s.strip
+    id =~ /\A\d+\z/ ? id.to_i : nil
+  end
+
+  def self.room_id
+    Room.current&.id
+  rescue StandardError
+    nil
+  end
+
+  # Waiting in its rest loop, bigshot reads :resting or :ready (see go4invoker's note).
+  def self.resting_at_home?
+    home = resting_room
+    !home.nil? && %i[resting ready].include?($bigshot_status) && room_id == home
+  end
+
+  # Scripts bigshot runs and waits on around a rest (profile "script X" commands, resting
+  # scripts, go2): selling, spell-up, the bounty turn-in. Same list go4invoker waits for.
+  def self.busy_chores
+    cmds = bigshot_list(:RESTING_COMMANDS, "resting_commands") + bigshot_list(:HUNTING_PREP_COMMANDS, "hunting_prep_commands")
+    named = cmds.filter_map { |c| c[/\Ascript\s+(\S+)/i, 1] }
+    named += bigshot_list(:RESTING_SCRIPTS, "resting_scripts").filter_map { |s| s.split(/\s+/).first }
+    skip = %w[playsongs rested timequit go4invoker resourcecap]
+    (named + %w[go2]).uniq(&:downcase).reject { |n| skip.any? { |x| x.casecmp?(n) } }.select { |n| Script.running?(n) }
+  end
+
+  def self.pause_bigshot
+    return unless bigshot? && !Script.paused?("bigshot")
+
+    Script.pause("bigshot")
+    @paused_bigshot = true
+  end
+
+  def self.unpause_bigshot
+    return unless @paused_bigshot
+
+    @paused_bigshot = false
+    Script.unpause("bigshot") if Script.running?("bigshot") && Script.paused?("bigshot")
+  end
+
+  # ---- discord (through deadexit) ----------------------------------------------------
+
+  def self.deadexit_running?
+    Script.running?("deadexit")
+  end
+
+  def self.discord_notice(text)
+    unless deadexit_running?
+      say "deadexit isn't running, so no Discord line can go out (start it with ;deadexit): #{text}"
+      return
+    end
+    $deadexit_notice = text
+  end
+
+  # The weekly count resets with the Gift of Lumnis, on its scheduled day (Scott 12/09: Picko
+  # Sundays 18:00, Salvi Tuesdays 18:00). LINFO says it; the table is the fallback.
+  FALLBACK_RESET = { "Picko" => "Sundays at 18:00", "Salvi" => "Tuesdays at 18:00" }.freeze
+
+  def self.reset_when
+    return @reset_when if defined?(@reset_when) && @reset_when
+
+    lines = Lich::Util.issue_command("linfo", /Gift of Lumnis is scheduled to start on/, /<prompt/, silent: true, quiet: true, timeout: 4)
+    text = Array(lines).join(" ").gsub(/<[^>]+>/, "")
+    @reset_when = text[/scheduled to start on (\w+ at [\d:]+)/, 1] || FALLBACK_RESET[Char.name]
+  rescue StandardError
+    @reset_when = FALLBACK_RESET[Char.name]
+  end
+
+  def self.reset_note
+    when_ = reset_when
+    when_ ? " The count resets with Lumnis, #{when_} (game time)." : ""
+  end
+
+  def self.quit_reason(r)
+    "the weekly #{r[:label]} cap is full (#{describe(r)}) -- logged out for the week.#{reset_note}".chomp(".")
+  end
+
+  # ---- the watch ---------------------------------------------------------------------
+
+  def self.status_line
+    $resourcecap_status
+  end
+
+  def self.set_status(text)
+    $resourcecap_status = text
+  end
+
+  def self.cap_reached(r)
+    unless @announced
+      @announced = true
+      say "#{describe(r)} -- the weekly cap is full."
+    end
+
+    if other_unattended?
+      return if @told_other
+
+      @told_other = true
+      discord_notice("Weekly #{r[:label]} cap is full (#{describe(r)}). Not stopping: #{%w[reimshot fizzcycle].find { |n| Script.running?(n) }} " \
+                     "is running and finds its own end.#{reset_note}")
+      return
+    end
+
+    if afk_now?
+      set_status("#{describe(r)} FULL -- finishing up, then logging out")
+      finish_and_quit(r)
+    else
+      set_status("#{describe(r)} FULL (afk_now is off, not quitting)")
+      return if @told_off
+
+      @told_off = true
+      discord_notice("Weekly #{r[:label]} cap is full (#{describe(r)}). Not quitting: afk_now is off.#{reset_note}")
+    end
+  end
+
+  # Ask for a rest if bigshot is hunting, then quit once it is home with its chores done.
+  def self.finish_and_quit(r)
+    @quit_started ||= Time.now
+    waited = Time.now - @quit_started
+
+    if resting_at_home? && busy_chores.empty?
+      pause_bigshot
+      say "home, rest chores done -- asking deadexit to log out."
+      $deadexit_request = quit_reason(r)
+      @requested = true
+      return
+    end
+
+    if waited > GIVE_UP_AFTER
+      say "bigshot hasn't settled in #{(GIVE_UP_AFTER / 60).to_i} minutes -- asking deadexit to log out anyway."
+      pause_bigshot
+      $deadexit_request = quit_reason(r)
+      @requested = true
+      return
+    end
+
+    return if resting_at_home? # chores still running, wait for them
+
+    if $bigshot_status != :resting && (@nudged_at.nil? || Time.now - @nudged_at > REST_RETRY)
+      @nudged_at = Time.now
+      $rest_reason = "weekly #{r[:label]} cap is full." if $rest_reason.to_s.strip.empty?
+      $bigshot_should_rest = true
+      say "bigshot is #{$bigshot_status.inspect} -- telling it to rest so I can log out from home."
+    end
+  end
+
+  # Take back a logout request and let bigshot go on (afk turned off, bigshot stopped, or the
+  # script ending). Quiet: the caller says why.
+  def self.release
+    was = @requested || @quit_started
+    $deadexit_request = nil if @requested
+    @requested = false
+    @quit_started = nil
+    unpause_bigshot
+    was
+  end
+
+  # Experience absorbed since this script saw its first tick. XMLData.exp is the live total.
+  def self.absorbed
+    @exp_base = Experience.exp.to_i if @exp_base.nil? || @exp_base.zero?
+    Experience.exp.to_i - @exp_base
+  rescue StandardError
+    0
+  end
+
+  def self.confirmed?
+    absorbed >= MIN_ABSORBED
+  end
+
+  def self.tick
+    unless bigshot? || other_unattended?
+      set_status("idle (bigshot isn't running)")
+      say "bigshot stopped -- not logging out." if release
+      @fresh = nil
+      return
+    end
+
+    say "afk_now is off -- not logging out." if !afk_now? && release
+
+    if @fresh.nil? || Time.now - @fresh_at > CHECK_EVERY
+      r = read_resource
+      if r
+        @fresh = r
+        @fresh_at = Time.now
+      else
+        @fresh_at = Time.now - CHECK_EVERY + 30 # try again in 30 seconds
+        @fresh ||= false
+      end
+    end
+    r = @fresh
+    return unless r
+
+    if full?(r) && !confirmed?
+      set_status("#{describe(r)} shows FULL but isn't confirmed: the game keeps last week's count until you absorb experience " \
+                 "(#{absorbed} of #{MIN_ABSORBED} exp so far)")
+      @fresh_at = Time.now - CHECK_EVERY + 60 # look again in a minute
+    elsif full?(r)
+      cap_reached(r)
+    else
+      @announced = @told_off = @told_other = false
+      @quit_started = nil
+      set_status("#{describe(r)}; checked #{((Time.now - @fresh_at) / 60).round} min ago")
+    end
+  end
+
+  def self.watch
+    @fresh = nil
+    absorbed # sets the baseline now
+    say "watching#{' (reimshot/fizzcycle: Discord line only)' if other_unattended?}."
+    loop do
+      exit if checkdead
+      begin
+        tick
+      rescue StandardError => e
+        say "error: #{e.class} #{e.message}"
+        unpause_bigshot
+      end
+      sleep POLL_SECONDS
+    end
+  end
+
+  def self.status_command
+    r = read_resource
+    if r
+      say "#{describe(r)} -- #{full?(r) ? "FULL (but the game shows last week's count until you've absorbed some experience after a login)" : "#{fmt(r[:cap] - r[:weekly])} to go"}."
+    else
+      say "RESOURCE gave no (Weekly) line."
+    end
+    say "afk_now #{afk_now? ? 'ON' : 'OFF'}; bigshot #{bigshot? ? 'running' : 'not running'}; deadexit #{deadexit_running? ? 'running' : 'NOT running'}."
+  end
+
+  def self.test_command
+    r = read_resource
+    unless r
+      say "RESOURCE gave no (Weekly) line."
+      return
+    end
+    say "reading: #{describe(r)}."
+    say "if this were full: afk_now #{afk_now? ? 'ON -> rest, wait for home + chores, pause bigshot, then deadexit quits' : 'OFF -> a Discord line only'}."
+    discord_notice("TEST -- weekly #{r[:label]} #{describe(r)}. This is only a test of the Discord line; nothing is quitting.")
+    say "sent the test Discord line through deadexit." if deadexit_running?
+  end
+
+  def self.run(arg)
+    @paused_bigshot = false
+    @announced = @told_off = @told_other = false
+    @requested = false
+    @quit_started = nil
+    @nudged_at = nil
+    @exp_base = nil
+    case arg.to_s.strip.downcase
+    when "", "bigshot" # deadexit's ;afk resume passes "bigshot": same thing, it only acts while bigshot runs
+      watch
+    when "status"
+      status_command
+    when "test"
+      test_command
+    else
+      say "Unknown option '#{arg}'. Use ;resourcecap, ;resourcecap status or ;resourcecap test."
+    end
+  end
+end
+
+before_dying do
+  ResourceCap.release
+  $resourcecap_status = nil
+end
+
+ResourceCap.run(Script.current.vars[1])
