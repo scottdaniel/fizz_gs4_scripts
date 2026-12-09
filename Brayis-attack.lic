@@ -14,6 +14,16 @@
 #
 #   stance offensive (once, if not already), then:
 #
+#   two or more live creatures, Multi-Strike off cooldown, not Overexerted:
+#     MSTRIKE (12/09, Scott: "Brayis also has multi opponent combat ranks of 15
+#     so he can mstrike 3 opponents at once"). Plain MSTRIKE is an open
+#     (unfocused) ATTACK; 15 ranks reach 3 creatures, while a focused MSTRIKE
+#     on one target stays a single swing until 30 ranks (gswiki MOC page). Same
+#     gate as bigshot's cmd_mstrike and Lysandar-attack: never during the
+#     cooldown (that's how muscles get popped), never at a nest. If the game
+#     says "You spin about but don't see anything to hit!" (no roundtime), it
+#     attacks instead in the same pass.
+#
 #   stamina >= TACKLE_STAMINA_COST: cman tackle. The game itself is the source
 #     of truth for whether the target is already down -- see ALREADY_DOWN_MSG
 #     below -- so this always attempts the tackle rather than trusting a
@@ -283,6 +293,42 @@ def tackle_then_maybe_finish(foe)
   end
 end
 
+# --- multi-strike ------------------------------------------------------------
+
+# Open MSTRIKE only with at least this many live creatures in the room
+# (bigshot's "Unfocused MStrike when Creatures >=" default).
+MSTRIKE_MIN_CREATURES = 2 unless defined?(MSTRIKE_MIN_CREATURES)
+
+# The refusal when nothing in the room can be hit (Brayis 10/13, gswiki); no
+# roundtime, so it must not end the pass or bigshot re-invokes at once.
+NOTHING_TO_HIT_MSG = /You spin about but don't see anything to hit!/ unless defined?(NOTHING_TO_HIT_MSG)
+
+def live_targets
+  Array(GameObj.targets).reject { |t| t.status.to_s =~ /dead|gone/ }
+end
+
+def mstrike_ready?
+  return false if Skills.multiopponentcombat.to_i < 5
+  return false if Effects::Debuffs.active?("Overexerted")
+  return false if Effects::Cooldowns.active?("Multi-Strike")
+
+  live = live_targets
+  return false if live.any? { |t| t.noun.to_s =~ /nest/i }
+
+  live.size >= MSTRIKE_MIN_CREATURES
+rescue StandardError
+  false
+end
+
+def mstrike_or_attack(foe)
+  text = action_and_collect("mstrike")
+  if text =~ NOTHING_TO_HIT_MSG
+    finish_attack(foe)
+  else
+    waitrt?
+  end
+end
+
 # --- disarm handling ---------------------------------------------------------
 
 # GS4 prints this for EVERY way of having an item knocked away (a death dirge's
@@ -359,7 +405,9 @@ end
 
 fput "stance offensive" if stance != "offensive"
 
-if checkstamina >= TACKLE_STAMINA_COST && !tackle_immune?(foe)
+if mstrike_ready?
+  mstrike_or_attack(foe)
+elsif checkstamina >= TACKLE_STAMINA_COST && !tackle_immune?(foe)
   tackle_then_maybe_finish(foe)
 else
   finish_attack(foe)
