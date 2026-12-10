@@ -35,11 +35,6 @@
 #   prep instead. Before paying the fee it waits for mana to get back to 90% (up to 10
 #   minutes) so a spell-up never starts a run short. Blank = no waggle.
 #
-# Minor demon:
-#   Once per rest, as soon as mana reaches 40, `;demonmana send` fills the demon (it holds ~35
-#   mana); Fizzleworth-attack-arena asks for it back with `;demonmana get` when mana runs low.
-#   mdemon_refresh would do this too, but only for a sitting character.
-#
 # Out of entries (setup: "Quit the game when out of entries", on by default):
 #   The entry count is read before each rest, so after the last run it doesn't wait out a
 #   rest first: it goes to the rest location, waits 10 seconds and sends QUIT (exp_check
@@ -80,7 +75,6 @@ module FizzAbyss
   SCRIPT_DEFAULT      = 'Fizzleworth-attack-arena'
   PREP_DEFAULT        = 'Fizzleworth-prep here'
   WAGGLE_DEFAULT      = 'ewaggle'
-  DEMON_SEND_AT       = 40     # mana at which the rest fills the minor demon (;demonmana send)
   MANA_READY          = 0.9    # fraction of max mana wanted before paying the entry fee
   MANA_WAIT_MAX       = 600    # secs to wait for it
   SYMBOLS_DEFAULT     = '9805, 9806, 9816'   # Courage, Protection, Supremacy
@@ -310,16 +304,8 @@ module FizzAbyss
       Script.run('go2', @rest_loc)
       wait_while { running?('go2') }
       run_step(@waggle)   # the spell-up's mana comes back over the rest
-      stored = false
       loop do
         break if percentmind <= @mind_resume
-        # Fill the minor demon once per rest, as soon as there's mana to spare (the send
-        # costs ~37 and the rest regens it); the arena asks for it back when mana runs low.
-        # mdemon_refresh does this for a sitting character, but this rest never sits.
-        if !stored && checkmana >= DEMON_SEND_AT
-          stored = true
-          Script.run('demonmana', 'send') if Script.exists?('demonmana')
-        end
         sleep 5
       end
       echo "  [FizzAbyss] Mind at #{percentmind}%. Returning to arena entrance..."

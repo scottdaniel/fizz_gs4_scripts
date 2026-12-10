@@ -58,7 +58,7 @@ SAC_FAIL = /impossible to forge a bond|unable to complete the link|thrown back i
 
 # Your minor demon RIGHT NOW -- any type, under whatever illusion it wears (10.23: an imp that
 # showed as a "gnoll"), so no "verlok" fits. A silent TELL MDEMON RETURN answers with its id
-# and noun (same trick as reanim.lic / demonmana.lic) and calls it back if it had wandered
+# and noun (same trick as reanim.lic / mdemon_refresh.lic) and calls it back if it had wandered
 # off. Replies:
 #   But your <a>X</a> is already here!  ...
 #   Your <a>X</a> acknowledges your order and begins to travel to your location.

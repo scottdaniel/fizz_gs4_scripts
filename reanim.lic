@@ -230,7 +230,7 @@ end
 # Your minor demon RIGHT NOW. It can be any type and wears whatever illusion you cast on it
 # (10.23: an imp that showed as a "gnoll"), so no noun list or "verlok" fits. A silent
 # TELL MDEMON RETURN answers with its id, noun and current name in every case, and calls it
-# back to the room if it had wandered off (same trick as demonmana.lic / fizzanim.lic):
+# back to the room if it had wandered off (same trick as mdemon_refresh.lic / fizzanim.lic):
 #   But your <a>X</a> is already here!  ...
 #   Your <a>X</a> acknowledges your order and begins to travel to your location.
 #   The magic in your location is interfering with your <a>X</a> returning to you.

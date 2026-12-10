@@ -4,7 +4,7 @@
         game: gemstone
         tags: sorcerer, demon, minor summoning
     requires: Lich > 5.14.2
-     version: 0.11
+     version: 0.13
         note: Written with assistance from Claude (Anthropic).
 
   Keeps a Sorcerer's Minor Summoning (725) demon refreshed.
@@ -34,9 +34,8 @@
   Usage:  ;mdemon_refresh
   Stop:   ;kill mdemon_refresh
 
-  Also, once per rest (sitting, mana >= SEND_MANA_AT, nothing hostile around), it
-  sends the demon the mana it can hold (;demonmana send); attack-ultima / sac4mana
-  ask for it back with ;demonmana get the first time mana runs low in a hunt.
+  (0.13, Scott 12/09: ;demonmana and ;demonsilver are archived -- an Aishan holds neither silver nor
+  mana, and they were more trouble than they were worth -- so it no longer fills the demon with mana.)
 
   Under ;fizzcycle (0.10, 11/29: a fuse started in the same second as fizzcycle's guild run,
   which walked him off mid-purchase, and its waits after guild work leave him standing) this
@@ -48,7 +47,7 @@
   would otherwise outlast the demon. It uses runestones a little faster.
 
   Hands off (0.11, Scott 11/29): while ;fizzfuse or ;scrolltender runs (hands_off_scripts) it
-  doesn't touch your hands or mana: no rummaging, rubbing, fusing or ;demonmana send.
+  doesn't touch your hands or mana: no rummaging, rubbing or fusing.
   scrolltender counts because it still holds the scroll between its fizzfuse runs. It says so
   once when the demon drops under the buffer, warns in bold under URGENT_MINUTES (the demon can
   run out during a long scroll session) and refreshes once they've stopped. It still calls the
@@ -59,6 +58,14 @@
   with TOWN OFF a demon with no illusion won't walk into a town by itself, only while following
   you (11/04-05: a grantris left behind in Landing never came back). If it's still on its way
   after STUCK_WARN_MINUTES, it says so once and suggests ;summond to replace it.
+
+  Reset (0.12, Scott 12/09: "something I have wanted to try for awhile"): when a trip is still going
+  after reset_after_seconds (60, the same minute that makes it "slow"), the order that would have been
+  `tell mdemon return` is preceded, once per trip, by `tell mdem stop`, `tell mdem follow` and
+  `tell mdem town on` (any town, since TOWN ON is a setting on the demon, not on the room): STOP,
+  FOLLOW, TOWN ON, RETURN, to clear whatever it is stuck on. Not while the game says the magic here is
+  interfering. The game's replies to the first three are in the log; the trip record gets `reset: true`
+  and the "back after" line says "after a reset", so ;mdemon_stats trips shows whether it helps.
 
   Calls the demon back (11/04, after it was left behind once more -- in the Rift's swim
   home): while Minor Summoning is up and the demon isn't in the room, it sends a silent
@@ -105,7 +112,6 @@ module MdemonRefresh
   SAFE_TAGS                = %w[sanctuary supernode town]
   REIM_VORTEX_ROOMS        = [24895, 25063, 25094, 25141]
   CHECK_INTERVAL_SECONDS  = 15
-  SEND_MANA_AT            = 40   # resting with at least this much mana -> fill the demon (;demonmana)
   CALL_GAP_SECONDS         = 15  # demon missing from the room: order it back this often
   CALL_BLOCKED_GAP_SECONDS = 90  # ...but this rarely where the game says the magic interferes
   TOWN_ON_AFTER_MINUTES    = 3   # still "on its way" after this long in a legal town: TELL MDEMON TO TOWN ON
@@ -220,6 +226,28 @@ module MdemonRefresh
     60
   end
 
+  # The reset (see the header). METHODS, so an edit applies the next time the script starts.
+  def self.reset_after_seconds
+    slow_trip_seconds
+  end
+
+  def self.reset_commands
+    ["tell mdem stop", "tell mdem follow", "tell mdem town on"]
+  end
+
+  def self.reset_due?(now)
+    @away_since && !@reset_tried && !@call_blocked && now - @away_since >= reset_after_seconds
+  end
+
+  def self.reset_demon(now)
+    @reset_tried = true
+    echo "#{demon_label} is still missing after #{(now - @away_since).round} s: resetting its orders (stop, follow, town on, return)."
+    reset_commands.each do |cmd|
+      fput cmd
+      pause 1
+    end
+  end
+
   def self.demon_label
     @demon_name ? "Your #{@demon_name}" : "Your demon"
   end
@@ -250,7 +278,7 @@ module MdemonRefresh
     if @away_since
       if arrived
         n = @orders_this_trip.to_i
-        echo "#{demon_label} is back after #{(now - @away_since).round} s (#{n} order#{n == 1 ? '' : 's'})."
+        echo "#{demon_label} is back after #{(now - @away_since).round} s (#{n} order#{n == 1 ? '' : 's'})#{@reset_tried ? ' after a reset' : ''}."
         waited = now - [@away_since, @room_since.to_f].max
         record_room(Room.current&.id.to_i, @slow_logged ? :late : :ok, waited)
       end
@@ -263,6 +291,7 @@ module MdemonRefresh
     @away_since = nil
     @orders_this_trip = 0
     @slow_logged = false
+    @reset_tried = false
   end
 
   # --- every trip, and which demon made it (see the header; ;mdemon_stats adds them up) -------
@@ -371,6 +400,7 @@ module MdemonRefresh
       "called" => @demon_name, "room" => @trip_room, "room_title" => room_title(@trip_room),
       "quiet_seconds" => @trip_quiet.to_i
     }
+    trips.last["reset"] = true if @reset_tried
     write_data("mdemon_trips.yaml", trips)
   rescue StandardError => e
     echo "record_trip: #{e.class} #{e.message}"
@@ -497,6 +527,7 @@ module MdemonRefresh
       return
     end
     @last_call = now
+    reset_demon(now) if reset_due?(now)
     text = Lich::Util.quiet_command_xml("tell mdemon return", RETURN_REPLY).to_a.join("\n")
     if text =~ DEMON_LINK
       @demon_id = Regexp.last_match(1)
@@ -566,21 +597,6 @@ module MdemonRefresh
     # an igaesha's noun is "smoke", "fog", ...; a disguised demon's is "weasel", "gnoll", ...
     type = "<type>" unless %w[grik imp abyran grantris igaesha verlok aishan shien arashan].include?(type)
     _respond "<pushBold/>[mdemon_refresh] Your #{name} has been on its way for #{STUCK_WARN_MINUTES}+ minutes and hasn't arrived; it may be stuck. ;summond #{type} offers to send it back and summon a new one.<popBold/>"
-  end
-
-  # Once per rest, as soon as there's mana to spare (the send costs ~30 and the rest
-  # regens it, so the demon's store is free; sending at the end of a rest isn't).
-  def self.store_mana_while_resting
-    unless checksitting
-      @mana_stored = false
-      return
-    end
-    return if hands_busy_with   # the send costs mana that fizzfuse is waiting for
-    return if @mana_stored || Char.mana < SEND_MANA_AT
-    return unless Effects::Spells.active?(MINOR_SUMMONING_SPELL)
-    return if GameObj.targets.any? { |t| t && t.status.to_s !~ /dead|gone/ }
-    @mana_stored = true
-    Script.run("demonmana", "send")
   end
 
   # No built-in "in town": compare this room's location with the one bigshot rests in
@@ -687,6 +703,7 @@ module MdemonRefresh
     @away_since = nil
     @orders_this_trip = 0
     @slow_logged = false
+    @reset_tried = false
     @room_id = nil
     @room_since = nil
     @room_seen_at = nil
@@ -741,7 +758,6 @@ module MdemonRefresh
         @waiting = @held_said = @held_urgent = false
       end
 
-      store_mana_while_resting
       note_demon_changes
       call_demon_back
       CHECK_INTERVAL_SECONDS.times do

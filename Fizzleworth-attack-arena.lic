@@ -13,10 +13,8 @@
 #   else >= 2             -> 702 Mana Disruption ~64, 2 mana
 #
 # Below RECOVER_AT mana it first tops up, cheapest first:
-#   1. the minor demon's stored mana (;demonmana get -- free; at most once per DEMON_GAP,
-#      since the store only refills while you rest)
-#   2. Symbol of Mana (Voln, off cooldown, 4+ deeds; skipped if it can't be performed)
-#   3. `sacrifice mana` (~89 mana for one shadow essence, off cooldown)
+#   1. Symbol of Mana (Voln, off cooldown, 4+ deeds; skipped if it can't be performed)
+#   2. `sacrifice mana` (~89 mana for one shadow essence, off cooldown)
 # Up to MAX_CASTS casts per launch, so it isn't relaunched after every cast; it stops
 # as soon as the target is dead. Wound-blocked casts ("can't think clearly enough") run
 # ;eherbs --spellcast. Every cast is gated on live mana.
@@ -29,7 +27,6 @@
 module FizzArena
   MAX_CASTS    = 6
   RECOVER_AT   = 40
-  DEMON_GAP    = 600   # secs between asks of the demon
   SYMBOL_GAP   = 30    # secs between Symbol of Mana tries, in case the cooldown lags
   COST_DEFAULT = { 711 => 11, 705 => 5, 702 => 2 }.freeze
   SYMBOL_REPLY = /special blessing from Koar|surge of mana|unable to call forth enough power|already at your maximum mana|must CONFIRM/i
@@ -71,14 +68,6 @@ module FizzArena
   end
 
   # Each returns true if mana actually came back.
-  def self.demon_mana
-    return false if $arena_demon_at && Time.now - $arena_demon_at < DEMON_GAP
-    $arena_demon_at = Time.now
-    before = checkmana
-    Script.run("demonmana", "get")
-    checkmana > before
-  end
-
   def self.sacrifice_mana
     return false unless Lich::Resources.shadow_essence.to_i.positive? && !sacrifice_on_cooldown?
     before = checkmana
@@ -105,7 +94,7 @@ module FizzArena
 
   def self.top_up_mana
     return unless checkmana < RECOVER_AT
-    demon_mana || symbol_of_mana || sacrifice_mana
+    symbol_of_mana || sacrifice_mana
   end
 
   def self.run_pass

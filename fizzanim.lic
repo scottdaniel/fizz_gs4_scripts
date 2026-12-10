@@ -89,10 +89,9 @@ module FizzAnim
     false
   end
 
-  # @return true if we have at least `need` mana (after asking the demon / Symbol of Mana)
+  # @return true if we have at least `need` mana (after Symbol of Mana)
   def self.mana_for(need)
     return true if checkmana >= need
-    Script.run("demonmana", "get") if Script.exists?("demonmana")
     return true if checkmana >= need
     symbol_of_mana
     checkmana >= need
@@ -175,7 +174,7 @@ module FizzAnim
 
   # Your minor demon, here in the room: { id:, noun:, name: }, or nil. A silent TELL MDEMON RETURN
   # answers with its id, noun and current name under any illusion, and calls it back if it wandered
-  # off (same trick as demonmana.lic).
+  # off (same trick as mdemon_refresh.lic).
   #
   # need_here: false = just the demon's id/noun/name, without waiting for it to arrive. Target picking
   # (pick) only needs the id to keep it off the target list; 11/04 it waited up to 10 s for a slow

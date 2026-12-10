@@ -68,7 +68,7 @@ Attack routines (pick one per bigshot profile):
 |---|---|---|
 | `Fizzleworth-attack-base.lic` | Baseline Web, Energy Maelstrom, Tenebrous Tether rotation. | cmd |
 | `Fizzleworth-attack-cat.lic` | Variant opening with Grasp of the Grave (709) only when enough targets are in the room; returns at the flee threshold so bigshot flees. | cmd |
-| `Fizzleworth-attack-ultima.lic` | `-base` plus a creature-specific disable step and a one-shot animate (`reanim`) per hunt (not on minotaurs), using `demonmana` and a once-a-hunt shadow-essence grind (needs the animate up, except on minotaurs). In Reim there is no Web (they go berserk out of it): Grasp (709), Maelstrom (710), Tether (706) once per creature, then Mana Disruption (702) on any survivor. Grasp is not recast just because something is still standing: none while the arms last (about 40 s), and for creatures already reached only when swarmed (3 or more). | cmd |
+| `Fizzleworth-attack-ultima.lic` | `-base` plus a creature-specific disable step and a one-shot animate (`reanim`) per hunt (not on minotaurs), using a once-a-hunt shadow-essence grind (needs the animate up, except on minotaurs). In Reim there is no Web (they go berserk out of it): Grasp (709), Maelstrom (710), Tether (706) once per creature, then Mana Disruption (702) on any survivor. Grasp is not recast just because something is still standing: none while the arms last (about 40 s), and for creatures already reached only when swarmed (3 or more). | cmd |
 | `Fizzleworth-attack-reim.lic` | Attack script for `;treim` in the Settlement of Reim (`;treim fizzleworth-attack-reim.lic`): runs `-ultima` pass after pass until the room is clear, because treim starts a custom attack script once per wave and a rare spawn takes 80+ s. Rare spawns (Patrol Leader, Guard Captain, the Emperor ...) are opened with Curse (715) once from guarded stance (that is the Hex, -24 TD; from defensive it's a Pox that only hurts), then Pain (711) and Mana Disruption (702) in turns to save mana; `;vars set reim_pain=off` / `reim_curse=off` / `reim_pain_max=N` / `reim_pain_reserve=N`. `refill` argument = just the mana refill; `sphere` argument = the Emperor/Empress fight (Empress first, heals with `reim boost heal`, bails out via the door). Runs `;eloot` once when a fight clears (`reim_loot=off` to skip): Reim corpses carry only silver and the ethereal hands take them within seconds. | no |
 
 Between-hunt chain:
@@ -97,10 +97,10 @@ Other Fizzleworth scripts:
 | Script | What it does | Bigshot |
 |---|---|---|
 | `Fizzleworth-duskattack.lic` | Duskruin arena routine; optional boost redemption at "must rest" (`UserVars.fizzdusk[:boost_lte]`, `[:boost_absorb]`). | - |
-| `Fizzleworth-attack-arena.lic` | One attack pass for the Ebon Gate Arena of the Abyss, run by `fizzabyss` (not a bigshot command): Pain / Disintegrate / Mana Disruption by live mana, topping up mana from the demon, then Symbol of Mana, then sacrifice. | - |
+| `Fizzleworth-attack-arena.lic` | One attack pass for the Ebon Gate Arena of the Abyss, run by `fizzabyss` (not a bigshot command): Pain / Disintegrate / Mana Disruption by live mana, topping up mana with Symbol of Mana, then sacrifice. | - |
 | `orb_check.lic` | Finds orb (pure) gems by casting Phase (704) at each gem, handles gem jars, moves orbs to another container. See [Gems](#gems). | - |
 
-The Sorcerer toolkit (`reanim`, `fizzsac`, `sac4mana`, `mdemon_refresh`, `demonmana`, `demonsilver`, `summond`, `mdemon_stats`) is
+The Sorcerer toolkit (`reanim`, `fizzsac`, `sac4mana`, `mdemon_refresh`, `summond`, `mdemon_stats`) is
 class-specific rather than character-specific, so it is listed under [Hunting](#hunting) and [Magic](#magic).
 
 ### Fizzlestiks (Bard)
@@ -264,11 +264,8 @@ It picks the instrument in this order: the command line, then `;vars set instrum
 | `total_recall.lic` | RECALLs every worn and held item and tables the spells and enhancives found. | - |
 | `charge_me_up_scotty.lic` | Wizard (Picko): recharges spent wands and magic items with Charge Item (517); takes wands from bigshot's dead-wand container and returns them to the fresh-wand container. | config |
 | `summond.lic` | Sorcerer: summons a Minor Summoning (725) demon of the valence or archetype you ask for, at the nearest summoning chamber, re-rolling wrong archetypes. | - |
-| `mdemon_refresh.lic` | Sorcerer: keeps the Minor Summoning demon refreshed by rubbing a vakra runestone when the duration drops below a buffer. It only rubs somewhere safe (nothing alive in the room, and it is the bigshot resting room, a sanctuary, supernode or town room, or a Reim vortex room); elsewhere it waits and warns before the spell runs out. With no stone left it fuses one only while you sit in town, pausing bigshot. Doesn't call a wandering demon back while you stand in the locker vaults, the pawnshops, the Mist Harbor Firefly Villa merchant lounge or the Wayside Inn dining room (the `quiet_rooms` list). While a called-back demon is on its way it prints progress lines (seconds and orders so far against a normal trip, "is slow" after a minute) and "is back after N s" when it shows up, since the game gives no ETA. Rooms where the demon runs past a minute (or you leave with it still missing) are kept in `data/<game>/<Char>/mdemon_rooms.yaml`, with ok/slow/never counts and the longest wait. Every trip is also kept with the demon that made it in `mdemon_trips.yaml` (seconds, orders, outcome, room, time in quiet rooms); the real demon behind an illusion is read from the summon and illusion lines. | companion |
+| `mdemon_refresh.lic` | Sorcerer: keeps the Minor Summoning demon refreshed by rubbing a vakra runestone when the duration drops below a buffer. It only rubs somewhere safe (nothing alive in the room, and it is the bigshot resting room, a sanctuary, supernode or town room, or a Reim vortex room); elsewhere it waits and warns before the spell runs out. With no stone left it fuses one only while you sit in town, pausing bigshot. Doesn't call a wandering demon back while you stand in the locker vaults, the pawnshops, the Mist Harbor Firefly Villa merchant lounge or the Wayside Inn dining room (the `quiet_rooms` list). While a called-back demon is on its way it prints progress lines (seconds and orders so far against a normal trip, "is slow" after a minute) and "is back after N s" when it shows up, since the game gives no ETA. Rooms where the demon runs past a minute (or you leave with it still missing) are kept in `data/<game>/<Char>/mdemon_rooms.yaml`, with ok/slow/never counts and the longest wait. Every trip is also kept with the demon that made it in `mdemon_trips.yaml` (seconds, orders, outcome, room, time in quiet rooms); the real demon behind an illusion is read from the summon and illusion lines. A trip still going after a minute gets one reset per trip (`tell mdem stop`, `follow`, `town on`, then the usual return; marked `reset: true` in the trip record). | companion |
 | `mdemon_stats.lic` | Sorcerer: how slow your minor demons are, from the trips `mdemon_refresh` records. `;mdemon_stats` gives one line per demon and per archetype (trips, how many came, typical and worst time, trips over a minute, no-shows, total time waited); `;mdemon_stats trips` lists each one. Trips with a minute or more in a quiet room are left out of the totals. | - |
-| `demonmana.lic` | Sorcerer: `send` fills the demon's mana store (done while resting), `get` takes it back mid-hunt. Never uses a verlok (disguised or not), and skips any demon that holds under 20 mana; `;vars set demonmana=off` switches it off. | - |
-| `demonsilver.lic` | Sorcerer: fork of Dalazashel's `silverDemon`. `;demonsilver [amount]` gives the minor demon silver to carry (it takes what fits and says when it's full), `;demonsilver get [amount]` takes it back. `Fizzleworth-prerest` runs `get` before the bank, and `summond` runs it before sending a demon away. v0.4. Arashan (and their spider illusions) can't hold silver: it skips them without waiting. | called from the rest chain |
-| `demonsilver_watch.lic` | Out hunting, gives the demon the silver from each corpse you loot (`;demonsilver give N` once eloot is done), only while bigshot runs; `;vars set demonsilver=off` stops it. Started by `Fizzleworth-prep`. Separate from `demonsilver` because Lich won't start a script that's already running, so a running watcher would block `;demonsilver get`. | companion |
 | `fizzport.lic` | Sorcerer: Planar Shift (740) to a pattern in your rune books by name (`;fizzport icemule`). Searches the books in your shiftsack by label, picks chalk by realm colour. v0.2. | - |
 | `sanctify_runestaff.lic` | Cleric (Salvi): temporary Sanctify (330) on the runestaff, cast during a rest. Does nothing if LOOK already shows the flickering aura, if 330 isn't known, or if mana is short of the real cost. Run from `Salvi-prerest`. | - |
 | `reservecheck.lic` | Wizard (Picko): reads the scrolls in the combat reserve slots and records which spells are still on them in `$reserve_spells`, so `Picko-attack-fire` only invokes spells that are still there. Run from `Picko-prerest`. | - |
@@ -354,7 +351,6 @@ they act, or set bigshot's rest flag.
 | `Fizzleworth-webward` | Pauses bigshot/go2 to clear a web hazard. |
 | `Fizzleworth-witchguard` | Sets bigshot's `$bigshot_flee` while a Rift hazard is in the room, so it flees through its normal path. |
 | `eloot_guard` | Pauses bigshot while it puts a stuck item away out hunting, and unpauses eloot. |
-| `demonsilver_watch` | Doesn't pause bigshot: after eloot loots a corpse it gives the coins to the minor demon (one GIVE, no roundtime). |
 | `wander_safe` | Not a companion, but what `fizzsac` and `sac4mana` call: kills a hung `ewander` after 60 s so bigshot isn't left waiting behind it. |
 | `sac4mana`, `mdemon_refresh` | Pause bigshot while they refill mana or refresh the demon. |
 | `playsongs` | Optional (`playsongs_pause_for_bigshot`): pauses only while bigshot is hunting (reads bigshot's `$bigshot_status`). |
@@ -381,7 +377,6 @@ A profile's `resting_commands` runs a `-prerest` script (the Fizzlestiks profile
 |---|---|
 | `unlost` | First line: if Lich can't tell which room you're in, walk exits until it does; stops bigshot if it can't. |
 | `bounty_chooser deliver` | Salvi only: hand in a rescued child before the shopping walk. |
-| `demonsilver get` | Fizzleworth only: take back the silver the demon carried through the hunt, before it's spent or banked. |
 | `go4heal` | If you're hurt and the empath at her Thrak Inn table (`healtable`) can help, get healed there first (all but Felixopedes and Hylotic). |
 | `eherbs` / `ecure` | Heal (outside script; Felixopedes uses `ecure`). |
 | `clumpbreak` | Fizzleworth only: open Reim excrement clumps and take the coins before `eloot` can break them. |
@@ -416,7 +411,6 @@ tracks `using_bigshot` only so the two don't fight over targets).
 | `lifeguard_climb_cap` | `Fizzleworth-lifeguard`: damaging landslide-climb falls in 10 minutes before it pauses go2 (default 4, 0 = off). |
 | `prep_max_encumbrance` | `Fizzleworth-prep`: encumbrance % at which the hunt is held after prep (default 45, 0 = off). |
 | `child_rescue` | `;vars set child_rescue=off` disables `child_watch` (default on). |
-| `demonsilver` | `;vars set demonsilver=off` stops `demonsilver_watch` giving looted silver to the demon (default on); `;demonsilver get` still works. |
 | `wander_safe_limit` | `wander_safe`: seconds before a running `ewander` is killed (default 60). |
 | `data/GSIV/<Char>/bounty_chooser.yaml` | `bounty_chooser`: allowed creatures, areas, gem towns when run without arguments. |
 
@@ -427,8 +421,7 @@ tracks `using_bigshot` only so the two don't fight over targets).
 | `$condemn_charges`, `$condemn_progress`, `$condemn_max`, `$condemn_every` | Set by `condemn_charges`; read by `Salvi-attack` and `Salvi-attack-web`. |
 | `$reserve_spells` | Set by `reservecheck`; read by `Picko-attack-fire`. `nil` means unknown, so it tries everything. |
 | `$bigshot_flee`, `$bigshot_should_rest` | Bigshot's own flags. `Fizzleworth-witchguard` sets the first; the Wizard and Cleric attack scripts, `Fizzleworth-lifeguard` and `child_watch` set the second. |
-| `$reanim_animate_live`, `$ult_reanim_done`, `$demonmana_taken` | Shared by `reanim`, `Fizzleworth-attack-ultima`, `Fizzleworth-prep` and `sac4mana`. |
-| `$demonsilver_held`, `$demonsilver_pending`, `$demonsilver_last` | `demonsilver` and `demonsilver_watch`: what this session knows the demon holds (by demon id, and whether it's full), loot not yet given, and the result of the last give. |
+| `$reanim_animate_live`, `$ult_reanim_done` | Shared by `reanim`, `Fizzleworth-attack-ultima`, `Fizzleworth-prep` and `sac4mana`. |
 
 **Scripts from outside this repo** that these depend on: `bigshot`, `eloot`, `eherbs`, `ewaggle`, `go2`, `qverb`,
 `foreach`, `ewander`, `echild` (for `bounty_chooser`), `animate_refresher` (for `fizzanim`), `dreavening` (for
@@ -473,8 +466,7 @@ on a fresh character.
 
 | Script | What's missing |
 |---|---|
-| `reanim`, `sac4mana` | Hard-coded to Fizzleworth's setup: `sac4mana` checks the `Fizzleworth-attack-*` script names, and both share globals (`$reanim_animate_live`, `$ult_reanim_done`, `$demonmana_taken`) with the `Fizzleworth-*` scripts. Decouple before sharing. |
-| `demonmana` | No metadata header, and it shares the `$demonmana_*` globals above. |
+| `reanim`, `sac4mana` | Hard-coded to Fizzleworth's setup: `sac4mana` checks the `Fizzleworth-attack-*` script names, and both share globals (`$reanim_animate_live`, `$ult_reanim_done`) with the `Fizzleworth-*` scripts. Decouple before sharing. |
 | `wander_safe`, `eloot_guard`, `diskwait`, `unburden`, `sell-ingot`, `incarceration` | Generic, but no metadata header. `eloot_guard`, `diskwait` and `unburden` work around eloot 2.14.1 behaviour, so check whether eloot itself has fixed it first. |
 | `condemn_charges`, `reservecheck`, `sanctify_runestaff`, `fizzanim`, `dreavening_weapon` | No metadata header. The first three exist to feed one character's scripts (Salvi, Picko), and `fizzanim` assumes the Sorcerer animate setup. |
 | `orb_jars` | Full header (v0.1), but uses a fixed jar list and assumes Fizzleworth's locker layout (deep chest and trunk). |

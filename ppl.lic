@@ -15,8 +15,8 @@
 # line or an end roll of 101 or more; it keeps casting until one of those shows (6 tries).
 # Limb Disruption's text, from the wiki: "The <creature>'s right arm explodes!" (arm/hand
 # sides are counted; legs and eyes aren't what drops a weapon). Every cast is gated on live
-# mana (Pain 11, Phase 4, Limb Disruption 8, Mana Disruption 2); short of it, the demon's stored mana
-# (;demonmana get, once) and Symbol of Mana are tried and then it stops with a message.
+# mana (Pain 11, Phase 4, Limb Disruption 8, Mana Disruption 2); short of it, Symbol of Mana is tried
+# and then it stops with a message.
 # Works on your current target, else the first living creature that isn't your demon/animate.
 #
 # Everything lives in the module: top-level defs/constants are shared by every Lich script.
@@ -73,10 +73,6 @@ module PPL
   end
 
   def self.top_up(need)
-    unless @asked_demon
-      @asked_demon = true
-      Script.run("demonmana", "get") if Script.exists?("demonmana")
-    end
     return if checkmana >= need
     symbol_of_mana
   end

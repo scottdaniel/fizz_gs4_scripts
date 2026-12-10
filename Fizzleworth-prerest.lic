@@ -27,10 +27,6 @@ Script.start("Fizzleworth-anim-cleanup") unless Script.running?("Fizzleworth-ani
 # No-op when no animate is up (base hunts, or already cleaned up).
 Script.run("reanim", "die")
 
-# The silver the demon carried through the hunt (demonsilver_watch) comes back before eherbs and
-# the eloot sell spend and bank it. Waits up to three minutes for a demon that's lagging behind.
-Script.run("demonsilver", "get")
-
 # Hurt, resting in the Landing, and Hylotic is at her Thrak Inn table (healtable.lic)? Get
 # healed there first, so eherbs below only pays for what she can't fix. go4heal does
 # nothing (one line saying why) when she is not there, can't help, or the table is far.

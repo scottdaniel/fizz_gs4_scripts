@@ -44,7 +44,7 @@
 #   ;vars set reim_pain_reserve=N    mana kept back for ultima's finish (default 25)
 # A burst costs about 70 mana (the Curse, four Pains, four Disruptions), and ultima only tops the pool off
 # below 45, so when a rare shows up and mana is under that plus the reserve this refills first, the way
-# ultima does: the demon's stored mana (once per hunt, the same $demonmana_taken latch), `sacrifice mana`
+# ultima does: `sacrifice mana`
 # (1 shadow essence, if off cooldown), then Symbol of Mana. `;Fizzleworth-attack-reim refill` runs just that
 # refill and exits (;fizzreim uses it before it decides it is out of mana).
 #
@@ -158,12 +158,6 @@ module FizzReimAttack
   end
 
   def self.refill_mana
-    unless $demonmana_taken
-      $demonmana_taken = true
-      before = checkmana
-      Script.run("demonmana", "get") if Script.exists?("demonmana")
-      return true if checkmana > before
-    end
     return true if boost_mana
     essence  = (Resources.shadow_essence.to_i rescue 0)
     cooldown = (Effects::Cooldowns.to_h.keys.any? { |k| k.to_s =~ /sacrifice\s*\(\s*mana\s*\)/i } rescue false)
