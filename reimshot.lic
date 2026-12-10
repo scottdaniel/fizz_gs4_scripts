@@ -4,8 +4,12 @@
         game: gemstone
         tags: reim, bigshot, hunting, afk
     requires: Lich > 5.14.2, bigshot, go2, symbolz, and the character's own <Name>-prep, <Name>-prerest and <Name>-attack-reim
-     version: 0.3
+     version: 0.4
         note: Written with assistance from Claude (Anthropic).
+
+  0.4 (12/10, Scott): `tutelage` on any run (`;reimshot once tutelage`, `;reimshot check tutelage`) keeps an orb
+  charge for while EXP shows Fash'lo'nae's Tutelage; without it, only the free entry starts a quest (a running
+  quest is hunted out either way). `;fizzcycle reim orb` passes it, so the charges stop when the 5x does.
 
   0.3 (12/09): `;reimshot once` is ONE trip for ;fizzcycle reim to call between guild visits: rest, prep,
   board, climb in, one bigshot hunt, home, then it ends quietly (no AFK logout, no profile left behind).
@@ -109,6 +113,7 @@
   Usage:  ;reimshot            one quest
           ;reimshot repeat     quest after quest while the Tutelage lasts
           ;reimshot noorb      never spend an orb charge
+          ;reimshot tutelage   spend an orb charge only while the Tutelage shows in EXP (the free entry always)
           ;reimshot notask     leave the bounty board and your task alone
           ;reimshot nochest    never search a chest
           ;reimshot status     quest time, premium entry and task; change nothing
@@ -215,6 +220,15 @@ module ReimShot
 
   def self.once?;  arg?("once");  end
   def self.check?; arg?("check"); end
+
+  # Why no orb charge may be spent for a new quest (a phrase), or nil: you said noorb, or you said
+  # `tutelage` and EXP doesn't show it (asked only now, when a charge is the next thing). The free
+  # daily entry never needs either.
+  def self.orb_refused
+    return "you said noorb" if arg?("noorb")
+    return "the Tutelage isn't on" if arg?("tutelage") && !tutelage?
+    nil
+  end
 
   # The rule deadexit and ;afk use: unset counts as away.
   def self.afk?
@@ -644,8 +658,8 @@ module ReimShot
   end
 
   def self.orb_entry
-    if arg?("noorb")
-      say "the free daily entry is used up and you said 'noorb': not spending a charge."
+    if (why = orb_refused)
+      say "the free daily entry is used up and #{why}: not spending a charge."
       return false
     end
     since = @quest_started_at && ((Time.now - @quest_started_at) / 60).floor
@@ -807,6 +821,8 @@ module ReimShot
       $reimshot_retry = quest_gap_minutes - since
       return "a quest was started only #{since} minutes ago: not spending another charge"
     end
+    # a charge is next: only with the Tutelage on, if you said so ($reimshot_retry stays the free entry's wait)
+    return "no quest is running and the free daily entry is used (#{info[:premium_wait]}), and the Tutelage isn't on: no orb charge without it" if arg?("tutelage") && !tutelage?
     $reimshot_retry = nil
     nil
   end
@@ -907,8 +923,8 @@ module ReimShot
 
     return end_quest("only #{left} minutes of quest left") if left && left < start_minutes
     new_quest = left.nil?
-    if new_quest && premium_state(info) == :cooldown && arg?("noorb")
-      return finish("no quest running, the free daily entry is used and you said 'noorb'")
+    if new_quest && premium_state(info) == :cooldown && (why = orb_refused)
+      return finish("no quest running, the free daily entry is used and #{why}")
     end
     return finish(no_tutelage) if new_quest && repeat? && !tutelage?
     @entered ||= !new_quest

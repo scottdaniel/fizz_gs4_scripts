@@ -4,8 +4,12 @@
         game: gemstone
         tags: alchemy, guild, bigshot, hunting, afk
     requires: Lich > 5.14.2, bigshot, fizzarts, go2 (and fizzfuse, if mdemon_refresh runs)
-     version: 0.5
+     version: 0.6
         note: Written with assistance from Claude (Anthropic).
+
+  0.6 (12/10, Scott): `reim orb` spends a charge only while Fash'lo'nae's Tutelage shows in EXP (it passes
+  `tutelage` to reimshot 0.4). When the 5x ends the free entry still starts quests, and a running quest is
+  hunted out; the charges stop.
 
   0.5 (12/09, Scott): `;fizzcycle reim` hunts the Village of Reim in the hunting half (see REIM below),
   and `until 20:30` stops it in time for something else.
@@ -52,13 +56,14 @@
   Reim is what's being hunted, and the reimshot profile's own rest-till numbers (50% mind, full mana).
     * The two-hour quest clock runs the whole time, guild visits included: a hunt only goes in while a quest
       is running with 8 minutes or more left, or a new one can start. A new quest takes the free daily entry;
-      an ORB CHARGE (real money) only if you start it with `orb` (`;fizzcycle reim orb`), and then not when
-      the free entry is due back within 45 minutes (it waits for it) or the `until` time is under an hour away.
+      an ORB CHARGE (real money) only if you start it with `orb` (`;fizzcycle reim orb`), and then only while
+      Fash'lo'nae's Tutelage shows in EXP, and not when the free entry is due back within 45 minutes (it waits
+      for it) or the `until` time is under an hour away.
     * When Reim can't be hunted (the quest is over and the free entry used, under 8 minutes left, or REIM
       INFO doesn't answer) the hunting half is the LOADED BIGSHOT PROFILE, as without `reim`, with its own
       resting room; Reim is asked about again every 15 minutes (every 10 while it's on), or a minute after
       reimshot says the free entry or the quest end is due, if that is sooner.
-    * Needs reimshot 0.3 and its prep, prerest and attack scripts. Don't run ;reimshot or ;fizzreim yourself.
+    * Needs reimshot 0.4 and its prep, prerest and attack scripts. Don't run ;reimshot or ;fizzreim yourself.
 
   UNTIL (`;fizzcycle until 20:30`, or `8:30pm`; with or without `reim`, 0.5). From 6 minutes before that time
   nothing new starts: a running fizzarts stops at its next turn-in, a running hunt is sent home when it is
@@ -66,7 +71,7 @@
 
   Usage:  ;fizzcycle
           ;fizzcycle reim
-          ;fizzcycle reim orb          (an orb charge for a new quest when the free entry is used)
+          ;fizzcycle reim orb          (an orb charge for a new quest when the free entry is used, Tutelage on only)
           ;fizzcycle reim until 20:30
   Stop:   ;kill fizzcycle   (a fizzarts or bigshot already running carries on by itself)
 =end
@@ -124,6 +129,8 @@ module FizzCycle
   # `orb` is off again when the `until` time is less than this away: a charge buys a two-hour quest
   def self.orb_min_run_seconds; 60 * 60; end
 
+  # reimshot's orb argument: `orb` carries `tutelage`, so reimshot looks at EXP itself when a charge is the
+  # next thing and spends none without the 5x.
   def self.orb_arg
     return " noorb" unless @orb
     if @stop_at && @stop_at - Time.now < orb_min_run_seconds
@@ -133,7 +140,7 @@ module FizzCycle
       end
       return " noorb"
     end
-    ""
+    " tutelage"
   end
 
   def self.set_kind(kind, until_time, why = nil)
@@ -509,7 +516,7 @@ module FizzCycle
     problem = start_problem
     return say(problem) if problem
 
-    hunts = @reim ? "Reim hunts (;reimshot once#{@orb ? ', an orb charge for a new quest when the free entry is used' : ', free entry only'}; the loaded bigshot profile, #{setting('profile_current')}, resting in room #{resting_room}, when Reim can't be hunted)" : ";bigshot single (profile #{setting('profile_current')}, resting room #{resting_room})"
+    hunts = @reim ? "Reim hunts (;reimshot once#{@orb ? ", an orb charge for a new quest when the free entry is used and the Tutelage shows" : ', free entry only'}; the loaded bigshot profile, #{setting('profile_current')}, resting in room #{resting_room}, when Reim can't be hunted)" : ";bigshot single (profile #{setting('profile_current')}, resting room #{resting_room})"
     say "alternating ;fizzarts with #{hunts}. ;kill fizzcycle to stop."
     say "stopping at #{stop_clock}#{@stop_at.day == Time.now.day ? '' : ' tomorrow'}: nothing new starts from #{(@stop_at - stop_lead_seconds).strftime('%H:%M')}." if @stop_at
     if Script.running?("go4invoker") && !$go4invoker_next_visit
