@@ -31,7 +31,8 @@ Script.run("stow_the_shiny", "sell")  # eloot sell under the appraisal recorder;
 Script.run("unburden")  # a box eloot left in hand -> sell again
 
 # Bounties for her gy_undead_easy profile (12/08): lesser ghoul / skeleton / phantom /
-# greater ghoul culls in the Graveyard, heirloom and rescue-child tasks whose attacker is one
+# greater ghoul culls in the Graveyard -- and lesser mummy since 12/09, for her lesser_mummy
+# profile -- heirloom and rescue-child tasks whose attacker is one
 # of them there, and gem orders from Wehnimer's Landing only. The lists are in
 # data/GSIV/Hylotic/bounty_chooser.yaml. Before the banking below, so turn-in silver is banked.
 Script.run("bounty_chooser")
