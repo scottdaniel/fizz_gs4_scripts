@@ -210,6 +210,7 @@ module ReimShot
   def self.result(what, why = nil)
     $reimshot_result = what
     $reimshot_why = why
+    $reimshot_retry = nil if what.nil?
   end
 
   def self.once?;  arg?("once");  end
@@ -786,16 +787,27 @@ module ReimShot
   end
 
   # Why a trip can't start now (a sentence), or nil. info = REIM INFO.
+  # When it answers "not now", $reimshot_retry is how many minutes until that could change (the quest
+  # ending, the free entry coming back), so fizzcycle asks again then and not a fixed 15 minutes later.
   def self.unavailable(info)
+    $reimshot_retry = nil
     left = minutes_left(info)
-    return "only #{left} minutes of quest left" if left && left < start_minutes
+    if left && left < start_minutes
+      $reimshot_retry = left
+      return "only #{left} minutes of quest left"
+    end
     return nil if left
     return nil unless premium_state(info) == :cooldown
+    $reimshot_retry = wait_minutes(info[:premium_wait])
     return "no quest is running and the free daily entry is used (#{info[:premium_wait]}), and you said noorb" if arg?("noorb")
     soon = wait_minutes(info[:premium_wait])
     return "the free entry is back in #{soon} minutes: waiting for it rather than spending a charge" if soon && soon <= free_wait_minutes
     since = @quest_started_at && ((Time.now - @quest_started_at) / 60).floor
-    return "a quest was started only #{since} minutes ago: not spending another charge" if since && since < quest_gap_minutes
+    if since && since < quest_gap_minutes
+      $reimshot_retry = quest_gap_minutes - since
+      return "a quest was started only #{since} minutes ago: not spending another charge"
+    end
+    $reimshot_retry = nil
     nil
   end
 

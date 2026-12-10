@@ -56,7 +56,8 @@
       the free entry is due back within 45 minutes (it waits for it) or the `until` time is under an hour away.
     * When Reim can't be hunted (the quest is over and the free entry used, under 8 minutes left, or REIM
       INFO doesn't answer) the hunting half is the LOADED BIGSHOT PROFILE, as without `reim`, with its own
-      resting room; Reim is asked about again every 15 minutes (every 10 while it's on).
+      resting room; Reim is asked about again every 15 minutes (every 10 while it's on), or a minute after
+      reimshot says the free entry or the quest end is due, if that is sooner.
     * Needs reimshot 0.3 and its prep, prerest and attack scripts. Don't run ;reimshot or ;fizzreim yourself.
 
   UNTIL (`;fizzcycle until 20:30`, or `8:30pm`; with or without `reim`, 0.5). From 6 minutes before that time
@@ -82,6 +83,14 @@ module FizzCycle
   def self.refresh_wait_seconds; 90; end
   def self.reim_check_seconds;   10 * 60; end # Reim is asked about this often while it's what we hunt
   def self.reim_backoff_seconds; 15 * 60; end # and this often after "can't hunt it now"
+
+  # ...or sooner when reimshot says when that could change ($reimshot_retry minutes: the quest
+  # ending, the free entry coming back): a minute after, never more than the usual backoff.
+  def self.reim_backoff
+    mins = $reimshot_retry
+    return reim_backoff_seconds unless mins.is_a?(Integer) && mins >= 0
+    [(mins + 1) * 60, reim_backoff_seconds].min
+  end
   def self.stop_lead_seconds;    6 * 60; end  # `until`: nothing new starts this close to the time
 
   def self.say(msg)
@@ -147,13 +156,14 @@ module FizzCycle
     return @kind if @kind && Time.now < @kind_until
     $reimshot_result = nil
     $reimshot_why = nil
+    $reimshot_retry = nil
     Script.run("reimshot", "check#{orb_arg}")
     case $reimshot_result
     when :ready
       @reim_rest = $reimshot_rest
       set_kind(:reim, Time.now + reim_check_seconds)
     when :none
-      set_kind(:bigshot, Time.now + reim_backoff_seconds, $reimshot_why)
+      set_kind(:bigshot, Time.now + reim_backoff, $reimshot_why)
     else
       set_kind(:bigshot, Time.now + 5 * 60, "REIM INFO didn't answer")
     end
@@ -393,7 +403,7 @@ module FizzCycle
     when :hunted
       finish_hunt
     when :none
-      set_kind(:bigshot, Time.now + reim_backoff_seconds, $reimshot_why)
+      set_kind(:bigshot, Time.now + reim_backoff, $reimshot_why)
     else
       stop("reimshot ended without finishing#{$reimshot_why ? " (#{$reimshot_why.to_s.sub(/\.\z/, '')})" : ': it was stopped or crashed, see the log'}.")
     end
