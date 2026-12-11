@@ -4,8 +4,11 @@
         game: gemstone
         tags: alchemy, guild, bigshot, hunting, afk
     requires: Lich > 5.14.2, bigshot, fizzarts, go2 (and fizzfuse, if mdemon_refresh runs)
-     version: 0.7
+     version: 0.8
         note: Written with assistance from Claude (Anthropic).
+
+  0.8 (12/10, Scott): when ;fizzarts reports everything it trains is mastered ($fizzarts_mastered, Illusions
+  at rank 63), guild work stops for good: the hunts and rests carry on without the guild trips.
 
   0.7 (12/10, Scott): every wait in the resting room runs `<Name>-rest` first, once per stay, if there is one
   (Fizzleworth-rest: the logic-boosting runestaff in hand, `ready 2weap`). Guild work stows it, and nothing
@@ -306,6 +309,7 @@ module FizzCycle
     $fizzarts_wait_until = nil
     $fizzarts_turned_in = false
     $fizzarts_wrap_up = false
+    $fizzarts_mastered = false
     say "guild work: starting ;fizzarts."
     @homed = false
     started = Time.now
@@ -320,7 +324,11 @@ module FizzCycle
       say "#{why}: fizzarts will stop at its next turn-in."
     end
 
-    if $fizzarts_wait_until
+    if $fizzarts_mastered
+      # Everything fizzarts trains is mastered (Illusions at 63, 12/10): nothing left to fetch at the guild.
+      @craft_failures = max_craft_failures
+      say "fizzarts says everything you train is mastered: no more guild work, only hunting from here."
+    elsif $fizzarts_wait_until
       @craft_failures = 0
       @next_craft = $fizzarts_wait_until
       say "the guild wants #{((@next_craft - Time.now) / 60.0).ceil} minutes."

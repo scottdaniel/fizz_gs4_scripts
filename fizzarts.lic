@@ -61,6 +61,10 @@
         back in N minutes" wait, it exits and sets $fizzarts_wait_until. Once $fizzarts_wrap_up
         is set (or after "fizzarts finish") it exits at the next turn-in, setting
         $fizzarts_turned_in.
+      - Illusions at rank 63 (12/10): GLD's "You are a Master of Illusions." counts as rank 63 like the
+        three alchemy skills, and when every skill you train is mastered it says so, sets
+        $fizzarts_mastered and exits cleanly (an empty skill list used to crash on nil[0]). ;fizzcycle
+        reads the flag and stops visiting the guild.
 
     Alchemy script rewrite based on the original Tillman Alchemy script of DOOM!!!!!!1!!!11.
     Currently relies on the following scripts for full utilization:
@@ -7210,7 +7214,7 @@ module BlackArts
           else
             task[type][:rank] = 0
           end
-        elsif line =~ /^You are a Master of (General Alchemy|Alchemic Potions|Alchemic Trinkets)\.$/
+        elsif line =~ /^You are a Master of (General Alchemy|Alchemic Potions|Alchemic Trinkets|Illusions)\.$/
           type = fix_type[$1]
           task[type][:rank] = 63
         elsif line =~ /^The Training Administrator told you to (.*)\.$/
@@ -7364,6 +7368,7 @@ module BlackArts
 
       if lines.any?(/but you're a Master.*?already/)
         BlackArts.data.settings[:skill_types].reject! { |skill| skill == item }
+        Guild.finish_if_mastered([item])
         item = nil
       end
 
@@ -7393,6 +7398,19 @@ module BlackArts
       Guild.new_task(item)
     end
 
+    # `mastered` skills were just dropped from the list: if that leaves nothing to train (Teach and Learn
+    # are not skills), say so, set $fizzarts_mastered for ;fizzcycle and stop. 12/10: a Sorcerer who trains
+    # only Illusions reaches rank 63 -> the list went empty and `.min_by {}[0]` raised NoMethodError.
+    def self.finish_if_mastered(mastered)
+      return if mastered.to_a.empty?
+      return if BlackArts.data.settings[:skill_types].any? { |type| !["learn", "teach"].include?(type) }
+      $fizzarts_mastered = true
+      respond
+      Util.msg("yellow", " Everything you train is mastered (#{mastered.join(', ')}): no more guild work. Exiting...")
+      respond
+      exit
+    end
+
     def self.new_task(skill = nil)
       guild_status = Guild.gld
       Guild.checkin(guild_status) if guild_status['guild'][:checkin] <= 60
@@ -7402,9 +7420,9 @@ module BlackArts
         exit
       end
 
-      BlackArts.data.gld_skills.each do |type|
-        BlackArts.data.settings[:skill_types].reject! { |skill_to_check| skill_to_check == type } if guild_status[type][:rank] == 63
-      end
+      mastered = BlackArts.data.gld_skills.select { |type| guild_status[type][:rank] == 63 && BlackArts.data.settings[:skill_types].include?(type) }
+      BlackArts.data.settings[:skill_types].reject! { |skill_to_check| mastered.include?(skill_to_check) }
+      Guild.finish_if_mastered(mastered)
 
       # GLD doesn't list vouchers when you have none, so nil counts as zero.
       # Redeemed vouchers are spent automatically on every trade, so Guild Night only gates redeeming packs.
@@ -7422,7 +7440,7 @@ module BlackArts
         skill = BlackArts.data.settings[:skill_types]
                          .reject { |type| ["learn", "teach"].include?(type) }
                          .map { |type| [type, guild_status.dig(type, :rank).to_i] }
-                         .min_by { |_type, rank| rank }[0]
+                         .min_by { |_type, rank| rank }&.first
 
         if skill.nil?
           Util.msg("yellow", " No skills available for training. Please check UI")
