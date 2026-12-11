@@ -10,6 +10,10 @@ module BrayisPrerest
 Script.run("unlost")
 exit if $unlost_failed
 
+# A rescue child who followed him to the rest goes to the guard FIRST, before the shopping
+# walk below can lose her (bounty_chooser deliver; does nothing without a child in the room).
+Script.run("bounty_chooser", "deliver")
+
 # Hurt, resting in the Landing, and Hylotic is at her Thrak Inn table (healtable.lic)? Get
 # healed there first, so eherbs below only pays for what she can't fix. go4heal does
 # nothing (one line saying why) when she is not there, can't help, or the table is far.
@@ -19,7 +23,11 @@ Script.start("eloot_guard") unless Script.running?("eloot_guard")  # unpauses el
 Script.run("diskwait")  # eloot only finds the disk's boxes if the disk is here when the sell starts (10/28)
 Script.run("stow_the_shiny", "sell")  # eloot sell under the appraisal recorder; too-valuable refusals go to the locker when encumbered (stow_the_shiny.lic)
 Script.run("unburden")  # a box eloot left in hand -> sell again
-#Script.run("undead_bounty", "kill greater ghoul")
+# Bounties (12/11): turns in a finished task, then takes a ghoul master / tomb wight task in
+# the Graveyard, an heirloom or rescue child whose attacker is one of them there, or a
+# Wehnimer's Landing gem order. Lists: data/GSIV/Brayis/bounty_chooser.yaml. Before this,
+# nothing here ran bounties and a finished gem order sat for two days.
+Script.run("bounty_chooser")
 Script.run("buyitems")
 #Script.run("timequit")
 
