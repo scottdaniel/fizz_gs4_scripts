@@ -29,7 +29,7 @@
     - go4invoker.lic: takes bigshot to the invoker on Four Winds Isle for a spell-up
       about every 4 hours. A character with no FWI trinket set in go2 just gets a
       message and the script exits.
-    - resourcecap.lic (Picko and Salvi only): reads RESOURCE while bigshot hunts and, once the
+    - weeklycap.lic (Picko and Salvi only): reads RESOURCE while bigshot hunts and, once the
       weekly Essence / Devotion count is full (50,000), rests, logs out and posts to Discord.
     - go4dreavening.lic (free accounts only, for now): takes bigshot to Dreaven's table
       at the Wayside Inn when a Dreavening is announced, waits out the spell-up, comes back.
@@ -140,11 +140,11 @@ module Afk
   # go4dreavening: free accounts only while it's being tried out (12/08, Scott: "we'll test
   # this first only with our free 2 play characters"). To give it to everyone, drop the test.
   def self.afk_scripts
-    %w[go4invoker] + (free_account? ? %w[go4dreavening] : []) + (service_char? ? %w[resourcecap] : [])
+    %w[go4invoker] + (free_account? ? %w[go4dreavening] : []) + (service_char? ? %w[weeklycap] : [])
   end
 
   # Picko and Salvi hunt only to fill the weekly resource count (Essence / Devotion, 50,000), then
-  # quit for the week (12/09, Scott). resourcecap.lic does the watching.
+  # quit for the week (12/09, Scott). weeklycap.lic does the watching.
   def self.service_chars
     %w[Picko Salvi]
   end
@@ -209,7 +209,7 @@ module Afk
       detail = name == "go4invoker" && running && $go4invoker_status ? " -- #{$go4invoker_status}" : ""
       detail += " (only while bigshot runs)" if name == "go4invoker" && running && $go4invoker_bigshot_only
       detail = " -- #{$go4dreavening_status}" if name == "go4dreavening" && running && $go4dreavening_status
-      detail = " -- #{$resourcecap_status}" if name == "resourcecap" && running && $resourcecap_status
+      detail = " -- #{$weeklycap_status}" if name == "weeklycap" && running && $weeklycap_status
       detail += " (only while bigshot runs)" if name == "go4dreavening" && running && $go4dreavening_bigshot_only
       echo "  #{name}: #{running ? 'running' : 'not running'}#{detail}"
     end

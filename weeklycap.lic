@@ -1,5 +1,5 @@
 =begin
-  resourcecap.lic -- watches the weekly resource count (RESOURCE: Essence for a Wizard,
+  weeklycap.lic -- watches the weekly resource count (RESOURCE: Essence for a Wizard,
   Devotion for a Cleric...) while bigshot hunts, and logs out for the week once it is full.
 
   The service characters (Picko, Salvi) hunt only to fill the weekly 50,000 -- levelling up is
@@ -33,9 +33,9 @@
   Started by ;afk on (and by deadexit's ;afk resume after a login) on Picko and Salvi only --
   the list is service_chars in afk.lic. ;afk off stops it.
 
-  Usage:  ;resourcecap            watch (what ;afk on starts)
-          ;resourcecap status     read RESOURCE now and say where it stands, nothing else
-          ;resourcecap test       the cap-reached path once, as if the cap were full: says what
+  Usage:  ;weeklycap            watch (what ;afk on starts)
+          ;weeklycap status     read RESOURCE now and say where it stands, nothing else
+          ;weeklycap test       the cap-reached path once, as if the cap were full: says what
                                   it would do and sends the Discord line, but never rests,
                                   pauses or quits
 
@@ -43,7 +43,7 @@
   there mutes the quit line, `notice: false` the not-quitting one), so deadexit has to be running.
 
       author: Claude (Anthropic) for Scott
-        name: resourcecap
+        name: weeklycap
         game: gemstone
         tags: resource, essence, devotion, afk, discord
     requires: Lich > 5.4.0
@@ -54,7 +54,7 @@
       - new. Picko and Salvi quit for the week once the weekly cap is full.
 =end
 
-module ResourceCap
+module WeeklyCap
   CHECK_EVERY   = 300 # seconds between RESOURCE reads
   POLL_SECONDS  = 20
   MIN_ABSORBED  = 100 # exp that must have been absorbed this run before a FULL reading is believed
@@ -97,7 +97,7 @@ module ResourceCap
   # ---- helpers (the same reads go4invoker uses) -----------------------------------------
 
   def self.say(text)
-    respond "[resourcecap: #{text}]"
+    respond "[weeklycap: #{text}]"
   end
 
   def self.afk_now?
@@ -163,7 +163,7 @@ module ResourceCap
     cmds = bigshot_list(:RESTING_COMMANDS, "resting_commands") + bigshot_list(:HUNTING_PREP_COMMANDS, "hunting_prep_commands")
     named = cmds.filter_map { |c| c[/\Ascript\s+(\S+)/i, 1] }
     named += bigshot_list(:RESTING_SCRIPTS, "resting_scripts").filter_map { |s| s.split(/\s+/).first }
-    skip = %w[playsongs rested timequit go4invoker resourcecap]
+    skip = %w[playsongs rested timequit go4invoker weeklycap]
     (named + %w[go2]).uniq(&:downcase).reject { |n| skip.any? { |x| x.casecmp?(n) } }.select { |n| Script.running?(n) }
   end
 
@@ -221,11 +221,11 @@ module ResourceCap
   # ---- the watch ---------------------------------------------------------------------
 
   def self.status_line
-    $resourcecap_status
+    $weeklycap_status
   end
 
   def self.set_status(text)
-    $resourcecap_status = text
+    $weeklycap_status = text
   end
 
   def self.cap_reached(r)
@@ -398,14 +398,14 @@ module ResourceCap
     when "test"
       test_command
     else
-      say "Unknown option '#{arg}'. Use ;resourcecap, ;resourcecap status or ;resourcecap test."
+      say "Unknown option '#{arg}'. Use ;weeklycap, ;weeklycap status or ;weeklycap test."
     end
   end
 end
 
 before_dying do
-  ResourceCap.release
-  $resourcecap_status = nil
+  WeeklyCap.release
+  $weeklycap_status = nil
 end
 
-ResourceCap.run(Script.current.vars[1])
+WeeklyCap.run(Script.current.vars[1])
