@@ -19,23 +19,29 @@
 #      (Scott, 12/08: "one per pass"). Still low next pass -> another cure then.
 #   2. Still under bail_below percent (no mana left, or a hindrance): don't swing --
 #      ask bigshot to rest (reason "Low health"), the way the disarm check does.
-#   3. A death dirge (disarm_pattern) she hasn't finished with: CMAN DISARM it instead of
-#      swinging (see "Disarming dirges" below).
+#   3. A creature that may hold a weapon and that she hasn't finished with: CMAN DISARM it
+#      instead of swinging (see "Disarming first" below).
 #   4. stance offensive, one ATTACK.
 #
-# Disarming dirges (12/11, Scott: "since death dirges disarm, we are going to train in that
-# and try to disarm them first!"): Disarm Weapon (CMAN DISARM, 7 stamina, 2 s roundtime; she
+# Disarming first (12/11, Scott: "since death dirges disarm, we are going to train in that
+# and try to disarm them first!", then "she should also do disarm on anything holding a
+# weapon, not just death dirges"): Disarm Weapon (CMAN DISARM, 7 stamina, 2 s roundtime; she
 # had 1 rank on 12/11) knocks the creature's weapon to the ground and gives it 5-20 s of
-# roundtime (gswiki Disarm_Weapon). Each rank also defends her own sword against the dirges'
-# voice disarm, 15 points per rank. Dirges fight with a black scimitar or a closed fist
-# (Brayis's logs: 320 scimitar swings, 501 fists), so a dirge may have nothing to disarm.
-# Per dirge (by id, in $hylotic_disarm): up to disarm_tries attempts, and none after it's
+# roundtime (gswiki Disarm_Weapon). Each rank also defends her own weapon against the dirges'
+# voice disarm, 15 points per rank.
+# Which creatures: those whose attacks in Lich's creature data include a weapon
+# (WEAPON_ATTACK: death dirge "Black scimitar", hobgoblin "Claidhmore"/"Rapier"/..., revenant
+# "Broadsword", phantom "Dagger"), plus any creature the data doesn't know (one try tells).
+# Claws, bites, fists, stings and spells only -- greater spider, cobra, greater/lesser ghoul,
+# lesser mummy -- get no tries. A creature that can carry one may still fight bare-handed
+# (dirges: 320 scimitar swings, 501 fists in Brayis's logs).
+# Per creature (by id, in $hylotic_disarm): up to disarm_tries attempts, and none after it's
 # knocked one away or the game says it isn't holding a weapon. Only when CMan.available?
 # (known, 7 stamina, not overexerted). NOT YET SEEN LIVE: the reply patterns are the wiki's
 # ("Choosing your opening, you attempt to disarm ... and connect!" / "...'s blue runestaff is
 # knocked to the ground!") and bigshot's ("is not holding a weapon."). Each try echoes its
-# outcome, and a reply that matches none of them ends the tries on that dirge, so check the
-# log after her first dirges.
+# outcome, and a reply that matches none of them ends the tries on that creature, so check
+# the log after her first few.
 #
 # Why: on 12/08 at 00:33:32 two giant rats bit Healotic in the same second, 16 and 26
 # damage, and he died. bigshot's wounded check (70%) only runs between attacks, and
@@ -81,11 +87,6 @@ module HyloticAttack
     50
   end
 
-  # Creatures she tries CMAN DISARM on before swinging.
-  def self.disarm_pattern
-    /death dirge/i
-  end
-
   # Disarm attempts per creature before she just fights it.
   def self.disarm_tries
     2
@@ -103,6 +104,12 @@ module HyloticAttack
   DISARM_TRIED = /attempt to disarm/i unless defined?(DISARM_TRIED)
   DISARM_KNOCKED = /is knocked to the ground/i unless defined?(DISARM_KNOCKED)
   DISARM_UNARMED = /is not holding a weapon/i unless defined?(DISARM_UNARMED)
+  # A weapon among a creature's physical attacks in Lich's creature data (black scimitar,
+  # claidhmore, rapier, broadsword, dagger, morning star, crossbow...). Claws, bites, fists,
+  # stings, charges, spells and thrown rocks don't match.
+  WEAPON_ATTACK = /\b(?:sword|swords|scimitar|broadsword|longsword|greatsword|warsword|shortsword|claidhmore|flamberge|falchion|cutlass|katana|sabre|saber|tulwar|kaskara|espadon|bidenhander|estoc|rapier|gauche|dagger|knife|kris|dirk|machete|cleaver|blade|axe|handaxe|battle-axe|waraxe|greataxe|jeddart-axe|hatchet|mattock|pick|mace|morning star|spikestar|flail|ball and chain|cudgel|club|hammer|sledgehammer|maul|staff|quarterstaff|runestaff|scepter|cane|walking stick|spear|trident|lance|halberd|awl-pike|fork|pitchfork|harpoon|gaff|scythe|javelin|whip|bow|crossbow|longbow|dart|flyssa|dhara|goupillon|sprinkler|half moon|chain)\b/i unless defined?(WEAPON_ATTACK)
+  # ...but not spells ("Astral Spear (1408)", "Hammer of Kai") or a "dagger-sharp beak".
+  NOT_A_WEAPON = /\(\d+\)|hammer of kai|beak/i unless defined?(NOT_A_WEAPON)
 
   # --- target ---------------------------------------------------------------------------
 
@@ -176,7 +183,7 @@ module HyloticAttack
     $rest_reason = "Low health"
   end
 
-  # --- disarming dirges -----------------------------------------------------------------
+  # --- disarming first: anything that may hold a weapon ------------------------------------
 
   # Per-creature state, kept between passes: { "id" => { tries: n, done: bool } }.
   def self.disarm_record(foe)
@@ -185,10 +192,38 @@ module HyloticAttack
     $hylotic_disarm[foe.id.to_s] ||= { tries: 0, done: false }
   end
 
+  # Lich's creature record for foe, dropping leading adjectives until one matches
+  # ("grizzled hobgoblin" -> "hobgoblin"), as Fizzleworth-attack-ultima does.
+  def self.creature_template(foe)
+    words = foe.name.to_s.downcase.split
+    (0...words.size).each do |i|
+      t = Lich::Gemstone::CreatureTemplate[words[i..].join(" ")]
+      return t if t
+    end
+    nil
+  rescue StandardError
+    nil
+  end
+
+  # Whether foe may be holding a weapon: a weapon among its attacks in Lich's creature data,
+  # or no data on it at all (then one try settles it).
+  def self.may_hold_weapon?(foe)
+    t = creature_template(foe)
+    return true if t.nil?
+
+    attacks = Array(t.attack_attributes.physical_attacks).map { |a| a.is_a?(Hash) ? a[:name].to_s : a.to_s }
+    return true if attacks.empty?
+
+    attacks.any? { |name| name =~ WEAPON_ATTACK && name !~ NOT_A_WEAPON }
+  rescue StandardError
+    true
+  end
+
   def self.want_disarm?(foe)
-    return false unless foe.name.to_s =~ disarm_pattern
     rec = disarm_record(foe)
-    !rec[:done] && rec[:tries] < disarm_tries
+    return false if rec[:done] || rec[:tries] >= disarm_tries
+
+    may_hold_weapon?(foe)
   end
 
   # One CMAN DISARM at foe. @return [Boolean] true if it used this pass (no swing after it)
