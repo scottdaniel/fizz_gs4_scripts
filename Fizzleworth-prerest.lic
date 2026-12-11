@@ -7,6 +7,11 @@ module FizzleworthPrerest
 # kill task, and a task you already hold is left alone).
 reim = Script.current.vars[1].to_s.downcase == "reim"
 
+# mdemon_refresh has a runestone in its hands for a second or two now and then. eloot would save it as "your
+# left-hand item" and drag it back out of the kit when the sell ends (12/10: it ended up in the cloak): let
+# the rub finish first.
+60.times { break unless $mdemon_kit_busy; sleep 0.5 }
+
 # First, get off any unmapped room (go2 "current room not found"): see unlost.lic.
 # Stops here -- bigshot is stopped too -- if it can't walk out.
 Script.run("unlost")

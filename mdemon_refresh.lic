@@ -4,7 +4,7 @@
         game: gemstone
         tags: sorcerer, demon, minor summoning
     requires: Lich > 5.14.2
-     version: 0.13
+     version: 0.14
         note: Written with assistance from Claude (Anthropic).
 
   Keeps a Sorcerer's Minor Summoning (725) demon refreshed.
@@ -33,6 +33,13 @@
 
   Usage:  ;mdemon_refresh
   Stop:   ;kill mdemon_refresh
+
+  (0.14, Scott 12/10: the runestone ended up in the spidersilk cloak. At 21:50:04 eloot started the very second
+  this script had the stone in the left hand (rummage -> rub -> back in the kit takes a second or two), so eloot
+  saved the stone as "your left-hand item", and when the sell was over dragged it back OUT of the kit; buyitems
+  then stowed it into the cloak. So this script now treats the end-of-hunt chores as hands-off too (the
+  character's -prerest, stow_the_shiny, unburden, eloot), and sets $mdemon_kit_busy while the stone is out, which
+  Fizzleworth-prerest waits for before it starts anything.)
 
   (0.13, Scott 12/09: ;demonmana and ;demonsilver are archived -- an Aishan holds neither silver nor
   mana, and they were more trouble than they were worth -- so it no longer fills the demon with mana.)
@@ -131,7 +138,14 @@ module MdemonRefresh
   # :missing when there is none, :unknown when the game answered neither way, else :ok.
   # One at a time: this script and fizzcycle both come through here, and both use the hands.
   def self.with_vakra_runestone(&use)
-    (@kit_lock ||= Mutex.new).synchronize { take_vakra_runestone(&use) }
+    (@kit_lock ||= Mutex.new).synchronize do
+      $mdemon_kit_busy = true # Fizzleworth-prerest waits for this before it starts eloot (see 0.14)
+      begin
+        take_vakra_runestone(&use)
+      ensure
+        $mdemon_kit_busy = false
+      end
+    end
   end
 
   def self.take_vakra_runestone
@@ -630,7 +644,9 @@ module MdemonRefresh
   # Scripts that are using your hands and mana (see the header). scrolltender first: it is the one
   # to name while it runs fizzfuse on and off. A METHOD so an edit applies on the next start.
   def self.hands_off_scripts
-    %w[scrolltender fizzfuse]
+    # eloot saves what is in your hands when it starts and puts it back when it ends (0.14): a stone in the
+    # left hand at that moment is dragged out of the kit afterwards. The -prerest runs it and its helpers.
+    ["scrolltender", "fizzfuse", "#{Char.name}-prerest", "stow_the_shiny", "unburden", "eloot"]
   end
 
   # The one of those that's running, or nil. A paused script still counts.
