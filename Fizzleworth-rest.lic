@@ -1,5 +1,5 @@
 #Fizzleworth-rest.lic
-#gets ready for resting
+#gets ready for resting: the logic-boosting runestaff in hand (`ready 2weap`), the scepter in its sling.
 
 module FizzleworthRest
 
@@ -38,7 +38,10 @@ def self.tidy_staffs
   end
 end
 
-tidy_staffs
-fput "ready 2weap"
+# Already resting with it (;fizzcycle runs this once per stay at the inn, 12/10): nothing to do.
+unless hand_item(/runestaff/i) && !hand_item(/scepter/i)
+  tidy_staffs
+  fput "ready 2weap"
+end
 
 end #End of module

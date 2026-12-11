@@ -4,8 +4,12 @@
         game: gemstone
         tags: alchemy, guild, bigshot, hunting, afk
     requires: Lich > 5.14.2, bigshot, fizzarts, go2 (and fizzfuse, if mdemon_refresh runs)
-     version: 0.6
+     version: 0.7
         note: Written with assistance from Claude (Anthropic).
+
+  0.7 (12/10, Scott): every wait in the resting room runs `<Name>-rest` first, once per stay, if there is one
+  (Fizzleworth-rest: the logic-boosting runestaff in hand, `ready 2weap`). Guild work stows it, and nothing
+  took it out again for the wait that follows.
 
   0.6 (12/10, Scott): `reim orb` spends a charge only while Fash'lo'nae's Tutelage shows in EXP (it passes
   `tutelage` to reimshot 0.4). When the 5x ends the free entry still starts quests, and a running quest is
@@ -298,6 +302,7 @@ module FizzCycle
   end
 
   def self.craft
+    @rest_ready = false
     $fizzarts_wait_until = nil
     $fizzarts_turned_in = false
     $fizzarts_wrap_up = false
@@ -348,6 +353,16 @@ module FizzCycle
     @homed = true
   end
 
+  # Waiting at home: run <Name>-rest if there is one, once per stay (Fizzleworth-rest takes the logic-boosting
+  # runestaff out, `ready 2weap`, Scott 12/10). Guild work (fizzarts stows it) and hunts end the stay.
+  def self.rest_ready
+    return if @rest_ready
+    @rest_ready = true
+    name = "#{Char.name}-rest"
+    return unless Script.exists?(name)
+    Script.run(name)
+  end
+
   # You were brought home for a wait and have left since (nothing of ours moved you: @homed is
   # cleared before anything that does).
   def self.wandered_off?
@@ -376,6 +391,7 @@ module FizzCycle
   end
 
   def self.hunt
+    @rest_ready = false
     @hunt_since = nil # when it first got to hunting
     @hunt_called = false
     return reim_hunt if @kind == :reim
@@ -439,6 +455,7 @@ module FizzCycle
     end
     if invoker_due_within?(invoker_hold_seconds)
       go_home
+      rest_ready
       say_once(:invoker, "waiting in the resting room for go4invoker.")
       sleep 5
       return
@@ -447,6 +464,7 @@ module FizzCycle
     return stock_runestone if runestone_check_due?
     if refresh_pending?
       go_home
+      rest_ready
       say_once(:refresh, "waiting for mdemon_refresh to refresh the demon.")
       sleep 5
       return
@@ -462,6 +480,7 @@ module FizzCycle
       @hunt_next = true
     elsif waiting
       go_home
+      rest_ready
       say_once(waiting[0], "resting: waiting for #{waiting[1]}.")
       sleep 10
     else
@@ -509,6 +528,7 @@ module FizzCycle
     @hunt_since = nil
     @hunt_called = false
     @orb_late_said = false
+    @rest_ready = false
     @args = Script.current.vars[1..].to_a.join(" ").downcase
     @reim = @args =~ /\breim\b/ ? true : false
     @orb = @args =~ /\borb\b/ ? true : false
