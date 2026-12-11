@@ -278,6 +278,7 @@ It picks the instrument in this order: the command line, then `;vars set instrum
 | `fizzcycle.lic` | Alternates guild work with single bigshot hunts: `;fizzarts alternate` until the guild asks you to come back later (or its next turn-in after 45 minutes), then, from the resting room and once mind, mana and spirit are at the profile's rest-till settings, `;bigshot single`; back to the guild when its wait is over. Holds around `go4invoker` visits and stops (with a Discord notice) if you die, bigshot ends away from the resting room, or 3 runs never hunt. A wait takes you to the resting room once and runs `<Name>-rest` there if there is one (Fizzleworth's takes the logic-boosting runestaff out, `ready 2weap`); walk off and nothing moves you or starts until you are back. `;fizzcycle reim` hunts the Village of Reim in the hunting half (`;reimshot once` from the Thirsty Penguin, free daily entry only unless you add `orb`, which also spends an orb charge for a new quest, but only while `EXP` shows Fash'lo'nae's Tutelage) and falls back to the loaded bigshot profile whenever Reim can't be hunted (quest over, entry used), asking again every 15 minutes; `;fizzcycle ... until 20:30` (or `8:30pm`) starts nothing new from 6 minutes before, wraps up what is running and stops. `;kill fizzcycle` stops it. Once `fizzarts` reports everything it trains is mastered (Illusions rank 63 for a Sorcerer who trains only Illusions), the guild trips stop and it only hunts. | requires bigshot (and reimshot for `reim`) |
 | `fizzlesson.lic` | Sorcerer Guild Illusions teaching tasks, as the teacher, the student or both (two sorcerers can teach each other in turns): lectures with `ILLUSION TEACH`, repeats inside the roughly one-minute window. v0.2. | - |
 | `verlok_raven.lic` | Sorcerer: re-rolls the verlok's demon illusion until it comes up a raven (about 1 in 5), dispelling the others. Run separately from `fizzarts`, which strips it. v0.1. | - |
+| `aishan_dog.lic` | Sorcerer: re-rolls the aishan's demon illusion until it comes up a dog (about 1 in 5; `;aishan_dog wolf`, `coyote`, `fox`, `jackal`, several names, or `any` pick other canine disguises). Dispels the others between casts; refuses while `fizzarts` runs, since that strips the disguise. v0.1, stub-tested only. | - |
 
 ### Quest
 
@@ -461,6 +462,7 @@ on a fresh character.
 | `brayquest` | Full header but v0.1 and event-specific. |
 | `fizzlesson` | Full header, v0.2, but only useful to Sorcerer Guild members doing Illusions teaching tasks. |
 | `verlok_raven` | Full header, v0.1, niche (one disguise on one demon type). |
+| `aishan_dog` | Full header, v0.1, niche (one disguise on one demon type); not run live yet. |
 
 **Needs work first:**
 
