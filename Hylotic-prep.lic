@@ -3,7 +3,7 @@
 #Where the comments below tell Healotic's history, "he" is Healotic.
 #Empath version of Brayis-prep.lic (Hylotic, free account). Replaces the giant_rat
 #profile's "gird" hunting prep: clear hands, rub the small statue and the two crystals,
-#then gird. No healing here: eherbs in Hylotic-prerest does that.
+#then gird. No healing here: ecure and eherbs in Hylotic-prerest do that.
 #
 #GIRD readies whatever her READY LIST holds. Since 12/08 22:47: weapon = a fine ora bastard
 #sword (put in sheath), shield = a thick ora buckler (Healotic's were a dark purple steel mace
@@ -11,6 +11,9 @@
 #in your leather sheath." / "You sling a thick ora buckler off from over your shoulder.";
 #STORE ALL -> "You put a fine ora bastard sword in your leather sheath." / "You sling a thick
 #ora buckler over your shoulder."
+#Since 12/11: an orase-hafted vultite war hammer (same sheath) and a polished fireleaf shield
+#(same shoulder); GRIP ONE on the hammer just says "This is not a switchable one/two-handed
+#weapon." (12/11 09:40:25).
 
 module HyloticPrep
 
@@ -68,5 +71,10 @@ Script.start("eloot_guard") unless Script.running?("eloot_guard")
 # instead of hunting on with her in tow (two children died that way 11/07; see child_watch.lic;
 # ;vars set child_rescue=off to disable).
 Script.start("child_watch") unless Script.running?("child_watch")
+
+# Death dirges sing the weapon out of her hand and into the shadows, where GIRD can't find it
+# (12/11, her gy_undead profile). ecleanse (recover_disarmed on) searches for it first; this
+# watcher steps in if ecleanse doesn't get it back (see Hylotic-disarmguard.lic).
+Script.start("Hylotic-disarmguard") unless Script.running?("Hylotic-disarmguard")
 
 end #End of module

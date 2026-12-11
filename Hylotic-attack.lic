@@ -19,7 +19,23 @@
 #      (Scott, 12/08: "one per pass"). Still low next pass -> another cure then.
 #   2. Still under bail_below percent (no mana left, or a hindrance): don't swing --
 #      ask bigshot to rest (reason "Low health"), the way the disarm check does.
-#   3. stance offensive, one ATTACK.
+#   3. A death dirge (disarm_pattern) she hasn't finished with: CMAN DISARM it instead of
+#      swinging (see "Disarming dirges" below).
+#   4. stance offensive, one ATTACK.
+#
+# Disarming dirges (12/11, Scott: "since death dirges disarm, we are going to train in that
+# and try to disarm them first!"): Disarm Weapon (CMAN DISARM, 7 stamina, 2 s roundtime; she
+# had 1 rank on 12/11) knocks the creature's weapon to the ground and gives it 5-20 s of
+# roundtime (gswiki Disarm_Weapon). Each rank also defends her own sword against the dirges'
+# voice disarm, 15 points per rank. Dirges fight with a black scimitar or a closed fist
+# (Brayis's logs: 320 scimitar swings, 501 fists), so a dirge may have nothing to disarm.
+# Per dirge (by id, in $hylotic_disarm): up to disarm_tries attempts, and none after it's
+# knocked one away or the game says it isn't holding a weapon. Only when CMan.available?
+# (known, 7 stamina, not overexerted). NOT YET SEEN LIVE: the reply patterns are the wiki's
+# ("Choosing your opening, you attempt to disarm ... and connect!" / "...'s blue runestaff is
+# knocked to the ground!") and bigshot's ("is not holding a weapon."). Each try echoes its
+# outcome, and a reply that matches none of them ends the tries on that dirge, so check the
+# log after her first dirges.
 #
 # Why: on 12/08 at 00:33:32 two giant rats bit Healotic in the same second, 16 and 26
 # damage, and he died. bigshot's wounded check (70%) only runs between attacks, and
@@ -39,7 +55,10 @@
 #
 # Disarm: nothing in the RIGHT hand (the shield is in the left) means the mace is gone.
 # Tries GIRD once; if that fails too, asks bigshot to rest instead of punching -- Brayis
-# died doing that, and Healotic had no Brawling.
+# died doing that, and Healotic had no Brawling. Since 12/11 ecleanse (recover_disarmed) and
+# Hylotic-disarmguard.lic go after a weapon a dirge sang into the shadows (RECOVER ITEM):
+# while the guard runs this only refuses to fight, and with bigshot paused (one of them at
+# work) it doesn't even GIRD.
 #
 # Free account: she can't hunt carrying 5,000+ silver (every attack refused, no
 # roundtime). A persistent hook notes that refusal and the next pass asks bigshot to
@@ -62,12 +81,28 @@ module HyloticAttack
     50
   end
 
+  # Creatures she tries CMAN DISARM on before swinging.
+  def self.disarm_pattern
+    /death dirge/i
+  end
+
+  # Disarm attempts per creature before she just fights it.
+  def self.disarm_tries
+    2
+  end
+
   # --- patterns -------------------------------------------------------------------------
 
   WAIT_REFUSAL = /^\s*\.\.\.wait (\d+) sec|^Wait (\d+) sec/i unless defined?(WAIT_REFUSAL)
   # The end of one cure's reply: its roundtime, a hindrance, or a refusal.
   CURE_DONE = /Roundtime|\[Spell Hindrance|^\s*\.\.\.wait|^Wait \d+ sec|nothing to heal/i unless defined?(CURE_DONE)
   SILVER_CAP_MSG = /account is free, you cannot hunt while carrying/i unless defined?(SILVER_CAP_MSG)
+  # CMAN DISARM: the end of its reply, and what it says. The knocked line comes before the
+  # roundtime in the wiki's example, so it's in the collected text.
+  DISARM_DONE = /Roundtime|is not holding a weapon|haven't learned how to disarm|lying down|^\s*\.\.\.wait|^Wait \d+ sec|enough stamina|What were you referring to|Could not find/i unless defined?(DISARM_DONE)
+  DISARM_TRIED = /attempt to disarm/i unless defined?(DISARM_TRIED)
+  DISARM_KNOCKED = /is knocked to the ground/i unless defined?(DISARM_KNOCKED)
+  DISARM_UNARMED = /is not holding a weapon/i unless defined?(DISARM_UNARMED)
 
   # --- target ---------------------------------------------------------------------------
 
@@ -89,7 +124,7 @@ module HyloticAttack
 
   # Sends cmd and returns every line through its roundtime (or a refusal). clear first,
   # so lines left over from the last swing can't end this read early.
-  def self.collect(cmd, timeout = 4)
+  def self.collect(cmd, timeout = 4, done = CURE_DONE)
     lines = []
     clear
     put cmd
@@ -100,7 +135,7 @@ module HyloticAttack
         sleep 0.1
       else
         lines << line
-        break if line =~ CURE_DONE
+        break if line =~ done
       end
       break if Time.now.to_f >= deadline
     end
@@ -139,6 +174,59 @@ module HyloticAttack
     echo "## asking bigshot to rest"
     $bigshot_should_rest = true
     $rest_reason = "Low health"
+  end
+
+  # --- disarming dirges -----------------------------------------------------------------
+
+  # Per-creature state, kept between passes: { "id" => { tries: n, done: bool } }.
+  def self.disarm_record(foe)
+    $hylotic_disarm = {} unless $hylotic_disarm.is_a?(Hash)
+    $hylotic_disarm.shift while $hylotic_disarm.size > 40
+    $hylotic_disarm[foe.id.to_s] ||= { tries: 0, done: false }
+  end
+
+  def self.want_disarm?(foe)
+    return false unless foe.name.to_s =~ disarm_pattern
+    rec = disarm_record(foe)
+    !rec[:done] && rec[:tries] < disarm_tries
+  end
+
+  # One CMAN DISARM at foe. @return [Boolean] true if it used this pass (no swing after it)
+  def self.try_disarm(foe)
+    return false unless want_disarm?(foe)
+    return false unless CMan.available?("disarm")
+
+    rec = disarm_record(foe)
+    fput "stance offensive" if Char.stance.to_s !~ /offensive/i
+    waitrt?
+    waitcastrt?
+    return false if target_dead?(foe)
+
+    reply = collect("cman disarm ##{foe.id}", 4, DISARM_DONE)
+    if reply =~ WAIT_REFUSAL
+      waitrt?
+      return false # not a try; the swing below waits it out
+    end
+    return false if reply =~ /lying down/i && reply !~ DISARM_TRIED # not a try either: swing at it
+
+    rec[:tries] += 1
+    if reply =~ DISARM_UNARMED
+      rec[:done] = true
+      echo "disarm: #{foe.name} isn't holding a weapon -- fighting it"
+      return false # no roundtime spent: swing this pass
+    elsif reply =~ DISARM_KNOCKED
+      rec[:done] = true
+      echo "disarm: knocked #{foe.name}'s weapon away (try #{rec[:tries]})"
+    elsif reply =~ DISARM_TRIED
+      echo "disarm: missed #{foe.name} (try #{rec[:tries]} of #{disarm_tries})"
+    else
+      rec[:done] = true
+      first = reply.to_s.lines.map(&:strip).reject(&:empty?).first
+      echo "disarm: reply not recognised (#{first.inspect}) -- no more tries on #{foe.name}"
+      return false if reply !~ /Roundtime/i
+    end
+    waitrt?
+    true
   end
 
   # --- disarm ---------------------------------------------------------------------------
@@ -197,10 +285,16 @@ module HyloticAttack
     end
 
     if checkright.nil?
+      guard = Script.running?("Hylotic-disarmguard")
+      return if guard && Script.paused?("bigshot") # the guard is searching: keep out of its way
       fput "gird"
       pause 0.5
       if checkright.nil?
-        handle_disarmed
+        if guard
+          echo "########## NO WEAPON IN RIGHT HAND -- Hylotic-disarmguard is going after it ##########"
+        else
+          handle_disarmed
+        end
         return
       end
     end
@@ -215,6 +309,13 @@ module HyloticAttack
     if Char.percent_health < bail_below
       rest_for_health
       return
+    end
+    return if target_dead?(foe)
+
+    begin
+      return if try_disarm(foe)
+    rescue StandardError => e
+      echo "Hylotic-attack: disarm failed (#{e.class}: #{e.message})"
     end
     return if target_dead?(foe)
 

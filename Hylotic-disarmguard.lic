@@ -1,0 +1,238 @@
+#Hylotic-disarmguard.lic
+#Hylotic's copy of Fizzlestiks-disarmguard.lic (12/11, for her death dirge hunts): when
+#something knocks her weapon out of her hand mid-hunt, stop fighting, search the room for it,
+#and only then carry on -- instead of hunting on with it lying in the shadows.
+#Started by Hylotic-prep.lic and left running for the rest of the session.
+#Her weapon since 12/11: an orase-hafted vultite war hammer (sheath) with a polished fireleaf
+#shield (shoulder). GIRD / STORE ALL work for both as they did for the sword and buckler, and
+#GRIP ONE only says "This is not a switchable one/two-handed weapon." (12/11 09:40).
+#
+#ecleanse goes first (12/11, Scott: "I have ecleanse.lic to recover the hammer as well ...
+#we'll keep both"): her ecleanse.yaml has recover_disarmed on and pauses bigshot, go2,
+#Hylotic-attack and eloot while it searches. With ecleanse running, this guard only watches:
+#it waits while ecleanse is busy (bigshot paused, kneeling, go2, roundtime) for up to
+#ECLEANSE_GRACE seconds, and steps in only if the weapon still isn't back in a hand once
+#ecleanse has gone quiet -- ecleanse stops after one "You find nothing recoverable", missed
+#disarm lines are possible, and the weapon may have landed in the sheath (GIRD is tried
+#first). Without ecleanse it searches straight away, as below.
+#
+#Death dirges do it with their voice (Brayis's and Fizzlestiks's logs: 3 of 97 tries
+#worked on them), and the sword doesn't drop where GIRD can find it:
+#  The death dirge focuses its voice on your katana, shaking your grip until the katana
+#  falls to the ground and into the shadows!
+#  [Use the RECOVER ITEM command while in the appropriate room to regain your item.]
+#GS4 prints that second line for every kind of disarm, so it's the one matched here.
+#Her Disarm Weapon ranks (CMAN DISARM, being trained since 12/11) also defend against it:
+#15 points each (gswiki Disarm_Weapon).
+#
+#What it does on a disarm:
+# 1. pauses bigshot and takes a defensive stance,
+# 2. empties her hands: STORE ALL slings the buckler (RECOVER ITEM needs both hands empty),
+# 3. goes back to the room it happened in if bigshot walked on,
+# 4. kneels and searches (RECOVER ITEM, up to MAX_SEARCHES times),
+# 5. on success sheathes the sword, GIRDs, GRIP ONE (as Hylotic-prep does) and unpauses
+#    bigshot,
+# 6. gives up safely otherwise: under RETREAT_PERCENT health she stands and bigshot is told
+#    to rest (the room is kept in UserVars.last_disarm_room for a manual RECOVER ITEM); if
+#    the sword is never found, bigshot is stopped rather than sent out unarmed. Hylotic-prep
+#    stops bigshot too if GIRD finds no sword at the next hunt.
+#
+#Text verified in the logs: "You spy a katana and recover it!" (Brayis), "You spy a massive
+#bone-hilted claidhmore and recover it!" (Fizzlestiks), "You find nothing recoverable."
+#(Fizzlestiks), "In order to recover something, you'll need to empty your hands first."
+#
+#Caveat (as for Fizzlestiks): a disarm can land while bigshot is walking, and the line may
+#print before the new room's header, so the room recorded can be the one she just left.
+
+module HyloticDisarmguard
+
+DISARM_MSG    = /Use the RECOVER ITEM command/i unless defined?(DISARM_MSG)
+RECOVERED_MSG = /You spy (?:an|a) .* and recover it!/ unless defined?(RECOVERED_MSG)
+SEARCH_END    = /You spy|You continue to intently search the area|In order to recover something|You find nothing recoverable|not in any condition to be searching/ unless defined?(SEARCH_END)
+NEEDS_EMPTY   = /In order to recover something/ unless defined?(NEEDS_EMPTY)
+CANT_SEARCH   = /not in any condition to be searching/ unless defined?(CANT_SEARCH)
+
+FELL_MSG      = /until the (\S+) falls to the ground/ unless defined?(FELL_MSG) # the dirge's line names the weapon
+
+MAX_SEARCHES    = 10 unless defined?(MAX_SEARCHES)
+RETREAT_PERCENT = 50 unless defined?(RETREAT_PERCENT) # stop searching and let bigshot retreat below this (her attack script's bail_below)
+ECLEANSE_START  = 4 unless defined?(ECLEANSE_START)   # seconds for ecleanse to pause bigshot and begin
+ECLEANSE_QUIET  = 6 unless defined?(ECLEANSE_QUIET)   # seconds of ecleanse doing nothing that count as "done"
+ECLEANSE_GRACE  = 240 unless defined?(ECLEANSE_GRACE) # longest wait on ecleanse (10 searches of 10 s, walking)
+
+# The noun of the weapon she lost: her READY weapon, else the one the disarm line named.
+def self.weapon_noun(prior_line)
+  noun = (ReadyList.weapon&.noun rescue nil)
+  noun ||= prior_line.to_s[FELL_MSG, 1]
+  noun
+end
+
+def self.weapon_in_hand?(noun)
+  held = [GameObj.right_hand, GameObj.left_hand].compact.map { |h| h.noun.to_s }.reject(&:empty?)
+  noun ? held.include?(noun) : !checkright.nil?
+end
+
+def self.ecleanse_busy?
+  Script.paused?("bigshot") || kneeling? || Script.running?("go2") || checkrt.to_f > 0
+end
+
+# Lets ecleanse search first. @return [Boolean] true once the weapon is back in a hand
+def self.wait_for_ecleanse(noun)
+  say("ecleanse is running -- letting it search for the #{noun || 'weapon'} first")
+  sleep ECLEANSE_START
+  deadline = Time.now + ECLEANSE_GRACE
+  quiet_since = nil
+  while Time.now < deadline
+    return true if weapon_in_hand?(noun)
+
+    if ecleanse_busy?
+      quiet_since = nil
+    else
+      quiet_since ||= Time.now
+      break if Time.now - quiet_since >= ECLEANSE_QUIET
+    end
+    sleep 0.5
+  end
+  weapon_in_hand?(noun)
+end
+
+def self.say(msg)
+  # Lich::Messaging.msg goes through _respond (echo would HTML-escape the bold tags).
+  Lich::Messaging.msg("bold", "[Hylotic-disarmguard] #{msg}")
+end
+
+def self.pause_bigshot
+  Script.pause("bigshot") if Script.running?("bigshot") && !Script.paused?("bigshot")
+end
+
+def self.resume_bigshot
+  Script.unpause("bigshot") if Script.running?("bigshot") && Script.paused?("bigshot")
+end
+
+# STORE ALL slings the buckler and sheathes whatever weapon she holds; STOW ALL mops up
+# anything else (Hylotic-prep's order).
+def self.clear_hands
+  waitrt?
+  fput "store all"
+  fput "stow all" if checkright || checkleft
+end
+
+def self.stand_up
+  5.times do
+    break if standing?
+
+    fput "stand"
+    waitrt?
+  end
+end
+
+def self.kneel_down
+  5.times do
+    break if kneeling?
+
+    dothistimeout("kneel", 2, /You kneel|You are already/i)
+    waitrt?
+  end
+end
+
+# @return [Symbol] :recovered, :hurt (retreated), or :not_found
+def self.search(room_id)
+  MAX_SEARCHES.times do
+    return :hurt if Char.percent_health < RETREAT_PERCENT
+
+    Script.run("go2", room_id.to_s) unless Room.current&.id == room_id
+    kneel_down
+    waitrt?
+
+    lines = Lich::Util.issue_command("recover item", SEARCH_END, /<prompt/, include_end: false)
+    return :recovered if lines.grep(RECOVERED_MSG).any?
+
+    if lines.grep(CANT_SEARCH).any?
+      say("Can't search right now (#{lines.grep(CANT_SEARCH).first.strip}) -- retrying.")
+      sleep 2
+    end
+    clear_hands if lines.grep(NEEDS_EMPTY).any?
+  end
+  :not_found
+end
+
+# The recovered sword is in a hand: sheathe it with the buckler, then ready both again.
+def self.ready_again
+  clear_hands
+  fput "gird"
+  pause 0.5
+  fput "grip one" if checkright
+  !checkright.nil?
+end
+
+def self.handle_disarm(room, prior_line = nil)
+  room_id = room&.id
+  noun = weapon_noun(prior_line)
+  UserVars.last_disarm_room = room_id
+
+  if Script.running?("ecleanse")
+    if wait_for_ecleanse(noun)
+      say("ecleanse got the #{noun || 'weapon'} back -- nothing for the guard to do.")
+      return
+    end
+    say("ecleanse is done and the #{noun || 'weapon'} isn't in hand -- the guard takes over.")
+  end
+
+  # It may already be back in the sheath (ecleanse's hand restore, or a quick recovery).
+  waitrt?
+  fput "gird"
+  pause 0.5
+  if weapon_in_hand?(noun) && checkright
+    fput "grip one"
+    say("The #{noun || 'weapon'} was in the sheath -- GIRD has it back in hand.")
+    resume_bigshot
+    return
+  end
+
+  say("########## DISARMED ##########")
+  say("## Room #{room_id} (#{Array(room&.title).first}) -- searching for the #{noun || 'weapon'} before anything else")
+
+  pause_bigshot
+  fput "stance defensive"
+  waitrt?
+  clear_hands
+
+  result = room_id ? search(room_id) : :not_found
+  stand_up
+  waitrt?
+
+  case result
+  when :recovered
+    if ready_again
+      say("Recovered it. Re-readied and resuming the hunt.")
+      resume_bigshot
+    else
+      say("Recovered it, but GIRD left her right hand empty -- stopping bigshot. Check READY LIST.")
+      Script.kill("bigshot") if Script.running?("bigshot")
+    end
+  when :hurt
+    say("Health under #{RETREAT_PERCENT}% -- stopped searching. Retreating to rest; the sword is in room #{room_id} (UserVars.last_disarm_room).")
+    $bigshot_should_rest = true
+    $rest_reason = "Disarmed"
+    resume_bigshot
+  else
+    say("Could NOT recover it after #{MAX_SEARCHES} searches in room #{room_id}. Stopping bigshot -- go RECOVER ITEM there (UserVars.last_disarm_room).")
+    Script.kill("bigshot") if Script.running?("bigshot")
+  end
+end
+
+# Don't die with bigshot paused if we get killed mid-recovery.
+before_dying { resume_bigshot }
+
+prior = nil
+loop do
+  line = get
+  if line =~ DISARM_MSG
+    handle_disarm(Room.current, prior)
+    prior = nil
+  elsif line.to_s.strip != ""
+    prior = line
+  end
+end
+
+end #End of module

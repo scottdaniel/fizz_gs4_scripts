@@ -124,7 +124,8 @@ Script.run("ewaggle")
 
 # eloot sell can READY the weapon again when it's done; rest with the weapon and
 # shield put away. Only when a hand really holds one, so a box never goes with them.
-# sword/buckler since the 12/08 bastard sword + buckler; mace/shield were Healotic's.
-fput "store all" if [checkright, checkleft].compact.any? { |noun| noun =~ /sword|buckler|mace|shield/i }
+# sword/buckler since the 12/08 bastard sword + buckler; mace/shield were Healotic's;
+# hammer since the 12/11 war hammer (with a fireleaf shield).
+fput "store all" if [checkright, checkleft].compact.any? { |noun| noun =~ /sword|buckler|mace|shield|hammer/i }
 
 end #End of module
