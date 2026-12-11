@@ -112,9 +112,11 @@ FLEE_HINT      = 7  unless defined?(FLEE_HINT)
 # "enticingly frail", so it never overshoots or wastes a cast.
 ESSENCE_LOW      = 4 unless defined?(ESSENCE_LOW)
 # Once per hunt, if the buddy's up and mana >= ESSENCE_RUN_MANA but essence <
-# ESSENCE_RUN_BELOW, kick off a `;fizzsac` grind to refill the pool. Set
-# ESSENCE_RUN_BELOW = 0 to disable the auto-grind (still run ;fizzsac by hand).
-ESSENCE_RUN_BELOW = 3   unless defined?(ESSENCE_RUN_BELOW)
+# essence_run_below, kick off a `;fizzsac` grind to refill the pool. 0 disables the auto-grind (still
+# run ;fizzsac by hand). OFF since 12/11 (Scott): everything he hunts now is too low-level to give
+# essence, and the grind just wandered 7 rooms for 0/5. A METHOD, not a constant: Lich keeps guarded
+# constants between runs, so an edit to one would not apply until a relog.
+def essence_run_below; 0; end
 ESSENCE_RUN_MANA  = 110 unless defined?(ESSENCE_RUN_MANA)
 FRAIL_RE = /enticingly frail|ready to be severed|hovering (?:on|at) the brink|near death/i unless defined?(FRAIL_RE)
 SAC_DONE = /forming shadow essence|struggle to overpower|effort has no effect|thrown back in a small blast|unable to complete the link|Roundtime: \d+/i
@@ -853,7 +855,7 @@ end
 # walks creatures to frail + sacrifices, wanders rooms, then hands back).
 # `sacrifice mana` needs that pool, so it's worth the interruption.
 if !$ult_essence_run && (have_animate? || no_animate_hunt?) &&
-   (Resources.shadow_essence.to_i rescue 5) < ESSENCE_RUN_BELOW &&
+   (Resources.shadow_essence.to_i rescue 5) < essence_run_below &&
    checkmana >= ESSENCE_RUN_MANA
   $ult_essence_run = true
   Script.run("fizzsac")

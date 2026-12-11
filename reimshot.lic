@@ -4,8 +4,12 @@
         game: gemstone
         tags: reim, bigshot, hunting, afk
     requires: Lich > 5.14.2, bigshot, go2, symbolz, and the character's own <Name>-prep, <Name>-prerest and <Name>-attack-reim
-     version: 0.4
+     version: 0.5
         note: Written with assistance from Claude (Anthropic).
+
+  0.5 (12/11, Scott): the rest room is the Raging Thrak Inn, Trophy Room (1259) in Wehnimer's Landing, not the
+  Thirsty Penguin parlour (3428) in Icemule: Fizzleworth lives in the Landing now. Every walk to the inn, the
+  board and the chains is go2's, so it goes through the chronomages' day pass.
 
   0.4 (12/10, Scott): `tutelage` on any run (`;reimshot once tutelage`, `;reimshot check tutelage`) keeps an orb
   charge for while EXP shows Fash'lo'nae's Tutelage; without it, only the free entry starts a quest (a running
@@ -31,7 +35,7 @@
   `;vars set reimshot_prep=X`, `reimshot_prerest=X` and `reimshot_attack=X` pick other scripts. It
   stops at the start, saying which one is missing.
 
-    1. At the Thirsty Penguin Inn, Parlour (3428): rests until mind is 50% and mana full (the
+    1. At the Raging Thrak Inn, Trophy Room (1259): rests until mind is 50% and mana full (the
        profile's rest-till settings), then ;<Name>-prep here (for Fizzleworth that includes the
        scroll spell-up while this runs, whatever `prep_scrollbuff` says) and the Voln symbols of
        Courage, Protection and Supremacy.
@@ -128,7 +132,7 @@ require "fileutils"
 
 module ReimShot
   # Tunables are METHODS so an edit applies on the next start (constants survive in Lich).
-  def self.rest_room;      3428;  end # Thirsty Penguin Inn, Parlour (node and supernode)
+  def self.rest_room;      1259;  end # Raging Thrak Inn, Trophy Room (node and supernode; was Icemule's 3428 until 0.5)
   def self.village_room;   24888; end # where the chains come up
   def self.approach_room;  24876; end # A Cavernous Approach
   def self.tavern_room;    25173; end # Base Camp, the bounty board

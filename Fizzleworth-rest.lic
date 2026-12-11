@@ -1,5 +1,6 @@
 #Fizzleworth-rest.lic
 #gets ready for resting: the logic-boosting runestaff in hand (`ready 2weap`), the scepter in its sling.
+#`;Fizzleworth-rest away` puts both back instead (fizzcycle runs that before the guild work).
 
 module FizzleworthRest
 
@@ -38,8 +39,14 @@ def self.tidy_staffs
   end
 end
 
+if Script.current.vars[1].to_s.downcase == "away"
+  # `;Fizzleworth-rest away` (;fizzcycle, just before it starts the guild work, 12/11): put both back where
+  # they live and leave the hands empty. fizzarts girds the scepter and then does `store right` / `store
+  # left`: with the runestaff still out, those filed them in each other's homes (runestaff in the sling,
+  # scepter in the cloak) and every climb after said "Your scepter won't fit in the ebon staff sling."
+  tidy_staffs
 # Already resting with it (;fizzcycle runs this once per stay at the inn, 12/10): nothing to do.
-unless hand_item(/runestaff/i) && !hand_item(/scepter/i)
+elsif !(hand_item(/runestaff/i) && !hand_item(/scepter/i))
   tidy_staffs
   fput "ready 2weap"
 end

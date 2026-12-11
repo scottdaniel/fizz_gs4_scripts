@@ -2,7 +2,7 @@
 
 module FizzleworthPrerest
 
-# `;Fizzleworth-prerest reim` (;reimshot's rests at the Icemule inn, on the Reim quest clock):
+# `;Fizzleworth-prerest reim` (;reimshot's rests at the inn, on the Reim quest clock):
 # no shopping, and the bounty chooser only looks for a gem order (nothing in Reim counts toward a
 # kill task, and a task you already hold is left alone).
 reim = Script.current.vars[1].to_s.downcase == "reim"
