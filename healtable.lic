@@ -3,12 +3,23 @@
   and heals your other characters, who come to her with go4heal.lic (their -prerest scripts run it
   just before eherbs).
 
-  Written 12/09 for Hylotic (she, F2P Empath). Nothing here has run live yet.
+  Written 12/09 for Hylotic (she, F2P Empath). First real heal 12/09 14:43 (Brayis).
 
   Usage:
     ;healtable          walk to the Thrak Inn dining room (room 1194) once, take an empty table, sit,
                         and heal whichever of your characters comes to the table
-    ;healtable status   what she can heal right now, and who is waiting
+    ;healtable status   what she can heal right now, who is waiting, and her heal list
+    ;healtable forget   empty her heal list (only if the game turns out to forget it, e.g. at logout)
+
+  The free-account heal limit (gswiki F2P_subscription, Healing/Raising): her game keeps her last
+  10 heals and takes one character at most twice in them (4 with a healing pass: ;vars set
+  healtable_heals_per_player=4); one empathic link is one heal however much it moves. Entries
+  leave only as she heals others. So she links once per visit and never re-links mid-visit
+  (what's left goes to eherbs), keeps her own copy of the list in
+  data/<game>/healtable/heals-<Name>.json, and lists who is full in her file; go4heal sends them
+  straight to eherbs. Not known yet (not on the wiki): characters or accounts, whether logout
+  clears it, and the game's refusal text -- an unexpected answer to TOUCH LINK or TRANSFER is
+  echoed with "!!" so the log shows it.
 
   How the others know she's there: every 10 seconds she rewrites
   data/<game>/healtable/healer-<Name>.json (her table room, the room outside it, her mana, the worst
@@ -81,6 +92,7 @@
   Optional setting:
     ;vars set healtable_clients=Picko, Salvi, Brayis   who she invites and heals (default: every
                                                        character with a data/<game> folder here)
+    ;vars set healtable_heals_per_player=4             while she has a healing pass (default 2)
 =end
 
 require 'json'
@@ -303,6 +315,56 @@ module HealTable
     Array(GameObj.pcs).any? { |pc| pc.noun.to_s == name }
   end
 
+  # ---- the free-account heal list ----------------------------------------------------------
+  # gswiki F2P_subscription, Healing/Raising: a free-account empath's game keeps her last 10
+  # heals and takes one player at most twice (4 with a healing pass); everything transferred
+  # during one empathic link is one heal. The wiki gives no time-out: an entry only leaves when
+  # she heals someone else. Not on the wiki: whether it counts characters or accounts, whether
+  # it survives a logout, and what the game says when it refuses. This keeps its own copy in
+  # heals-<Name>.json, one entry per link formed, per character, and publishes who is full so
+  # go4heal sends them to eherbs instead of walking over.
+  def heal_list_size; 10; end
+
+  # ;vars set healtable_heals_per_player=4 while she has a healing pass.
+  def heals_per_player
+    n = UserVars['healtable_heals_per_player'].to_i
+    n.positive? ? n : 2
+  end
+
+  def heals_file
+    File.join(share_dir, "heals-#{Char.name}.json")
+  end
+
+  def load_heals
+    data = read_json(heals_file)
+    @heals = Array(data && data['heals']).select { |h| h.is_a?(Hash) && h['name'] }.last(heal_list_size)
+  end
+
+  def record_heal(name)
+    @heals = (Array(@heals) + [{ 'name' => name, 'at' => now.to_f }]).last(heal_list_size)
+    write_json(heals_file, 'heals' => @heals)
+  rescue StandardError => e
+    say "couldn't write #{heals_file}: #{e.message}"
+  end
+
+  def heals_of(name)
+    Array(@heals).count { |h| h['name'] == name }
+  end
+
+  def full?(name)
+    free_account? && heals_of(name) >= heals_per_player
+  end
+
+  def full_list
+    clients.select { |c| full?(c) }
+  end
+
+  def forget_heals
+    @heals = []
+    write_json(heals_file, 'heals' => [])
+    say "heal list cleared (#{heals_file})."
+  end
+
   # ---- heartbeat -----------------------------------------------------------------------------
 
   def current_status
@@ -322,7 +384,8 @@ module HealTable
       'wounds' => groups.keys.to_h { |g| [g, wound_cap(g)] },
       'scars' => groups.keys.to_h { |g| [g, scar_cap(g)] },
       'blood' => blood_room,
-      'serving' => @serving, 'served' => @served
+      'serving' => @serving, 'served' => @served,
+      'heals' => Array(@heals).map { |h| h['name'] }, 'full' => full_list
     }
   end
 
@@ -626,10 +689,23 @@ module HealTable
     /\AYou sense a successful empathic link has been forged between you and #{name}|\AYou are unable to establish another empathic link|\AI could not find|\AWhat were you referring|\AYou can't/
   end
 
-  # Free accounts need TOUCH <name> LINK before any TRANSFER (gswiki); the link lasts 180 s.
-  def linked_with?(name)
+  # The first answer to TOUCH <name> LINK ("As you touch Brayis, you concentrate on establishing
+  # an empathic link.", 12/09), or a known refusal.
+  def link_start_pattern(name)
+    /\AAs you touch #{name}, you concentrate on establishing an empathic link|#{link_pattern(name).source}/
+  end
+
+  # What the game said since `since`, for an answer nothing here expected (a refusal over the
+  # heal limit isn't on the wiki): bracketed lines and prompts left out.
+  def lines_since(since)
+    @lines.dup.select { |s, l| s > since && l !~ /\A\[/ && l.strip !~ /\A\w{0,3}>?\z/ }.map(&:last).first(6)
+  end
+
+  # Free accounts need TOUCH <name> LINK before any TRANSFER (gswiki); the link lasts 180 s and
+  # puts one entry on her heal list, so a visit gets exactly one link (see linked?). Returns true
+  # or the reason there's no link.
+  def link_up(name)
     return true unless free_account?
-    return true if @linked == name && @linked_until && now < @linked_until - 15
 
     if @linked
       put "unlink"
@@ -637,22 +713,45 @@ module HealTable
       sleep 1
     end
     2.times do
-      line = send_and_wait("touch #{name} link", link_pattern(name), link_seconds)
+      waitrt?
+      waitcastrt?
+      m = mark
+      put "touch #{name} link"
+      line = wait_line(m, link_start_pattern(name), 6)
+      started = line =~ /\AAs you touch/
+      line = wait_line(m, link_pattern(name), link_seconds) if started
       case line
       when /successful empathic link/
         @linked = name
         @linked_until = now + 180
+        record_heal(name)
         waitrt?
         return true
       when /unable to establish another/
         put "unlink"
         sleep 2
+      when nil
+        if started
+          say "no empathic link with #{name}: the link started but never formed in #{link_seconds} s."
+          return "the link never formed"
+        end
+        heard = lines_since(m)
+        say "!! TOUCH #{name.upcase} LINK got no link#{heard.empty? ? ' and no answer' : ": #{heard.join(' | ')}"}"
+        return heard.empty? ? "no answer to TOUCH LINK" : "the game said: #{heard.first}"
       else
-        say "no empathic link with #{name}#{line ? " (#{line})" : ' (no answer in 45 s)'}."
-        return false
+        say "no empathic link with #{name} (#{line})."
+        return line
       end
     end
-    false
+    "still linked to someone else"
+  end
+
+  # Still inside this visit's link. A link that ran out is NOT renewed: a second TOUCH LINK
+  # would be a second entry on her heal list for one visit.
+  def linked?(name)
+    return true unless free_account?
+
+    @linked == name && @linked_until && now < @linked_until - 3 ? true : false
   end
 
   # 12/09 14:44:08: "You focus on Brayis and narrow your concentration, reaching out to him with
@@ -667,10 +766,19 @@ module HealTable
     w0 = my_wound(part)
     s0 = my_scar(part)
     line = nil
+    m = nil
     2.times do
-      line = send_and_wait("transfer #{name} #{part_words[part]}", transfer_pattern, 8)
+      waitrt?
+      waitcastrt?
+      m = mark
+      put "transfer #{name} #{part_words[part]}"
+      line = wait_line(m, transfer_pattern, 8)
       # healbot_actions repeats the command on this one (a confirm step).
       break unless line =~ /standards of conduct/
+    end
+    if line.nil?
+      heard = lines_since(m)
+      say "!! TRANSFER #{name.upcase} #{part_words[part].upcase}: #{heard.empty? ? 'no answer' : heard.join(' | ')}"
     end
     if line =~ /\AYou must heal your own/
       @blocked[part] = true
@@ -699,6 +807,10 @@ module HealTable
     @serving = name
     $healtable_serving = name # go4dreavening waits for this before leaving for a Dreavening
     beat
+    if full?(name)
+      return finish(name, 'full', "she has healed #{name} #{heals_of(name)} times in her last #{heal_list_size} heals " \
+                                  "(the free-account limit; it frees up as she heals others) -- eherbs this time")
+    end
     plan = plan_for(patient)
     blood = blood_for(patient)
     if plan.empty? && blood.zero?
@@ -706,7 +818,8 @@ module HealTable
     end
 
     say "healing #{name}: #{(plan.map { |part, *| part_words[part] } + (blood.positive? ? ["#{blood} blood"] : [])).join(', ')}."
-    return finish(name, 'failed', 'no empathic link') unless linked_with?(name)
+    link = link_up(name)
+    return finish(name, 'failed', "no empathic link: #{link}") unless link == true
 
     done = []
     missed = []
@@ -716,7 +829,11 @@ module HealTable
         next
       end
       cure_blood_to(keep_health_pct + 20) if percenthealth < keep_health_pct
-      if linked_with?(name) && take(name, part)
+      unless linked?(name)
+        missed << "#{part_words[part]} (link ended)"
+        next
+      end
+      if take(name, part)
         done << part_words[part]
         missed << "#{part_words[part]} (still on her)" unless cure_part(part, false)
         cure_part(part) # the scar curing left, if she can heal it
@@ -724,7 +841,9 @@ module HealTable
         missed << part_words[part]
       end
     end
-    if blood.positive? && present?(name) && blood <= blood_room && linked_with?(name)
+    if blood.positive? && present?(name) && blood <= blood_room && !linked?(name)
+      missed << "blood (link ended)"
+    elsif blood.positive? && present?(name) && blood <= blood_room
       if take_blood(name)
         done << "blood"
         cure_blood_to(80)
@@ -798,6 +917,12 @@ module HealTable
     end
     say "  blood: takes up to #{blood_room} HP now"
     say "clients: #{clients.join(', ')}"
+    if free_account?
+      say "heal list (free-account limit: #{heals_per_player} per character in the last #{heal_list_size}), oldest first: " \
+          "#{Array(@heals).empty? ? 'empty' : @heals.map { |h| h['name'] }.join(', ')}"
+      full = full_list
+      say "  full for now: #{full.empty? ? 'nobody' : full.join(', ')}"
+    end
     file = read_json(my_file)
     say "#{my_file}: #{file ? "#{file['status']}, written #{(now.to_f - file['at'].to_f).round}s ago" : 'none'}"
     patients.each do |p|
@@ -810,13 +935,17 @@ module HealTable
     instance_variables.each { |v| remove_instance_variable(v) }
     @served = {}
     @blocked = {}
+    load_heals
     case arg.to_s.strip.downcase
     when ""
       watch
     when "status"
       show_status
+    when "forget"
+      forget_heals
     else
-      say "Usage: ;healtable (sit at a Thrak Inn table and heal your characters) or ;healtable status"
+      say "Usage: ;healtable (sit at a Thrak Inn table and heal your characters), ;healtable status, " \
+          "or ;healtable forget (empty her heal list, if the game turns out to forget it)"
     end
   end
 end

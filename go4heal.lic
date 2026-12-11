@@ -3,7 +3,7 @@
   the Raging Thrak Inn (healtable.lic, Hylotic), get healed, walk back. The -prerest scripts run it
   just before eherbs, so eherbs only pays for whatever she couldn't fix.
 
-  Written 12/09. Nothing here has run live yet.
+  Written 12/09. First real visit 12/09 14:43 (Brayis, 51 seconds there and back).
 
   Usage:
     ;go4heal          go if it's worth it (below); otherwise one line saying why not
@@ -16,7 +16,10 @@
     * you have a wound or scar she can cure (her file lists the worst she can cure in each area,
       and she won't take a body part carrying a scar she can't cure), or you're missing at least
       blood_pct of your health and she's taking that much blood;
-    * you're in the same town as her table and at most max_rooms rooms from the room outside it.
+    * you're in the same town as her table and at most max_rooms rooms from the room outside it;
+    * she isn't full for you: a free-account empath can heal one character at most twice in her
+      last 10 heals (gswiki F2P_subscription), and her file lists who is full right now. That
+      frees up as she heals your other characters.
   Then it writes data/<game>/healtable/patient-<Name>.json ("coming"), walks to the room outside
   her table (the Thrak Inn dining room, 1194), and sends GO <healer> TABLE. The first GO only waves
   ("You wave to the people seated at the ... Table, hoping they will invite you to sit with
@@ -154,6 +157,15 @@ module Go4Heal
       area = part_groups[part]
       w.to_i <= wounds[area].to_i && (s.to_i.zero? || s.to_i <= scars[area].to_i)
     end.keys
+  end
+
+  # healtable lists the characters she can't heal again yet (free-account heal limit).
+  def full_for_me?(healer)
+    Array(healer['full']).include?(Char.name)
+  end
+
+  def times_healed(healer)
+    Array(healer['heals']).count(Char.name)
   end
 
   def missing_health
@@ -317,6 +329,11 @@ module Go4Heal
       say "#{h['name']} can't heal what you have yet -- eherbs it is."
       return
     end
+    if full_for_me?(h)
+      say "#{h['name']} has healed you #{times_healed(h)} times in her last 10 heals (the free-account limit; it frees up " \
+          "as she heals your others) -- eherbs it is."
+      return
+    end
     outside = h['outside'].to_i
     dist = route_length(outside)
     unless dist && dist <= max_rooms
@@ -385,6 +402,7 @@ module Go4Heal
     parts = wanted(h, inj)
     blood = blood_wanted?(h)
     dist = route_length(h['outside'].to_i)
+    say "#{h['name']} has healed you #{times_healed(h)} times in her last 10 heals -- full for you until she heals others." if full_for_me?(h)
     say "#{h['name']} would take: #{parts.empty? && !blood ? 'nothing' : plan_text(parts, blood)}; " \
         "her table is #{dist ? "#{dist} rooms" : 'not within reach'} away (limit #{max_rooms})."
   end
