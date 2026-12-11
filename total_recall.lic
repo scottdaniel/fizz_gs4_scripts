@@ -47,7 +47,14 @@ end
 
 # RECALL can carry roundtime (loresong recall especially); keep the timeout
 # generous enough to catch the whole response after any RT text.
-RECALL_TIMEOUT = 7
+RECALL_TIMEOUT = 4
+
+# Bards: plain RECALL tries to UNLOCK the loresong, which fails ("You must be
+# holding the X before you can unlock its loresong.") for anything not in hand,
+# and each of those used to burn the whole timeout. RECALL ... QUICK shows the
+# properties without attempting an unlock.
+RECALL_SUFFIX = Stats.prof.to_s =~ /bard/i ? " quick" : ""
+
 
 # First line of a RECALL response. Broad on purpose -- covers the bard loresong
 # recall opener, the non-bard property view, and the various "can't" replies.
@@ -60,11 +67,12 @@ RECALL_START = %r{^(?:
   You(?:'ve|\ have)\ (?:never|not)\ |
   You\ haven't\ (?:learned|loresung) |
   You\ have\ no\ (?:memory|recollection) |
+  You\ must\ be\ holding |
   Recall\ what\? |
   Roundtime
 )}xi
 
-CANT_RECALL = /unable to recall|don't recall|do not recall|can't recall|cannot recall|no (?:memory|recollection)|haven't (?:learned|loresung)|never (?:learned|loresung)|Recall what\?/i
+CANT_RECALL = /unable to recall|must be holding the .* before you can unlock|don't recall|do not recall|can't recall|cannot recall|no (?:memory|recollection)|haven't (?:learned|loresung)|never (?:learned|loresung)|Recall what\?/i
 
 # --- classification patterns (keyed to RECALL's actual wording) --------------
 #   "It is currently imbedded with the Elemental Blade spell."
@@ -149,7 +157,7 @@ def recall_item(item)
   waitrt?
   noun_fallback = /^(?:The|An?|Some)\s+.*\b#{Regexp.escape(item.noun.to_s)}\b/i
   lines = Lich::Util.issue_command(
-    "recall ##{item.id}",
+    "recall ##{item.id}#{RECALL_SUFFIX}",
     Regexp.union(RECALL_START, noun_fallback),
     /<prompt/,
     include_end: false, timeout: RECALL_TIMEOUT, silent: true, usexml: true, quiet: true
