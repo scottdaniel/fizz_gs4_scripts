@@ -5203,6 +5203,15 @@ module BlackArts
         end
       end
 
+      # Scott's fork (12/11): once per run, send what <Name>-rest took out (the runestaff) home first. With it in
+      # hand, the `gird` / `store right` / `store left` below filed the runestaff in the sling and the scepter in
+      # the cloak, the wrong way round, and every climb after said "won't fit in the ebon staff sling".
+      unless $fizzarts_rest_gear_done
+        $fizzarts_rest_gear_done = true
+        rest_gear = "#{Char.name}-rest"
+        Script.run(rest_gear, "away") if Script.exists?(rest_gear)
+      end
+
       Inventory.free_hands(both: true)
 
       path = BlackArts.data.current_room.path_to(Room[room_id])
@@ -10063,6 +10072,7 @@ if Script.current.vars[1].nil? || BlackArts.data.interactive || BlackArts.data.a
   exit
 end
 
+$fizzarts_rest_gear_done = false # once per run: Util.travel puts the rest gear away on its first trip
 case Script.current.vars[1].downcase
 when 'buy'
   if (Time.now - BlackArts.data.last_alchemy_buy) > 600 || Script.current.vars[2] == 'force'

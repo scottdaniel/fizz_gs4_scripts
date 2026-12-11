@@ -4,12 +4,8 @@
         game: gemstone
         tags: alchemy, guild, bigshot, hunting, afk
     requires: Lich > 5.14.2, bigshot, fizzarts, go2 (and fizzfuse, if mdemon_refresh runs)
-     version: 0.9
+     version: 0.8
         note: Written with assistance from Claude (Anthropic).
-
-  0.9 (12/11): before every guild visit it runs `<Name>-rest away` (if there is one) so the rest hook's gear goes
-  home first; with the runestaff still out, fizzarts' `store right` / `store left` swapped the homes of the
-  runestaff and the scepter, and every climb after said "won't fit in the ebon staff sling".
 
   0.8 (12/10, Scott): when ;fizzarts reports everything it trains is mastered ($fizzarts_mastered, Illusions
   at rank 63), guild work stops for good: the hunts and rests carry on without the guild trips.
@@ -61,7 +57,7 @@
 
   REIM (`;fizzcycle reim`, 0.5). The hunting half is a trip into the Village of Reim instead of the loaded
   bigshot profile: `;reimshot once`, which does the inn rest's last chores, the spell-up, the bounty board,
-  the climb in, one `;bigshot single` hunt on the reimshot profile and the walk back to the inn (reimshot's rest room).
+  the climb in, one `;bigshot single` hunt on the reimshot profile and the walk back to the Thirsty Penguin.
   The guild half is the same ;fizzarts alternate, at the guild ;fizzarts setup names (Home Guild: Icemule Trace
   for Scott). Everything else works as above, with the inn (not the profile's resting room) as home while
   Reim is what's being hunted, and the reimshot profile's own rest-till numbers (50% mind, full mana).
@@ -308,17 +304,8 @@ module FizzCycle
     @craft_failures < max_craft_failures && Time.now >= @next_craft
   end
 
-  # The rest hook's gear goes home before the guild work: fizzarts girds the scepter and then stores right and
-  # left, which with the runestaff still in hand filed them in each other's homes (12/11: the runestaff in the
-  # sling, the scepter in the cloak, "won't fit in the ebon staff sling" on every climb after).
-  def self.put_away_rest_gear
-    name = "#{Char.name}-rest"
-    Script.run(name, "away") if Script.exists?(name)
-  end
-
   def self.craft
     @rest_ready = false
-    put_away_rest_gear
     $fizzarts_wait_until = nil
     $fizzarts_turned_in = false
     $fizzarts_wrap_up = false
@@ -375,7 +362,7 @@ module FizzCycle
   end
 
   # Waiting at home: run <Name>-rest if there is one, once per stay (Fizzleworth-rest takes the logic-boosting
-  # runestaff out, `ready 2weap`, Scott 12/10). Guild work (after `<Name>-rest away`) and hunts end the stay.
+  # runestaff out, `ready 2weap`, Scott 12/10). Guild work (fizzarts stows it) and hunts end the stay.
   def self.rest_ready
     return if @rest_ready
     @rest_ready = true
