@@ -1,0 +1,246 @@
+=begin
+  Fizzleworth-wisdom.lic
+
+      author: Fizzleworth
+        name: Fizzleworth-wisdom
+        game: gemstone
+        tags: vissi, wisdom, roleplaying award, experience
+     version: 0.1
+        note: Written with assistance from Claude (Anthropic).
+
+  Taps the Wisdom vissi in Fizzleworth's aversaris arcarium (TAP MY AVER ARC) when it's ready,
+  but only while he is earning experience. Scott 12/12: not at every login, because if he isn't
+  generating experience the award is wasted.
+
+  The vissi (tier 1, Aversaris) gives a level 1 multiplier roleplaying award every 2 days
+  (gswiki Wisdom_vissi, "RPA per Tier Breakdown"). A multiplier lasts for a set amount of
+  absorbed experience (gswiki Roleplaying_award), so a charge is wasted when nothing is
+  absorbed with it before the next charge is ready.
+
+  It taps when all of these hold:
+    * 48 hours have passed since the last tap. The time is kept between logins, and a tap
+      typed by hand while this runs counts too.
+    * Field experience went UP in the last 60 minutes: a kill, a bounty, a guild task. Just
+      being logged in doesn't count.
+    * No multiplier award is running already: EXP doesn't show "Your recent adventures echo
+      powerfully in your mind." With one running (a GM's, or an earlier tap not used up yet)
+      this one would be wasted, so the vissi waits until it is gone.
+    * Somewhere safe (Scott 11/27: no buffing outside a safe room): bigshot's resting room, or
+      a room the map tags sanctuary, supernode or town, or a Reim vortex room. Nothing alive
+      there, no roundtime, and no errand script (go2, eloot, the -prerest...) sending commands.
+  The multiplier only runs down while experience is absorbed, so waiting for the rest after a
+  hunt costs nothing.
+
+  Seen 12/12 11:01:24 (the first tap, by hand):
+    >tap my aver arc
+    For a moment, the air shimmers around you as a faint alien resonance hums in your mind. ...
+    Cast Roundtime 3 Seconds.
+  Not seen yet: the reply when it isn't ready. Any other reply is shown in bold, and it tries
+  again 2 hours later (then 4, 8, and every 12 hours after that).
+
+  Usage:  ;Fizzleworth-wisdom          (in Fizzleworth's autostart list)
+  Stop:   ;kill Fizzleworth-wisdom
+  Knob:   ;vars set wisdom_tap_hours=24    hours between taps (default 48; a tier 2 vissi is daily)
+=end
+
+module FizzleworthWisdom
+  TAP_COMMAND = 'tap my aver arc'
+  # The first tap, by hand before this script existed (12/12 log): the first charge after it is
+  # due 12/14 11:01. Used only until this script has seen a tap of its own.
+  FIRST_KNOWN_TAP = Time.local(2026, 12, 12, 11, 1, 24).to_i
+  RPA_LINE = 'Your recent adventures echo powerfully in your mind'
+  SAFE_TAGS = %w[sanctuary supernode town]
+  REIM_VORTEX_ROOMS = [24895, 25063, 25094, 25141]
+
+  # Methods, not constants, so an edit applies at the next start (constants outlive a script run).
+
+  # The activation lines (gswiki Wisdom_vissi, Aversaris): tiers 1-2, 3-4, 5-6. Only the first is seen live.
+  def self.tapped_re
+    /For a moment, the air shimmers around you as a faint alien resonance|A ripple of blue light folds across your vision|The fabric of space twists beside you/
+  end
+
+  def self.cooldown_hours
+    v = UserVars.wisdom_tap_hours.to_s.strip
+    v =~ /\A\d+(?:\.\d+)?\z/ && v.to_f > 0 ? v.to_f : 48.0
+  end
+
+  def self.earning_window_minutes
+    60
+  end
+
+  # Scripts that send commands for a while: wait for them to finish before tapping (the tap gives
+  # 3 seconds of cast roundtime). Long-running ones (bigshot, fizzcycle, mdemon_refresh) don't count.
+  def self.busy_scripts
+    %w[go2 eloot ewaggle waggle eherbs ecure useherbs bounty_chooser fizzarts fizzfuse scrolltender
+       fizzport summond stow_the_shiny unburden sell_extras buyitems diskwait sanctify_runestaff
+       orb_check lumdonate] + %w[prep prerest rest].map { |s| "#{Char.name}-#{s}" }
+  end
+
+  # ---- memory between logins (CharSettings, per character) ----
+
+  def self.last_tap
+    v = CharSettings['last_tap']
+    v.is_a?(Numeric) && v.positive? ? v.to_i : FIRST_KNOWN_TAP
+  end
+
+  def self.retry_after
+    CharSettings['retry_after'].to_i
+  end
+
+  def self.due_at
+    [last_tap + (cooldown_hours * 3600).round, retry_after].max
+  end
+
+  def self.remember_tap(time)
+    CharSettings['last_tap'] = time
+    CharSettings['retries'] = 0
+    CharSettings['retry_after'] = 0
+    @rpa_said = false
+  end
+
+  # Not the reply we know: try again in 2, 4, 8, then every 12 hours.
+  def self.back_off(now)
+    tries = CharSettings['retries'].to_i + 1
+    CharSettings['retries'] = tries
+    CharSettings['retry_after'] = now + [2**tries, 12].min * 3600
+  end
+
+  # ---- reading the game ----
+
+  def self.when_text(time)
+    Time.at(time).strftime('%a %m/%d %H:%M')
+  end
+
+  # Field experience going up means experience was earned. XMLData.field_exp comes from the mind bar;
+  # until the first bar of this login arrives max_field_exp is 0, and that first jump isn't a gain.
+  def self.watch_field(now)
+    return if XMLData.max_field_exp.to_i <= 0
+    field = XMLData.field_exp.to_i
+    @last_gain = now if @last_field && field > @last_field
+    @last_field = field
+  end
+
+  def self.earning?(now)
+    !!(@last_gain && now - @last_gain <= earning_window_minutes * 60)
+  end
+
+  def self.busy_with
+    busy_scripts.find { |name| Script.running?(name) }
+  end
+
+  # Same rule as mdemon_refresh: nothing alive here, and a room that is safe by id or map tag.
+  def self.safe_spot?
+    return false if checkdead || checkstunned || checkwebbed || checkbound
+    return false if Array(GameObj.targets).any? { |t| t && t.status.to_s !~ /dead|gone/ }
+    room = Room.current
+    return false unless room
+    id = room.id.to_i
+    resting = UserVars.op.is_a?(Hash) ? UserVars.op['resting_room_id'].to_s.strip.to_i : 0
+    return true if REIM_VORTEX_ROOMS.include?(id) || (resting.positive? && id == resting)
+    !(Array(room.tags) & SAFE_TAGS).empty?
+  rescue StandardError
+    false
+  end
+
+  def self.ready_to_act?
+    safe_spot? && !busy_with && checkrt.zero? && checkcastrt.zero?
+  end
+
+  # true when a multiplier award is running, false when not, nil when EXP didn't answer.
+  # The mind bar has an rpa attribute only while one runs (Lich's xmlparser); that has not been seen
+  # live yet, so when it is absent EXP decides.
+  def self.award_running?
+    return true unless XMLData.rpa.nil?
+    lines = Lich::Util.quiet_command_xml('exp', /Level:\s+\d+\s+Fame:/, /<prompt/, true, 6, true)
+    return nil if lines.empty?
+    lines.join(' ').include?(RPA_LINE)
+  end
+
+  # Sends the tap and reads what came back for up to 4 seconds: [:tapped, line] or [:other, lines].
+  def self.tap_reply
+    clear
+    put TAP_COMMAND
+    lines = []
+    deadline = Time.now + 4
+    while Time.now < deadline
+      line = get?
+      unless line
+        sleep 0.1
+        next
+      end
+      line = line.to_s.strip
+      next if line.empty? || line == '>'
+      return [:tapped, line] if line =~ tapped_re
+      lines << line
+    end
+    [:other, lines]
+  end
+
+  def self.escape(text)
+    text.to_s.gsub('&', '&amp;').gsub('<', '&lt;').gsub('>', '&gt;')
+  end
+
+  # ---- acting ----
+
+  def self.tap!(now)
+    result, reply = tap_reply
+    if result == :tapped
+      remember_tap(Time.now.to_i)
+      echo "Tapped the Wisdom vissi. Next tap from #{when_text(due_at)}, while you're earning experience."
+    else
+      back_off(now)
+      said = reply.empty? ? 'no reply' : "the reply was: #{reply.first(3).join(' / ')}"
+      _respond "<pushBold/>[#{Script.current.name}] TAP MY AVER ARC didn't give the Wisdom vissi's message (#{escape(said)}). Trying again from #{when_text(due_at)}.<popBold/>"
+    end
+  end
+
+  def self.consider(now)
+    return @next_look = now + 60 if now < due_at
+    return @next_look = now + 5 unless earning?(now) && ready_to_act?
+
+    running = award_running?
+    if running.nil?
+      return @next_look = now + 60
+    elsif running
+      echo 'A multiplier award is running already: the Wisdom vissi waits until it is used up.' unless @rpa_said
+      @rpa_said = true
+      return @next_look = now + 600
+    end
+    @rpa_said = false
+    return @next_look = now + 2 unless ready_to_act? # things may have changed during the EXP
+
+    tap!(now)
+    @next_look = Time.now.to_i + 5
+  end
+
+  # === main ======================================================================
+  def self.run
+    # module state survives between runs (Lich re-opens the module)
+    @last_field = nil
+    @last_gain = nil
+    @rpa_said = false
+    @next_look = 0
+
+    now = Time.now.to_i
+    if now >= due_at
+      echo 'The Wisdom vissi is ready: it gets tapped once you are earning experience, somewhere safe.'
+    else
+      echo "Next Wisdom vissi tap from #{when_text(due_at)}, once you are earning experience, somewhere safe."
+    end
+
+    loop do
+      now = Time.now.to_i
+      # a tap typed by hand counts too
+      while (line = get?)
+        next unless line =~ tapped_re
+        remember_tap(now)
+        echo "Saw the Wisdom vissi tapped. Next tap from #{when_text(due_at)}."
+      end
+      watch_field(now)
+      consider(now) if now >= @next_look
+      sleep 1
+    end
+  end
+end
+
+FizzleworthWisdom.run
