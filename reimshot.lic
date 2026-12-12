@@ -4,8 +4,13 @@
         game: gemstone
         tags: reim, bigshot, hunting, afk
     requires: Lich > 5.14.2, bigshot, go2, symbolz, and the character's own <Name>-prep, <Name>-prerest and <Name>-attack-reim
-     version: 0.5
+     version: 0.6
         note: Written with assistance from Claude (Anthropic).
+
+  0.6 (12/12, Scott: keep using orbs while on Lumnis OR Fash'lo'nae): `tutelage` now allows an orb charge while
+  EXP shows a running Gift of Lumnis ("a strange sense of serenity") as well as Fash'lo'nae's Tutelage. The
+  argument kept its name, so a running ;fizzcycle picks this up at its next Reim check. `repeat` follows the
+  same rule.
 
   0.5 (12/11, Scott): the rest room is the Raging Thrak Inn, Trophy Room (1259) in Wehnimer's Landing, not the
   Thirsty Penguin parlour (3428) in Icemule: Fizzleworth lives in the Landing now. Every walk to the inn, the
@@ -66,7 +71,7 @@
   not remembered between runs). When a quest is over it rests at the inn until your mind is EMPTY
   and mana full, and starts the next one, the same rest applying to a first quest it starts:
   AN ORB CHARGE PER QUEST once the free entry is used (`repeat noorb` stops there instead).
-  It only starts a quest while Fash'lo'nae's Tutelage is on (Scott 11/29), going by EXP before
+  It only starts a quest while Lumnis or Fash'lo'nae's Tutelage is on (Scott 11/29, 12/12), asking before
   that rest and again before the entry; a quest already running is hunted out. It also stops if
   you stop it, the orb won't take, or something below stops it.
 
@@ -115,9 +120,9 @@
   bigshot ends anywhere but the inn, or 3 bigshot runs never get to hunting.
 
   Usage:  ;reimshot            one quest
-          ;reimshot repeat     quest after quest while the Tutelage lasts
+          ;reimshot repeat     quest after quest while Lumnis or the Tutelage lasts
           ;reimshot noorb      never spend an orb charge
-          ;reimshot tutelage   spend an orb charge only while the Tutelage shows in EXP (the free entry always)
+          ;reimshot tutelage   spend an orb charge only on Lumnis or Fash'lo'nae's Tutelage (the free entry always)
           ;reimshot notask     leave the bounty board and your task alone
           ;reimshot nochest    never search a chest
           ;reimshot status     quest time, premium entry and task; change nothing
@@ -226,11 +231,11 @@ module ReimShot
   def self.check?; arg?("check"); end
 
   # Why no orb charge may be spent for a new quest (a phrase), or nil: you said noorb, or you said
-  # `tutelage` and EXP doesn't show it (asked only now, when a charge is the next thing). The free
+  # `tutelage` and neither Lumnis nor the Tutelage is on (asked only now, when a charge is next). The free
   # daily entry never needs either.
   def self.orb_refused
     return "you said noorb" if arg?("noorb")
-    return "the Tutelage isn't on" if arg?("tutelage") && !tutelage?
+    return "neither Lumnis nor the Tutelage is on" if arg?("tutelage") && !bonus_exp?
     nil
   end
 
@@ -825,8 +830,8 @@ module ReimShot
       $reimshot_retry = quest_gap_minutes - since
       return "a quest was started only #{since} minutes ago: not spending another charge"
     end
-    # a charge is next: only with the Tutelage on, if you said so ($reimshot_retry stays the free entry's wait)
-    return "no quest is running and the free daily entry is used (#{info[:premium_wait]}), and the Tutelage isn't on: no orb charge without it" if arg?("tutelage") && !tutelage?
+    # a charge is next: only on Lumnis or the Tutelage, if you said so ($reimshot_retry stays the free entry's wait)
+    return "no quest is running and the free daily entry is used (#{info[:premium_wait]}), and neither Lumnis nor the Tutelage is on: no orb charge without one" if arg?("tutelage") && !bonus_exp?
     $reimshot_retry = nil
     nil
   end
@@ -860,13 +865,18 @@ module ReimShot
 
   def self.repeat?; arg?("repeat"); end
 
-  # Fash'lo'nae's Tutelage is on exactly when EXP prints the "heightened understanding" line
-  # (the signal exp_check.lic verified). false if EXP doesn't answer too: no charge on a guess.
-  def self.tutelage?
+  # Boosted experience, i.e. what an orb charge is worth spending on (Scott 12/12), read from EXP: a running
+  # Gift of Lumnis prints the "strange sense of serenity" line (the line Scott named), Fash'lo'nae's Tutelage
+  # the "heightened understanding" one (the signal exp_check.lic verified). The saga logs never show both.
+  # false if EXP doesn't answer: no charge on a guess.
+  def self.bonus_exp?
     2.times do
       waitrt?
       lines = Lich::Util.quiet_command_xml("exp", /Level:\s+\d+\s+Fame:/, /<prompt/, true, 6, true)
-      return lines.join(" ").include?("heightened understanding of events around you") unless lines.empty?
+      unless lines.empty?
+        text = lines.join(" ")
+        return text.include?("strange sense of serenity") || text.include?("heightened understanding of events around you")
+      end
       sleep 2
     end
     say "EXP didn't answer."
@@ -874,11 +884,11 @@ module ReimShot
   end
 
   def self.no_tutelage
-    "EXP doesn't show Fash'lo'nae's Tutelage, so repeat starts no new quest (plain ;reimshot still takes one)"
+    "neither Lumnis nor Fash'lo'nae's Tutelage is on, so repeat starts no new quest (plain ;reimshot still takes one)"
   end
 
   # A quest is over (or too nearly over to hunt). With `repeat`, the next trip round starts
-  # another if the Tutelage is still on.
+  # another if Lumnis or the Tutelage is still on.
   def self.end_quest(why)
     return finish(why) unless repeat?
     wrap_up(why)
@@ -930,12 +940,12 @@ module ReimShot
     if new_quest && premium_state(info) == :cooldown && (why = orb_refused)
       return finish("no quest running, the free daily entry is used and #{why}")
     end
-    return finish(no_tutelage) if new_quest && repeat? && !tutelage?
+    return finish(no_tutelage) if new_quest && repeat? && !bonus_exp?
     @entered ||= !new_quest
 
     @said = nil
     return end_quest("the quest ran out while resting") unless rest(new_quest && repeat? ? new_quest_mind : nil)
-    return finish(no_tutelage) if new_quest && repeat? && !tutelage?   # it can run out as the mind empties
+    return finish(no_tutelage) if new_quest && repeat? && !bonus_exp?   # it can run out as the mind empties
     prepare
     board
     info = info! # resting and walking take time
@@ -1017,7 +1027,7 @@ module ReimShot
       line
     })
     plan = if once? then "one hunt, for ;fizzcycle"
-           elsif repeat? then "one quest after another while the Tutelage lasts#{arg?('noorb') ? '' : ' (an orb charge each once the free entry is used)'}"
+           elsif repeat? then "one quest after another while Lumnis or the Tutelage lasts#{arg?('noorb') ? '' : ' (an orb charge each once the free entry is used)'}"
            else "one quest"
            end
     say "the Village of Reim, #{plan}. ;kill reimshot to stop."

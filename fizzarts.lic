@@ -4876,10 +4876,13 @@ module BlackArts
         BlackArts.data.current_admin = guild_town.find_nearest_by_tag("#{Char.prof.downcase} alchemy administrator")
       end
 
-      return if BlackArts.data.settings[:no_alchemy] && !BlackArts.data.settings[:buy_reagents] && !illusions_only
+      # Scott's fork (12/12): guild tasks with no_alchemy (no reagent buying) still need the default stow
+      # container. This used to return before loading any: with Alchemic Potions as the skill, free_hands sent
+      # `_drag #item #` (no container), the runestaff stayed in hand and the scepter/runestaff swap followed.
+      default_only = illusions_only || (BlackArts.data.settings[:no_alchemy] && !BlackArts.data.settings[:buy_reagents])
       return if just_basic
 
-      # Find the Containers we need: default, reagent, herb (just default when only training Illusions)
+      # Find the Containers we need: default, reagent, herb (just default when only doing guild tasks)
       container_match = /<a exist="([^"]+)" noun="[^"]+">[^(.]+\(([a-z]+)\)/
       loop {
         container_lines = Util.get_lines("stow list", /<output class="mono"\/>/)
@@ -4905,11 +4908,11 @@ module BlackArts
         end
       }
 
-      if !BlackArts.data.sacks["herb"] && !illusions_only
+      if !BlackArts.data.sacks["herb"] && !default_only
         Util.msg('error', ' The herb container is not set. Please use STOW SET in-game.')
         is_error = true
       end
-      if !BlackArts.data.sacks["reagent"] && !illusions_only
+      if !BlackArts.data.sacks["reagent"] && !default_only
         Util.msg('error', ' The reagent container is not set. Please use STOW SET in-game.')
         is_error = true
       end
@@ -4919,8 +4922,8 @@ module BlackArts
       end
       exit if is_error
 
-      # Illusions only: anything that would go in the herb or reagent container goes in the default one
-      if illusions_only
+      # Guild tasks only: anything that would go in the herb or reagent container goes in the default one
+      if default_only
         BlackArts.data.sacks["herb"] ||= BlackArts.data.sacks["default"]
         BlackArts.data.sacks["reagent"] ||= BlackArts.data.sacks["default"]
       end
@@ -5224,9 +5227,21 @@ module BlackArts
         fput 'stance defensive' unless stance =~ /defensive|guarded/
         Util.get_res('gird', BlackArts.data.get_regex) unless Skills.brawling >= (Char.level / 1.5)
         Util.go2(room_id)
-        Util.get_res('store right', BlackArts.data.put_regex) if checkright
-        Util.get_res('store left', BlackArts.data.put_regex) if checkleft
+        stored = []
+        stored << Util.get_res('store right', BlackArts.data.put_regex) if checkright
+        stored << Util.get_res('store left', BlackArts.data.put_regex) if checkleft
+        Util.unswap_rest_gear if stored.any? { |r| r.to_s =~ /won't fit/ }
       end
+    end
+
+    # Scott's fork (12/12): "Your scepter won't fit in the ebon staff sling" means the runestaff got filed in the
+    # scepter's sling. `;<Name>-rest away` sends both home (it pulls the runestaff out of the sling first), so
+    # the hand is free again; before, the scepter stayed out and the next task looped on "You need a free hand".
+    def self.unswap_rest_gear
+      rest_gear = "#{Char.name}-rest"
+      return unless Script.exists?(rest_gear)
+      Util.msg("info", " A weapon wouldn't fit where it lives: putting the staffs back home (;#{rest_gear} away).")
+      Script.run(rest_gear, "away")
     end
 
     def self.wait_rt
@@ -6670,6 +6685,23 @@ module BlackArts
       end
 
       return false
+    end
+
+    # Scott's fork (12/12): free a hand without touching the task's own items (the guild mortar, the jar). Whatever
+    # else is held goes to the stow container, or a plain stow if that fails; a weapon filed in the wrong place
+    # is sent home on the next run's first trip (;<Name>-rest away).
+    def self.free_hand_except(*keep_ids)
+      keep = keep_ids.flatten.compact.map(&:to_s)
+      [GameObj.right_hand, GameObj.left_hand].each { |hand|
+        next if hand.id.nil? || keep.include?(hand.id.to_s)
+        Util.msg("info", " A hand is full: putting away the #{hand.name} so the task can go on.")
+        Util.wait_rt
+        Inventory.single_drag(hand) if BlackArts.data.sacks["default"]
+        if [GameObj.right_hand, GameObj.left_hand].map(&:id).include?(hand.id)
+          Util.get_res("stow ##{hand.id}", BlackArts.data.put_regex)
+        end
+        return
+      }
     end
 
     def self.single_drag(item) # drags single item into container
@@ -9836,12 +9868,31 @@ module BlackArts
         end
 
         get_result = Util.get_res("get ##{grindable_id}", BlackArts.data.get_regex)
+        # Scott's fork (12/12): "You need a free hand" matches get_regex, so a full hand used to look like a
+        # good get and the grind below repeated "You need a free hand to do that." every 5 s for 2.5 hours
+        # (scepter stuck in hand, 14:10-16:38). Put the extra item away and try again; give up if that fails.
+        if get_result.to_s =~ /^You need a free hand/
+          Inventory.free_hand_except(task_mortar, grindable_id)
+          get_result = Util.get_res("get ##{grindable_id}", BlackArts.data.get_regex)
+          Tasks.give_up_grinding("both hands are still full") if get_result.to_s =~ /^You need a free hand/
+        end
 
         if get_result
+          grinds = 0
           loop {
-            grind_result = Util.get_command("grind ##{grindable_id}", /You take|ground as much as possible|as ground as it'?s going to get|^Grind what/)
+            grind_result = Util.get_command("grind ##{grindable_id}", /You take|ground as much as possible|as ground as it'?s going to get|^Grind what|^You need a free hand|^You need to put .+ in a mortar first/)
 
             break if grind_result.any? { |l| l =~ /ground as much as possible|as ground as it'?s going to get|^Grind what/ }
+
+            grinds += 1
+            Tasks.give_up_grinding("#{grinds} grinds and it still isn't ground") if grinds > 30
+            if grind_result.any? { |l| l =~ /^You need to put .+ in a mortar first/ }
+              # the jar never got emptied into the mortar: getting it again does that ("...empty its contents
+              # into your stone mortar", 12/12 16:39)
+              Util.get_res("get ##{grindable_id}", BlackArts.data.get_regex)
+            elsif grind_result.any? { |l| l =~ /^You need a free hand/ }
+              Inventory.free_hand_except(task_mortar, grindable_id)
+            end
           }
         else
           Util.msg('error', " Failed to get ingredient. Report this to EO to fix.")
@@ -9854,6 +9905,14 @@ module BlackArts
       }
 
       Util.get_res("put mortar", BlackArts.data.put_regex)
+    end
+
+    # Scott's fork (12/12): stop instead of looping. The guild mortar is tossed (`put mortar` makes it vanish, as at
+    # the end of a task) so the hands are empty; the task stays assigned and the next run picks it up again.
+    def self.give_up_grinding(why)
+      Util.msg('error', " Grinding task: #{why}. Stopping fizzarts; the task is still yours for the next run.")
+      Util.get_res("put mortar", BlackArts.data.put_regex) if [GameObj.right_hand, GameObj.left_hand].any? { |h| h.noun.to_s == 'mortar' }
+      exit
     end
 
     def self.grind_mine(reps)
@@ -10018,6 +10077,12 @@ if Script.current.vars.any? { |var| var =~ /help/ }
   exit
 end
 
+# Once per run: Util.travel puts the rest gear away on its first trip. Globals outlive the run, so this
+# reset has to come before ANY branch that exits: 12/11-12/12 it sat after the `alternate` branch, so
+# ;fizzcycle's ;fizzarts alternate never reset it, the put-away never ran again, and on 12/12 14:10 the
+# runestaff/scepter swap left a hand full and he stood in the reagent room for 2.5 hours.
+$fizzarts_rest_gear_done = false
+
 if Char.prof !~ /cleric|empath|sorcerer|wizard/i
   BlackArts::Util.msg("orange", " This script will not work for the #{Char.prof} class. Exiting...")
   exit
@@ -10072,7 +10137,6 @@ if Script.current.vars[1].nil? || BlackArts.data.interactive || BlackArts.data.a
   exit
 end
 
-$fizzarts_rest_gear_done = false # once per run: Util.travel puts the rest gear away on its first trip
 case Script.current.vars[1].downcase
 when 'buy'
   if (Time.now - BlackArts.data.last_alchemy_buy) > 600 || Script.current.vars[2] == 'force'
