@@ -11,6 +11,33 @@
 
 module BrayisPrep
 
+# The Landing Graveyard gate: push it, never BATTER it (12/12, Scott: "it doesn't need warrior
+# guild, it just needs to push the damn gate"). Lich's map has a Warrior of level 15+ leave the
+# Graveyard (room 4141 -> 4140) with BATTER GATE, which answers "You must be an active member
+# of the Warrior Guild to use this skill." -- and go2 retries it forever. Since he reached 15 on
+# 12/11 he sat at the closed gate on every walk home (3,282 tries that day, up to 11 minutes at
+# a time, until someone else opened it; 30+ minutes on 12/12). The way in already pushes.
+# This drops the batter branch from the LOADED map, so the way out pushes too. Every prep:
+# the map file is left alone, and a map reload or update brings the batter branch back.
+def self.push_graveyard_gate
+  room = Map[4141] or return
+  fix = lambda do |way, pattern|
+    src = way.respond_to?(:_dump) ? way._dump.to_s : way.to_s
+    out = src.sub(pattern, "")
+    out == src ? nil : StringProc.new(out)
+  end
+  way = fix.call(room.wayto["4140"], /elsif \(Stats\.prof == 'Warrior'\) and \(Stats\.level >= 15\);.*?fill_hands;\s*(?=else;)/m)
+  return unless way && !way._dump.include?("batter")
+
+  room.wayto["4140"] = way
+  time = fix.call(room.timeto["4140"], /elsif \(Stats\.prof == 'Warrior'\) and \(Stats\.level >= 15\); 5\.2; /)
+  room.timeto["4140"] = time if time
+  echo "Brayis-prep: the way out of the Graveyard gate (4141) now pushes it instead of battering"
+rescue StandardError => e
+  echo "Brayis-prep: couldn't patch the Graveyard gate route (#{e.message})"
+end
+push_graveyard_gate
+
 # clear hands -- "store weapon" routes the katana to the readied sheath per
 # the in-game STORE config (STORE SET WEAPON SHEATH); "stow all" mops up
 # anything left in the off-hand.
