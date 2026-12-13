@@ -21,7 +21,26 @@
 #      ask bigshot to rest (reason "Low health"), the way the disarm check does.
 #   3. A creature that may hold a weapon and that she hasn't finished with: CMAN DISARM it
 #      instead of swinging (see "Disarming first" below).
-#   4. stance offensive, one ATTACK.
+#   4. A werebear or greater orc, with mana to spare: one INCANT 1106 (Bone Shatter) first
+#      (see "Bone Shatter" below). It leaves only cast roundtime, so the swing still follows.
+#   5. stance offensive, one ATTACK.
+#
+# Bone Shatter (12/13, Scott: "let's throw in bone shatter (1106) to the mix, keeping a
+# reserve mana pool of 30 for healing spells. i think it will only be good for werebears and
+# greater orcs because darkwoods are non-corporeal"). For her darkwood profile (Upper
+# Trollfang). gswiki Bone_Shatter_(1106): a warding attack with impact crits, "will only work on
+# targets that have bones"; a target without any gives "...dissipates harmlessly, finding no
+# bones within to break." Below level 35 the target's TD gets -1 per level she's under 35.
+# A plain cast shows "Cast Roundtime 3 Seconds." (the wiki's sample), and the 3 s of HARD
+# roundtime is only for the channeled version, which needs an empty hand -- she has the
+# hammer and shield, so it's INCANT (at her current target) and then the swing.
+# Cost 6 (effect-list.xml; Spell[1106].mana_cost) -- cast only while checkmana >= 6 +
+# mana_reserve (30), re-read right before the incant, so she never overextends and always
+# keeps 30 for CURE BLOOD. Max mana was 84 on 12/13, so a full pool is ~8 casts before she's
+# down to plain swings. Only at bone_shatter_foes; a creature that turns out to have no
+# bones is struck off for the session ($hylotic_boneless). A wound that blocks casting
+# ("can't think clearly enough to prepare a spell") stops the casts for a minute.
+# She knew 1106 (SPELLS, 12/08-12/13) but had never cast it: NOT YET SEEN LIVE.
 #
 # Disarming first (12/11, Scott: "since death dirges disarm, we are going to train in that
 # and try to disarm them first!", then "she should also do disarm on anything holding a
@@ -92,6 +111,17 @@ module HyloticAttack
     2
   end
 
+  # Mana kept back for healing: Bone Shatter only while she'd still have this much after it.
+  def self.mana_reserve
+    30
+  end
+
+  # Bone Shatter (1106) only at creatures whose name contains one of these. Darkwoodes are
+  # left out (Scott, 12/13).
+  def self.bone_shatter_foes
+    ["werebear", "greater orc"]
+  end
+
   # --- patterns -------------------------------------------------------------------------
 
   WAIT_REFUSAL = /^\s*\.\.\.wait (\d+) sec|^Wait (\d+) sec/i unless defined?(WAIT_REFUSAL)
@@ -110,6 +140,11 @@ module HyloticAttack
   WEAPON_ATTACK = /\b(?:sword|swords|scimitar|broadsword|longsword|greatsword|warsword|shortsword|claidhmore|flamberge|falchion|cutlass|katana|sabre|saber|tulwar|kaskara|espadon|bidenhander|estoc|rapier|gauche|dagger|knife|kris|dirk|machete|cleaver|blade|axe|handaxe|battle-axe|waraxe|greataxe|jeddart-axe|hatchet|mattock|pick|mace|morning star|spikestar|flail|ball and chain|cudgel|club|hammer|sledgehammer|maul|staff|quarterstaff|runestaff|scepter|cane|walking stick|spear|trident|lance|halberd|awl-pike|fork|pitchfork|harpoon|gaff|scythe|javelin|whip|bow|crossbow|longbow|dart|flyssa|dhara|goupillon|sprinkler|half moon|chain)\b/i unless defined?(WEAPON_ATTACK)
   # ...but not spells ("Astral Spear (1408)", "Hammer of Kai") or a "dagger-sharp beak".
   NOT_A_WEAPON = /\(\d+\)|hammer of kai|beak/i unless defined?(NOT_A_WEAPON)
+  # INCANT 1106: the end of its reply (cast roundtime, a hindrance, or a refusal), and what
+  # it can say that changes what she does next.
+  CAST_DONE = /Roundtime|\[Spell Hindrance|^\s*\.\.\.wait|^Wait \d+ sec|can't think clearly enough|What were you referring to|Could not find|don't have a spell/i unless defined?(CAST_DONE)
+  CANT_CAST_WOUNDED = /can't think clearly enough to prepare a spell/i unless defined?(CANT_CAST_WOUNDED)
+  NO_BONES = /finding no bones within to break/i unless defined?(NO_BONES)
 
   # --- target ---------------------------------------------------------------------------
 
@@ -264,6 +299,52 @@ module HyloticAttack
     true
   end
 
+  # --- Bone Shatter (1106) at werebears and greater orcs --------------------------------
+
+  def self.bone_shatter_cost
+    cost = Spell[1106].mana_cost.to_i
+    cost.positive? ? cost : 6
+  rescue StandardError
+    6
+  end
+
+  def self.want_bone_shatter?(foe)
+    name = foe.name.to_s.downcase
+    return false unless bone_shatter_foes.any? { |n| name.include?(n) }
+
+    $hylotic_boneless = [] unless $hylotic_boneless.is_a?(Array)
+    return false if $hylotic_boneless.include?(name)
+    return false if $hylotic_cast_blocked_until && Time.now < $hylotic_cast_blocked_until
+    return false unless Spell[1106].known?
+
+    checkmana >= bone_shatter_cost + mana_reserve
+  end
+
+  # One INCANT 1106 at her current target (run TARGETs foe first). Cast roundtime only, so
+  # the caller still swings this pass.
+  def self.bone_shatter(foe)
+    return unless want_bone_shatter?(foe)
+
+    waitrt?
+    waitcastrt?
+    return if target_dead?(foe)
+
+    fput "release" if checkprep.to_s != "None"
+    # Live mana right before the incant: casting short overextends her.
+    return if checkmana < bone_shatter_cost + mana_reserve
+
+    reply = collect("incant 1106", 5, CAST_DONE)
+    if reply =~ NO_BONES
+      $hylotic_boneless << foe.name.to_s.downcase
+      echo "bone shatter: #{foe.name} has no bones -- no more casts at those this session"
+    elsif reply =~ CANT_CAST_WOUNDED
+      $hylotic_cast_blocked_until = Time.now + 60
+      echo "bone shatter: a wound keeps her from casting -- just swinging for a minute"
+    end
+    pause 0.2
+    waitrt?
+  end
+
   # --- disarm ---------------------------------------------------------------------------
 
   def self.handle_disarmed
@@ -354,6 +435,14 @@ module HyloticAttack
     end
     return if target_dead?(foe)
 
+    begin
+      bone_shatter(foe)
+    rescue StandardError => e
+      echo "Hylotic-attack: bone shatter failed (#{e.class}: #{e.message})"
+    end
+    return if target_dead?(foe)
+
+    waitrt?
     fput "stance offensive" if Char.stance.to_s !~ /offensive/i
     fput "attack"
     waitrt?
