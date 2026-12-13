@@ -246,7 +246,8 @@ It picks the instrument in this order: the command line, then `;vars set instrum
 - **Commands** (type them with no leading semicolon while it runs; `stats` and `help` also work as `;playsongs stats`):
   `playsongs stats`, `pause` (stow the instrument after the current song and wait), `resume`, `tune`, `help`. Abbreviations of
   three or more letters work.
-- **Auto-pause.** It pauses and stows the instrument for as long as `;eloot sell` runs. For casters that need a hand
+- **Auto-pause.** It pauses and stows the instrument for as long as `;eloot sell` or `;fizzarts` (guild work needs
+  both hands) runs; it checks between songs, so a song already playing is not interrupted. For casters that need a hand
   free while hunting, `;vars set playsongs_pause_for_bigshot=true` also pauses it while bigshot is hunting
   (`$bigshot_status` other than ready / resting / rest_stop), but not while bigshot is resting in town.
 - **Who starts it.** The `-prerest` scripts start it, and the `-prep` scripts always kill it first (which stows the

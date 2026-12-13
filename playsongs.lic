@@ -323,7 +323,8 @@ module Playsongs
   # match to actually count as blocking (checked only once a name/arg match
   # is already found).
   EXCLUSIVE_SCRIPTS = [
-    { name: 'eloot', arg_pattern: /sell/i } # only "eloot sell", not eloot alone
+    { name: 'eloot', arg_pattern: /sell/i }, # only "eloot sell", not eloot alone
+    { name: 'fizzarts', arg_pattern: nil }   # guild work needs both hands
   ] + (PAUSE_FOR_BIGSHOT ? [{
     name: 'bigshot',
     arg_pattern: nil,
