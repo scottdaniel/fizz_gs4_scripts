@@ -30,6 +30,8 @@
 #                                visions. Vvrael witches, black voids and worms are
 #                                hazards (11.04, see hazard?): never cast at, walked away
 #                                from.
+#   * lost soul (Plane Five)   -> Corrupt Essence (703), like the vaespilon: it casts Elemental
+#                                Dispel (417). No Web (12/13): it falls straight through.
 #   * anything unrecognised    -> Web (118), same as -base.
 #   * IN REIM (11/29)          -> no Web at all: the creatures go berserk and tear out of it (24 of 87
 #                                webs that day). Grasp of the Grave (709) is the disable. NEVER recast
@@ -376,17 +378,26 @@ def no_animate_hunt?
   op.is_a?(Hash) && %w[minotaurs plane5].include?(op["profile_current"].to_s.strip.downcase)
 end
 
-# --- casters that must be silenced first (12/13) ----------------------------
-# Vaespilon (Rift, Plane Five, L93) cast Implosion, which can vaporize him, and can walk in with a spell
-# already prepared. Corrupt Essence goes out before anything else. The haze blocks casting for 15 s (gswiki
-# 703; preparing is not blocked), so it is recast when that runs out. Methods, not constants, so an edit
-# applies on the next launch.
-def dangerous_caster?(foe)
-  foe && foe.name.to_s =~ /vaespilon/i ? true : false
+# Web doesn't hold these: "A lost soul laughs maniacally as the webbing falls right through him!" (the
+# ancient one too). A METHOD so an edit applies on the next launch.
+def web_proof?(foe)
+  foe && foe.name.to_s =~ /\blost soul\b/i ? true : false
 end
 
+# --- casters that must be silenced first (12/13) ----------------------------
+# Rift Plane Five. Vaespilon (L93) cast Implosion, which can vaporize him, and can walk in with a spell
+# already prepared; lost souls (L91) cast Elemental Dispel (417), which strips spells. Corrupt Essence
+# goes out before anything else, vaespilon first. The haze blocks casting for a short while
+# (preparing is not blocked), so it is recast when haze_seconds are up. Methods, not constants, so an edit
+# applies on the next launch.
+def dangerous_caster?(foe)
+  foe && foe.name.to_s =~ /vaespilon|\blost soul\b/i ? true : false
+end
+
+# gswiki says 15 s; in game it varies and is often shorter (both of his seen to expire on 12/13 lasted 10 s,
+# and the commonest in the older logs is 8 s), so recast early: 703 costs 3 mana.
 def haze_seconds
-  15
+  8
 end
 
 def haze_tries
@@ -401,9 +412,9 @@ def hazed?(t)
   Time.now.to_f < ($ult_hazed ||= {})[t.id.to_i].to_f
 end
 
-# Every vaespilon in the room, targeted or not, whatever ult_cc and the mana reserve say.
+# Every one in the room, targeted or not, whatever ult_cc and the mana reserve say.
 def silence_dangerous
-  hostiles.select { |t| dangerous_caster?(t) }.each do |t|
+  hostiles.select { |t| dangerous_caster?(t) }.sort_by { |t| t.name.to_s =~ /vaespilon/i ? 0 : 1 }.each do |t|
     next if hazed?(t) || Time.now.to_f < ($ult_haze_wait ||= {})[t.id.to_i].to_f
     haze_tries.times do
       break if target_dead?(t) || checkmana < SPELL_CORRUPT_MANA
@@ -428,7 +439,7 @@ end
 
 # Web until the endroll clears WEB_ENDROLL (or WEB_MAX_TRIES). Once per target.
 def land_web(foe)
-  return if $ult_webbed_id == foe.id.to_i
+  return if web_proof?(foe) || $ult_webbed_id == foe.id.to_i
   tries = 0
   while tries < WEB_MAX_TRIES
     return if target_dead?(foe)
@@ -822,7 +833,7 @@ def crowd_control(foe, reserve = nil)
     elsif grasp_disable?
       next                             # Reim: nothing creature by creature; the swarm Grasp above is it
     else
-      next if rec[:webbed]
+      next if rec[:webbed] || web_proof?(t)
       next unless cc_ok?(SPELL_WEB_MANA, reserve)
       cast_at(118, t.id)
       rec[:webbed] = true

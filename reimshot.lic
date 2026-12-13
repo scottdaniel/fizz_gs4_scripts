@@ -4,8 +4,12 @@
         game: gemstone
         tags: reim, bigshot, hunting, afk
     requires: Lich > 5.14.2, bigshot, go2, symbolz, and the character's own <Name>-prep, <Name>-prerest and <Name>-attack-reim
-     version: 0.6
+     version: 0.7
         note: Written with assistance from Claude (Anthropic).
+
+  0.7 (12/13): before a trip that needs an orb charge, looks for an orb in your boot (takes it out and puts it
+  straight back). A spent orb crumbles, and until now that only showed at the chains, after the whole prep had
+  used its scrolls and rubs. With no orb, `check` and `once` say so and ;fizzcycle hunts the loaded profile.
 
   0.6 (12/12, Scott: keep using orbs while on Lumnis OR Fash'lo'nae): `tutelage` now allows an orb charge while
   EXP shows a running Gift of Lumnis ("a strange sense of serenity") as well as Fash'lo'nae's Tutelage. The
@@ -230,12 +234,24 @@ module ReimShot
   def self.once?;  arg?("once");  end
   def self.check?; arg?("check"); end
 
+  # Is there an orb in the boot to rub? Taken out and put straight back, nothing rubbed. A spent orb
+  # crumbles, so one that is there is good. true when it can't tell (both hands full, or no answer).
+  def self.orb_in_boot?
+    return true if GameObj.left_hand.id && GameObj.right_hand.id
+    waitrt?
+    reply = dothistimeout("get orb from my boot", 5, /You remove|Get what|could not find|What were you referring|hands are full|need a free hand/i).to_s
+    return reply !~ /Get what|could not find|What were you referring/i unless reply =~ /You remove/i
+    fput "put orb in my boot"
+    true
+  end
+
   # Why no orb charge may be spent for a new quest (a phrase), or nil: you said noorb, or you said
   # `tutelage` and neither Lumnis nor the Tutelage is on (asked only now, when a charge is next). The free
   # daily entry never needs either.
   def self.orb_refused
     return "you said noorb" if arg?("noorb")
     return "neither Lumnis nor the Tutelage is on" if arg?("tutelage") && !bonus_exp?
+    return "there's no orb in your boot" unless orb_in_boot?
     nil
   end
 
@@ -635,7 +651,7 @@ module ReimShot
       say "both hands are full: can't take the orb out of your boot."
       return false
     end
-    reply = dothistimeout("get orb from my boot", 5, /You remove|could not find|What were you referring|hands are full|need a free hand/i).to_s
+    reply = dothistimeout("get orb from my boot", 5, /You remove|Get what|could not find|What were you referring|hands are full|need a free hand/i).to_s
     unless reply =~ /You remove/i
       say "no orb came out of the boot: #{reply.strip[0, 90]}"
       return false
@@ -832,6 +848,8 @@ module ReimShot
     end
     # a charge is next: only on Lumnis or the Tutelage, if you said so ($reimshot_retry stays the free entry's wait)
     return "no quest is running and the free daily entry is used (#{info[:premium_wait]}), and neither Lumnis nor the Tutelage is on: no orb charge without one" if arg?("tutelage") && !bonus_exp?
+    # $reimshot_retry stays the free entry's wait; ;fizzcycle asks again within 15 minutes anyway
+    return "no quest is running, the free daily entry is used (#{info[:premium_wait]}) and there's no orb in your boot" unless orb_in_boot?
     $reimshot_retry = nil
     nil
   end
@@ -853,7 +871,7 @@ module ReimShot
     }
   end
 
-  # `;reimshot check`: nothing moves.
+  # `;reimshot check`: you don't move (when a charge is next, the orb comes out of your boot and goes back).
   def self.check
     info = info!
     $reimshot_home = rest_room
