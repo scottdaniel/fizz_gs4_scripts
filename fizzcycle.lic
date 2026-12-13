@@ -4,8 +4,13 @@
         game: gemstone
         tags: alchemy, guild, bigshot, hunting, afk
     requires: Lich > 5.14.2, bigshot, fizzarts, go2 (and fizzfuse, if mdemon_refresh runs)
-     version: 0.8
+     version: 0.9
         note: Written with assistance from Claude (Anthropic).
+
+  0.9 (12/13, Scott): `fizzcycle finish`, typed while this runs (the semicolon is optional), stops it cleanly:
+  what's going on is allowed to end (fizzarts stops at its next turn-in, a hunt runs its usual course), then
+  you're walked to the resting room, `<Name>-rest` runs and it stops. A wait ends at once. If you've walked
+  off on an errand you aren't moved.
 
   0.8 (12/10, Scott): when ;fizzarts reports everything it trains is mastered ($fizzarts_mastered, Illusions
   at rank 63), guild work stops for good: the hunts and rests carry on without the guild trips.
@@ -80,7 +85,8 @@
           ;fizzcycle reim
           ;fizzcycle reim orb          (an orb charge for a new quest when the free entry is used, Lumnis or Tutelage only)
           ;fizzcycle reim until 20:30
-  Stop:   ;kill fizzcycle   (a fizzarts or bigshot already running carries on by itself)
+  Stop:   fizzcycle finish   (typed while it runs: stop once what's going on has ended, see 0.9)
+          ;kill fizzcycle    (at once; a fizzarts or bigshot already running carries on by itself)
 =end
 
 module FizzCycle
@@ -288,6 +294,37 @@ module FizzCycle
     Time.now - @refresh_since < refresh_wait_seconds
   end
 
+  # --- finish ------------------------------------------------------------------------
+
+  def self.finish_hook; "fizzcycle_finish"; end
+
+  # "fizzcycle finish", with or without the semicolon (";fizzc finish" too). The hook swallows the line, so
+  # neither the game nor Lich sees it.
+  def self.watch_for_finish
+    UpstreamHook.remove(finish_hook)
+    UpstreamHook.add(finish_hook, proc { |line|
+      if line =~ /\A(?:<c>)?;?fizzc\w*\s+finish\b/i
+        @finish = true
+        respond "[fizzcycle] finishing: what's going on is allowed to end, then to the resting room and stop."
+        nil
+      else
+        line
+      end
+    })
+  end
+
+  # Nothing is running any more: to the resting room (unless you've gone off on an errand) and stop.
+  def self.finish_up
+    if wandered_off?
+      say "finished, as you asked. You've left the resting room, so you stay where you are."
+    else
+      go_home
+      rest_ready
+      say "finished, as you asked: you're in the resting room."
+    end
+    exit
+  end
+
   # --- the two halves -------------------------------------------------------------
 
   def self.run_to_end(name, arg)
@@ -315,7 +352,8 @@ module FizzCycle
     started = Time.now
     run_to_end("fizzarts", "alternate") do
       next if $fizzarts_wrap_up
-      why = if winding_down? then "it's nearly #{stop_clock}"
+      why = if @finish then "you asked to finish"
+            elsif winding_down? then "it's nearly #{stop_clock}"
             elsif Time.now - started >= craft_limit_seconds then "it has had #{craft_limit_seconds / 60} minutes"
             elsif invoker_due_within?(invoker_wrap_seconds) then "the invoker is due"
             end
@@ -455,6 +493,7 @@ module FizzCycle
       sleep 5
       return
     end
+    return finish_up if @finish
     hunt_kind # Reim or the loaded profile: home and the rest numbers follow it
     if wandered_off?
       say_once(:away, "you've left the resting room: nothing more until you're back (;go2 #{resting_room}).")
@@ -478,6 +517,8 @@ module FizzCycle
       return
     end
 
+    return if @finish # typed during the checks above: the next step finishes
+
     waiting = waiting_for
     # After guild work it's the hunt's turn. Only a full mind sends you back to the guild instead
     # (it drains there too); mana and spirit are rested for, or guild work with no waits (Guild
@@ -493,7 +534,7 @@ module FizzCycle
       sleep 10
     else
       go_home
-      return if $go4invoker_away || invoker_due_within?(invoker_hold_seconds) # it came due on the walk
+      return if @finish || $go4invoker_away || invoker_due_within?(invoker_hold_seconds) # typed, or it came due, on the walk
       @said = nil
       hunt
       @hunt_next = false
@@ -537,6 +578,7 @@ module FizzCycle
     @hunt_called = false
     @orb_late_said = false
     @rest_ready = false
+    @finish = false
     @args = Script.current.vars[1..].to_a.join(" ").downcase
     @reim = @args =~ /\breim\b/ ? true : false
     @orb = @args =~ /\borb\b/ ? true : false
@@ -545,7 +587,8 @@ module FizzCycle
     return say(problem) if problem
 
     hunts = @reim ? "Reim hunts (;reimshot once#{@orb ? ", an orb charge for a new quest when the free entry is used, on Lumnis or the Tutelage" : ', free entry only'}; the loaded bigshot profile, #{setting('profile_current')}, resting in room #{resting_room}, when Reim can't be hunted)" : ";bigshot single (profile #{setting('profile_current')}, resting room #{resting_room})"
-    say "alternating ;fizzarts with #{hunts}. ;kill fizzcycle to stop."
+    watch_for_finish
+    say "alternating ;fizzarts with #{hunts}. Type `fizzcycle finish` to stop after what's running (;kill fizzcycle: at once)."
     say "stopping at #{stop_clock}#{@stop_at.day == Time.now.day ? '' : ' tomorrow'}: nothing new starts from #{(@stop_at - stop_lead_seconds).strftime('%H:%M')}." if @stop_at
     if Script.running?("go4invoker") && !$go4invoker_next_visit
       say "!! this go4invoker can't tell me when its visits are: ;kill go4invoker, then ;go4invoker."
@@ -554,6 +597,6 @@ module FizzCycle
   end
 end
 
-before_dying { $fizzarts_wrap_up = false }
+before_dying { $fizzarts_wrap_up = false; UpstreamHook.remove("fizzcycle_finish") }
 
 FizzCycle.run
