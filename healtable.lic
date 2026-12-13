@@ -17,9 +17,10 @@
   leave only as she heals others. So she links once per visit and never re-links mid-visit
   (what's left goes to eherbs), keeps her own copy of the list in
   data/<game>/healtable/heals-<Name>.json, and lists who is full in her file; go4heal sends them
-  straight to eherbs. Not known yet (not on the wiki): characters or accounts, whether logout
-  clears it, and the game's refusal text -- an unexpected answer to TOUCH LINK or TRANSFER is
-  echoed with "!!" so the log shows it.
+  straight to eherbs. fcure.lic (heals by hand) adds its links to the same file, so she reads it
+  again before each new entry and on every heartbeat. Not known yet (not on the wiki):
+  characters or accounts, whether logout clears it, and the game's refusal text -- an
+  unexpected answer to TOUCH LINK or TRANSFER is echoed with "!!" so the log shows it.
 
   How the others know she's there: every 10 seconds she rewrites
   data/<game>/healtable/healer-<Name>.json (her table room, the room outside it, her mana, the worst
@@ -66,6 +67,12 @@
       Brayis fade away."). "You feel the faint bond of empathy shared between yourself and Brayis
       fade." came twice (14:44:17, 14:44:28) and is NOT the link ending: the blood went over after
       the first one. Wave to walk-back: 51 seconds; eherbs then had nothing to do.
+    * 12/13 (Fizzleworth, by hand and ;ecure): TRANSFER with no link: "You must establish an
+      empathic link with Fizzleworth [TOUCH Fizzleworth LINK] before you can transfer his
+      wounds."; while it forms: "You must wait for the empathic link to form before you can
+      transfer any of Fizzleworth's wounds." (she waits for the forged line and tries again);
+      TOUCH again while it forms: "You are already empathically linked with Fizzleworth." (taken
+      as linked).
     * CURE <location> heals her own wound there one step per cast ("Your right leg feels better.");
       CURE BLOOD heals blood (12/08: "You feel a little better.", 10 s roundtime). Curing a wound
       can leave a scar (see cure_part); scars she can't cure don't stop her taking more wounds
@@ -340,7 +347,9 @@ module HealTable
     @heals = Array(data && data['heals']).select { |h| h.is_a?(Hash) && h['name'] }.last(heal_list_size)
   end
 
+  # fcure.lic writes this file too (heals done by hand), so read it again before adding.
   def record_heal(name)
+    load_heals
     @heals = (Array(@heals) + [{ 'name' => name, 'at' => now.to_f }]).last(heal_list_size)
     write_json(heals_file, 'heals' => @heals)
   rescue StandardError => e
@@ -390,6 +399,7 @@ module HealTable
   end
 
   def beat
+    load_heals # picks up heals fcure recorded
     write_json(my_file, snapshot)
   rescue StandardError => e
     say "couldn't write #{my_file}: #{e.message}"
@@ -686,7 +696,7 @@ module HealTable
   end
 
   def link_pattern(name)
-    /\AYou sense a successful empathic link has been forged between you and #{name}|\AYou are unable to establish another empathic link|\AI could not find|\AWhat were you referring|\AYou can't/
+    /\AYou sense a successful empathic link has been forged between you and #{name}|\AYou are already empathically linked with #{name}|\AYou are unable to establish another empathic link|\AI could not find|\AWhat were you referring|\AYou can't/
   end
 
   # The first answer to TOUCH <name> LINK ("As you touch Brayis, you concentrate on establishing
@@ -727,6 +737,14 @@ module HealTable
         record_heal(name)
         waitrt?
         return true
+      when /already empathically linked/
+        # Linked by hand (or by fcure) a moment ago; it may still be forming, which take() waits
+        # out. 12/13 16:16:34: "You are already empathically linked with Fizzleworth." came while
+        # the link was still forming, five seconds before "...has been forged...".
+        @linked = name
+        @linked_until = now + 150
+        record_heal(name)
+        return true
       when /unable to establish another/
         put "unlink"
         sleep 2
@@ -757,8 +775,11 @@ module HealTable
   # 12/09 14:44:08: "You focus on Brayis and narrow your concentration, reaching out to him with
   # your mind." / "Brayis's back wound gradually fades, forming on your back instead."; blood:
   # "You infuse Brayis with your own strength, and he appears entirely restored."
+  # No link: "You must establish an empathic link with Fizzleworth [TOUCH Fizzleworth LINK] before
+  # you can transfer his wounds."; still forming: "You must wait for the empathic link to form
+  # before you can transfer any of Fizzleworth's wounds." (12/13 16:15-16:16, ;ecure by hand).
   def transfer_pattern
-    /gradually fades|forming on your|\AYou infuse|standards of conduct|\ATransfer from whom|\AYou must heal your own|\AYou strain to do the transfer|too weak to act on|does not appear to be|\AYou need/
+    /gradually fades|forming on your|\AYou infuse|\AYou must establish an empathic link|\AYou must wait for the empathic link to form|standards of conduct|\ATransfer from whom|\AYou must heal your own|\AYou strain to do the transfer|too weak to act on|does not appear to be|\AYou need/
   end
 
   # TRANSFER one body part; true once it has really landed on her.
@@ -773,8 +794,16 @@ module HealTable
       m = mark
       put "transfer #{name} #{part_words[part]}"
       line = wait_line(m, transfer_pattern, 8)
+      if line =~ /\AYou must wait for the empathic link to form/
+        wait_line(m, /\AYou sense a successful empathic link has been forged between you and #{name}/, 35)
+        next
+      end
       # healbot_actions repeats the command on this one (a confirm step).
       break unless line =~ /standards of conduct/
+    end
+    if line =~ /\AYou must establish an empathic link/
+      @linked = nil
+      return false
     end
     if line.nil?
       heard = lines_since(m)
@@ -791,7 +820,8 @@ module HealTable
 
   def take_blood(name)
     h0 = checkhealth.to_i
-    send_and_wait("transfer #{name}", transfer_pattern, 8)
+    line = send_and_wait("transfer #{name}", transfer_pattern, 8)
+    @linked = nil if line =~ /\AYou must establish an empathic link/
     wait_secs(4) { checkhealth.to_i < h0 }
     checkhealth.to_i < h0
   end

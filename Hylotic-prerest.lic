@@ -7,57 +7,26 @@
 #Htrow-prerest.lic.
 #
 #Left out on purpose: timequit (no quit schedule). Since 12/10 she heals herself
-#with ecure between hunts and eherbs pays only for what she can't cure yet.
+#between hunts (ecure, fcure since 12/13) and eherbs pays only for what she can't cure yet.
 
 module HyloticPrerest
 
-ECURE_LIMIT = 600 unless defined?(ECURE_LIMIT) # seconds ecure may take before eherbs takes over
-# Empath Base ranks that cure head / nerve scars of rank 2-3: Head Scar Repair (1113) and
-# System Scar Repair (1112) plus 4 ranks (gswiki Empath Base; the caps healtable.lic uses).
-ECURE_SCAR_RANKS = { 'head' => 17, 'nsys' => 16 }.freeze unless defined?(ECURE_SCAR_RANKS)
+CURE_LIMIT = 600 unless defined?(CURE_LIMIT) # seconds fcure may take before eherbs takes over
 
-# ecure is stuck for good once it has cured a head or nerve wound that sat beside a scar of 2+
-# there that she can't cure yet: before each cure on those two parts it heals their SCAR down
-# to 1 ("head/nerve priority", always on -- its `||= true` ignores a saved false), and it
-# repeats that scar cure forever. (A cure that only leaves such a scar behind doesn't hang it:
-# ecure moves on.) `risky` = parts seen with a wound and a 2+ scar at the same time.
-def self.ecure_stuck_on(risky)
-  ECURE_SCAR_RANKS.each do |part, ranks|
-    next if !risky[part] || Spells.empath.to_i >= ranks
-    return part if Wounds.send(part).to_i.zero? && Scars.send(part).to_i >= 2
-  end
-  nil
-end
-
-# Runs ecure and stops it if it gets stuck (above) or runs past ECURE_LIMIT.
-def self.hylotic_ecure
-  risky = {}
-  note = lambda do
-    ECURE_SCAR_RANKS.each_key do |part|
-      risky[part] = true if Wounds.send(part).to_i > 0 && Scars.send(part).to_i >= 2
-    end
-  end
-  note.call
-  return unless Script.start("ecure")
+# Runs fcure (since 12/13; ecure before) and stops it if it runs past CURE_LIMIT. fcure is
+# ecure for a free account: it skips what she can't cure yet instead of retrying it, so the
+# head/nerve-scar hang this used to watch for (ecure 2.0.4, 12/10) can't happen.
+def self.hylotic_cure
+  return unless Script.start("fcure")
 
   started = Time.now
-  why = nil
-  while Script.running?("ecure")
-    note.call
-    if (part = ecure_stuck_on(risky))
-      why = "a #{part == 'nsys' ? 'nerve' : part} scar she can't cure yet"
-    elsif Time.now - started > ECURE_LIMIT
-      why = "#{ECURE_LIMIT / 60} minutes"
-    end
-    break if why
-    sleep 0.5
-  end
-  return unless why
+  sleep 0.5 while Script.running?("fcure") && Time.now - started <= CURE_LIMIT
+  return unless Script.running?("fcure")
 
-  Script.kill("ecure")
+  Script.kill("fcure")
   give_up = Time.now + 5
-  sleep 0.2 while Script.running?("ecure") && Time.now < give_up
-  echo "stopped ecure (#{why}) -- eherbs heals the rest."
+  sleep 0.2 while Script.running?("fcure") && Time.now < give_up
+  echo "stopped fcure (#{CURE_LIMIT / 60} minutes) -- eherbs heals the rest."
   waitrt?
   waitcastrt?
 end
@@ -77,14 +46,12 @@ Script.run("bounty_chooser", "deliver")
 
 # Her own healing first, then eherbs for what she can't heal yet (12/10, Scott: "she can
 # probably just use ecure now that she's level 9, run eherbs after for any scars that she
-# can't take care of"). At 9 Empath Base ranks (12/10) she cures every limb, nerve, head and
-# neck wound, but chest, abdomen, back and eye wounds only when minor (serious ones from 10
-# ranks), and no scars at all (Scar Repair 1111-1114, from 11 ranks). Her ecure settings
-# leave scars alone (every scar level 3 since 12/10, in lich.db3 -- ;ecure --list shows
-# them), so eherbs buys herbs only for her scars and any serious organ or eye wound.
-# ecure runs under a watch (hylotic_ecure above): stopped if a head or nerve scar would
-# hang it, or after 10 minutes, and eherbs heals whatever is left either way.
-hylotic_ecure
+# can't take care of"). fcure since 12/13: it cures only what her Empath Base ranks allow
+# (wounds: minor from each spell, worse 5 ranks later; scars from Scar Repair 1111-1114, worse
+# 4 ranks later) and says what it leaves, so eherbs buys herbs only for that. fcure keeps its
+# own settings (;fcure --list), all 0 = cure everything she can; her old ;ecure settings left
+# scars alone. Stopped after 10 minutes either way, and eherbs heals whatever is left.
+hylotic_cure
 Script.run("eherbs")
 Script.start("eloot_guard") unless Script.running?("eloot_guard")  # unpauses eloot when its containers are full
 Script.run("diskwait")  # eloot only finds the disk's boxes if the disk is here when the sell starts (10/28); "Healotic disk" followed him 12/07
