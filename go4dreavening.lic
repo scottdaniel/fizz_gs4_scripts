@@ -15,7 +15,20 @@
   lnet.lic hands those channel lines to every running script (Script.new_downstream), so this
   reads them with get. A DownstreamHook never sees them (see dreavening_weapon's 10/27 history).
 
-  What it does, only while afk_now is on (;afk on starts it on free accounts, ;afk off stops it):
+  Every character runs it (;afk on starts it, ;afk off stops it; free accounts first, from
+  12/08; Fizzlestiks 12/11; everyone 12/12). It goes from Wehnimer's Landing and, since 12/13,
+  Icemule Trace (a short walk with go2): a character resting farther off keeps the invoker (see
+  in_town?). go4invoker skips a visit when a Dreavening this would go to is due before the
+  spells run out.
+
+  Logs 10/19-12/11 (146 events): the regular ones start at 03:00, 15:00, 19:00 and 23:00
+  (game time, US Eastern), usually 0-25 min past the hour, now and then up to 2 hours late
+  (15:00 and 23:00); never at 07:00 or 11:00. Each slot happened on about 2 days in 3. The
+  spell-up gives a full 4:10 of the invoker's spells (12/11 15:09: Elemental Defense I,
+  Resist Elements, Mobility, Foresight, Mindward all 4:07), so 19:00, 23:00 and 03:00 carry
+  each other, and only the 07:00-15:00 stretch (or a slot that doesn't happen) needs her.
+
+  What it does, only while afk_now is on:
     * When an event is announced, a hunting bigshot is told to rest ($bigshot_should_rest),
       up to force_before minutes before the start. A bigshot already resting is caught there.
     * Once bigshot is resting in its resting room it is paused, its rest chores (the profile's
@@ -47,10 +60,10 @@
       weapon readying are dreavening.lic's and dreavening_weapon.lic's job (both autostart).
       This starts dreavening if it isn't running.
     * While fizzbounty or ebounty drives bigshot (bounty mode reads $bigshot_should_rest as
-      "bounty done"), it leaves the event alone.
+      "bounty done"), or reimshot is in a Reim run, it leaves the event alone.
 
   Usage:
-    ;go4dreavening            watch and go (;afk on starts this on free accounts)
+    ;go4dreavening            watch and go (;afk on starts this, see above)
     ;go4dreavening bigshot    the same, but only while bigshot runs (deadexit's ;afk resume
                               starts this after a login that finds afk_now still on)
     ;go4dreavening now        go to the table right now, wait for the end, come back
@@ -105,6 +118,22 @@ module Go4Dreavening
 
   # They run bigshot in bounty mode, where $bigshot_should_rest means "bounty done".
   def bounty_drivers; %w[fizzbounty ebounty]; end
+
+  # Runs that can't be walked out of: a Reim run loses the quest (and the orb charges it cost).
+  def stand_aside_for; %w[reimshot]; end
+
+  # Trips start from Wehnimer's Landing, where the Wayside Inn is, or Icemule Trace (Scott 12/13:
+  # go2 walks to 3619 easily). Characters resting farther off (12/12: Picko and Salvi in River's
+  # Rest, Noebbly in Ta'Vaalor) keep the invoker.
+  def town_pattern; /Wehnimer's Landing|Icemule Trace/i; end
+
+  def in_town?(id)
+    return false if id.nil?
+
+    Room[id]&.location.to_s =~ town_pattern ? true : false
+  rescue StandardError
+    false
+  end
 
   def now; Time.now; end
 
@@ -485,6 +514,11 @@ module Go4Dreavening
   end
 
   def solo_tick
+    unless in_town?(home_room)
+      say "room #{room_id.inspect} is too far from the Wayside Inn -- leaving this Dreavening alone." unless @far_said == @event_id
+      @far_said = @event_id
+      return :too_far
+    end
     return :solo_waiting unless table_open?
 
     busy = solo_chores.select { |n| Script.running?(n) }
@@ -518,6 +552,11 @@ module Go4Dreavening
       @bounty_said = @event_id
       return :bounty_running
     end
+    if (run = stand_aside_for.find { |n| Script.running?(n) })
+      say "#{run} is running -- leaving this Dreavening alone." unless @bounty_said == @event_id
+      @bounty_said = @event_id
+      return :stand_aside
+    end
     unless bigshot?
       return :no_bigshot if $go4dreavening_bigshot_only
 
@@ -525,6 +564,11 @@ module Go4Dreavening
     end
     return :bigshot_paused if Script.paused?("bigshot") # someone else (deader, go4invoker) paused it
     return :no_resting_room if resting_room.nil?
+    unless in_town?(resting_room)
+      say "bigshot rests in room #{resting_room}, too far from the Wayside Inn -- leaving this Dreavening alone." unless @far_said == @event_id
+      @far_said = @event_id
+      return :too_far
+    end
 
     if resting_at_home?
       @handled_event = @event_id
@@ -555,6 +599,26 @@ module Go4Dreavening
     end
   end
 
+  # Whether the next Dreavening would be gone to, the way tick decides it, apart from
+  # the moment-to-moment things (rest chores, a creature in the room). go4invoker reads it: it
+  # skips an invoker visit for a Dreavening only when this is true.
+  def covers?
+    return false unless afk_now?
+    return false if (bounty_drivers + stand_aside_for).any? { |n| Script.running?(n) }
+    return in_town?(resting_room) if bigshot?
+
+    !$go4dreavening_bigshot_only && in_town?(home_room)
+  rescue StandardError
+    false
+  end
+
+  # For go4invoker: $go4dreavening_covers (above) and $go4dreavening_start, the announced
+  # start of the coming Dreavening (Time), nil when none is announced.
+  def publish
+    $go4dreavening_covers = covers?
+    $go4dreavening_start = event_over? ? nil : @start_at
+  end
+
   def watch
     say "watching#{' (only while bigshot runs)' if $go4dreavening_bigshot_only}. #{status_line}"
     loop do
@@ -566,6 +630,7 @@ module Go4Dreavening
         unpause_bigshot
       end
       $go4dreavening_status = status_line
+      publish
       sleep poll_seconds
     end
   end
@@ -583,6 +648,7 @@ module Go4Dreavening
     @forced_event = nil
     @solo_said = nil
     @bounty_said = nil
+    @far_said = nil
     @invited_at = nil
     @joined_at = nil
     @ignored_at = nil
@@ -612,6 +678,8 @@ before_dying do
   $go4dreavening_away = nil
   $go4dreavening_status = nil
   $go4dreavening_bigshot_only = nil
+  $go4dreavening_covers = nil
+  $go4dreavening_start = nil
 end
 
 Go4Dreavening.run(Script.current.vars[1])

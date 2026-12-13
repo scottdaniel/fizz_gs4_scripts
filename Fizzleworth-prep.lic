@@ -127,11 +127,12 @@ def self.sync_ewander_boundaries
 end
 
 # Hunts with no Animate Dead, so no spare weapon to buy (Scott 11/27: on minotaurs it wastes mana and the demon
-# never catches up with the claidhmore; Fizzleworth-attack-ultima no longer animates there). Goes by the loaded
-# bigshot profile's name. A METHOD so an edit applies on the next run.
+# never catches up with the claidhmore; Fizzleworth-attack-ultima no longer animates there). Rift Plane Five too
+# (12/13): everything there is undead. Goes by the loaded bigshot profile's name. A METHOD so an edit applies on
+# the next run.
 def self.no_animate_hunt?
   op = (UserVars.op rescue nil)
-  op.is_a?(Hash) && %w[minotaurs].include?(op['profile_current'].to_s.strip.downcase)
+  op.is_a?(Hash) && %w[minotaurs plane5].include?(op['profile_current'].to_s.strip.downcase)
 end
 
 # Encumbrance gate (Scott 11/08). bigshot refuses to start a hunt and rests mid-hunt at its own

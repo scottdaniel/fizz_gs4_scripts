@@ -4,7 +4,7 @@
         game: gemstone
         tags: alchemy, guild, bigshot, hunting, afk
     requires: Lich > 5.14.2, bigshot, fizzarts, go2 (and fizzfuse, if mdemon_refresh runs)
-     version: 0.9
+     version: 0.10
         note: Written with assistance from Claude (Anthropic).
 
   0.9 (12/13, Scott): `fizzcycle finish`, typed while this runs (the semicolon is optional), stops it cleanly:
@@ -40,6 +40,8 @@
        run was still hunting 32 minutes in, long after the guild's 15).
 
   It hunts whichever profile bigshot has loaded, and fizzarts uses its own saved ;fizzarts setup.
+
+  go4dreavening (0.10, 12/13): nothing starts and nothing moves you while it is on its trip.
 
   go4invoker: from 15 minutes before a visit that's due until it's over, nothing new starts and
   you wait in the resting room; fizzarts is asked to stop at its next turn-in from 20 minutes
@@ -252,6 +254,11 @@ module FizzCycle
     $go4invoker_next_visit - Time.now.to_i <= seconds
   end
 
+  # go4invoker or go4dreavening is walking you somewhere and back: start nothing and move nothing.
+  def self.trip_away?
+    !!($go4invoker_away || $go4dreavening_away)
+  end
+
   # --- the demon's runestone (see the header) ----------------------------------------
 
   def self.mdemon?
@@ -449,7 +456,7 @@ module FizzCycle
 
   # A hunt is over: where bigshot should have left you, and whether it ever got to hunting.
   def self.finish_hunt
-    sleep 1 while $go4invoker_away
+    sleep 1 while trip_away?
     stop("you're dead.") if checkdead
     unless room_id == resting_room
       stop("bigshot ended in room #{room_id}, not the resting room #{resting_room}, so it looks like it was stopped.")
@@ -466,7 +473,7 @@ module FizzCycle
     $reimshot_result = nil
     $reimshot_why = nil
     run_to_end("reimshot", "once#{orb_arg}") { watch_hunt }
-    sleep 1 while $go4invoker_away
+    sleep 1 while trip_away?
     stop("you're dead.") if checkdead
     case $reimshot_result
     when :hunted
@@ -484,7 +491,7 @@ module FizzCycle
   def self.step
     stop("you're dead.") if checkdead
     return time_up if winding_down?
-    if $go4invoker_away
+    if trip_away?
       sleep 5
       return
     end
@@ -534,7 +541,7 @@ module FizzCycle
       sleep 10
     else
       go_home
-      return if @finish || $go4invoker_away || invoker_due_within?(invoker_hold_seconds) # typed, or it came due, on the walk
+      return if @finish || trip_away? || invoker_due_within?(invoker_hold_seconds) # typed, or it came due, on the walk
       @said = nil
       hunt
       @hunt_next = false

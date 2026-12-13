@@ -40,6 +40,11 @@
 #                                arms_active?. The round there is 709 -> 710 -> 706, ONCE
 #                                per creature: one that outlives its Maelstrom is finished with Mana
 #                                Disruption (702, 2 mana), a few casts a pass (see land_disruption).
+#   * The Rift, Plane Five     -> vaespilon (L93: Implosion, Spirit Strike, may walk in with one already
+#     (12/13)                    prepared) get Corrupt Essence (703) BEFORE anything else, any vaespilon in the
+#                                room, targeted or not: recast until the haze lands, again when its 15 s run
+#                                out, Web if it won't take. See silence_dangerous. n'ecare and lost souls get
+#                                the Web default. No animate there (plane5 is in no_animate_hunt?).
 #
 # CROWD CONTROL (2026-10-05): the disable above isn't just for the active target.
 # Each pass -- and during the DoT hold -- every OTHER hostile in the room gets
@@ -231,6 +236,7 @@ def hold_for_dot(seconds, foe)
       harvested = try_essence_harvest(foe)
     end
     # idle time between DoT ticks: cover anything that just walked in
+    silence_dangerous
     crowd_control(foe) unless target_dead?(foe)
     sleep 0.25
   end
@@ -362,11 +368,53 @@ def caster?(foe)
   foe && (foe.name.to_s =~ INCITER_RE || foe.name.to_s =~ INCUBUS_RE || foe.name.to_s =~ VISION_RE || rift_silence?(foe) || minotaur_magus?(foe))
 end
 
-# No Animate Dead on the minotaurs (11/27), so the once-a-hunt essence grind can't wait for a buddy there (Scott:
-# the essence is still needed for `sacrifice mana`). Goes by the loaded bigshot profile, as Fizzleworth-prep does.
+# No Animate Dead on the minotaurs (11/27) or Rift Plane Five (12/13, nothing there can be animated), so the
+# once-a-hunt essence grind can't wait for a buddy there (Scott: the essence is still needed for
+# `sacrifice mana`). Goes by the loaded bigshot profile, as Fizzleworth-prep does.
 def no_animate_hunt?
   op = (UserVars.op rescue nil)
-  op.is_a?(Hash) && %w[minotaurs].include?(op["profile_current"].to_s.strip.downcase)
+  op.is_a?(Hash) && %w[minotaurs plane5].include?(op["profile_current"].to_s.strip.downcase)
+end
+
+# --- casters that must be silenced first (12/13) ----------------------------
+# Vaespilon (Rift, Plane Five, L93) cast Implosion, which can vaporize him, and can walk in with a spell
+# already prepared. Corrupt Essence goes out before anything else. The haze blocks casting for 15 s (gswiki
+# 703; preparing is not blocked), so it is recast when that runs out. Methods, not constants, so an edit
+# applies on the next launch.
+def dangerous_caster?(foe)
+  foe && foe.name.to_s =~ /vaespilon/i ? true : false
+end
+
+def haze_seconds
+  15
+end
+
+def haze_tries
+  3
+end
+
+def haze_retry_gap   # after haze_tries failures, leave room for the Web and the Maelstrom before trying again
+  6
+end
+
+def hazed?(t)
+  Time.now.to_f < ($ult_hazed ||= {})[t.id.to_i].to_f
+end
+
+# Every vaespilon in the room, targeted or not, whatever ult_cc and the mana reserve say.
+def silence_dangerous
+  hostiles.select { |t| dangerous_caster?(t) }.each do |t|
+    next if hazed?(t) || Time.now.to_f < ($ult_haze_wait ||= {})[t.id.to_i].to_f
+    haze_tries.times do
+      break if target_dead?(t) || checkmana < SPELL_CORRUPT_MANA
+      text = cast_at(703, t.id)
+      break if text.nil?              # wounded, or the prep failed
+      next unless text =~ /blood red haze/i
+      $ult_hazed[t.id.to_i] = $ult_cast_sent + haze_seconds
+      break
+    end
+    $ult_haze_wait[t.id.to_i] = Time.now.to_f + haze_retry_gap unless hazed?(t) || target_dead?(t)
+  end
 end
 
 def have_animate?
@@ -577,6 +625,7 @@ def cast_at(num, id)
     return nil
   end
   return nil unless t =~ /Your spell is ready/i
+  $ult_cast_sent = Time.now.to_f   # silence_dangerous times the haze from here, not from after the roundtime
   text = cast_collect("cast ##{id}")
   waitcastrt?
   waitrt?
@@ -761,7 +810,7 @@ def crowd_control(foe, reserve = nil)
 
   # 2) disable whoever else is here and still unhandled: casters first (703),
   #    then anything else (118). Web only once per creature; 703 repeats.
-  others = all.reject { |t| foe && t.id.to_i == foe.id.to_i }
+  others = all.reject { |t| (foe && t.id.to_i == foe.id.to_i) || dangerous_caster?(t) }   # those: silence_dangerous
   others.sort_by { |t| caster?(t) ? 0 : 1 }.each do |t|
     rec = ($ult_cc[t.id.to_i] ||= {})
     if caster?(t)
@@ -796,6 +845,8 @@ $ult_grasp_at    = 0.0   unless defined?($ult_grasp_at)
 $ult_grasped     = {}    unless defined?($ult_grasped)          # creature ids a Grasp has already reached
 $ult_grasp_room  = nil   unless defined?($ult_grasp_room)       # where the last Grasp's arms are
 $ult_stormed     = {}    unless defined?($ult_stormed)          # Reim: creature ids that have had their Maelstrom
+$ult_hazed       = {}    unless defined?($ult_hazed)            # creature id => when its 703 haze runs out
+$ult_haze_wait   = {}    unless defined?($ult_haze_wait)        # creature id => don't try 703 again before this
 
 foe = GameObj.targets.find { |t| t.id.to_i == XMLData.current_target_id.to_i } if XMLData.current_target_id
 foe ||= GameObj.targets.find { |t| t.status.to_s !~ /dead|gone/ && t.name !~ /animated/ }
@@ -820,6 +871,10 @@ waitcastrt?
 exit if target_dead?(foe)
 
 go_defensive
+
+# A vaespilon anywhere in the room comes before mana, animates, crowd control and the target.
+silence_dangerous
+exit if target_dead?(foe)
 
 # top mana off before committing to a pass (703 + 710 + 706 + the reanim
 # path add up fast, and sac4mana never gets a window here)
@@ -885,6 +940,9 @@ end
 # Creature-specific disable.
 if grasp_disable?
   caster?(foe) ? land_corrupt(foe) : land_grasp(foe)
+elsif dangerous_caster?(foe)
+  silence_dangerous
+  land_web(foe) unless hazed?(foe)   # Web is the fallback when 703 won't take
 elsif vereri?(foe)
   land_web(foe)
 elsif caster?(foe)
@@ -899,8 +957,10 @@ land_blood_burst(foe) if blood_burst_target?(foe) && !target_dead?(foe)
 # Shared DoT finish.
 got_dot = false
 unless target_dead?(foe)
+  silence_dangerous
   got_dot = land_maelstrom(foe)
   $ult_stormed[foe.id.to_i] = true if got_dot && grasp_disable?
+  silence_dangerous
   land_tether(foe) if got_dot && !target_dead?(foe)
 end
 

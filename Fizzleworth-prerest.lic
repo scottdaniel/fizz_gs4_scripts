@@ -45,12 +45,18 @@ Script.run("diskwait")  # eloot only finds the disk's boxes if the disk is here 
 Script.run("stow_the_shiny", "sell")  # eloot sell under the appraisal recorder; too-valuable refusals go to the locker when encumbered (stow_the_shiny.lic)
 Script.run("unburden")  # a box eloot left in hand -> sell again
 Script.run("Fizzleworth-rest")
-# Hidden Plateau minotaur bounties (11/27, back from the undead list): keep a kill (culling),
-# dangerous-creature, heirloom or rescue-child task whose creature is a minotaur warrior or magus
-# (the two minotaurs.yaml attacks, so no lesser minotaur), or a gem order from any town, and
-# reroll everything else. Herb, skin and escort tasks are never kept. The undead list was
-# `kill undead`. Remove this line to manage bounties by hand again.
-Script.run("bounty_chooser", reim ? "gem" : "kill minotaur warrior, minotaur magus")
+# Bounties follow the loaded bigshot profile: keep a kill (culling), dangerous-creature, heirloom or
+# rescue-child task whose creature is one that profile attacks, or a gem order from any town, and reroll
+# everything else. Herb, skin and escort tasks are never kept. plane5 (12/13): the Rift's n'ecare, lost
+# soul and vaespilon. Otherwise the Hidden Plateau's minotaur warrior and magus (11/27; the two
+# minotaurs.yaml attacks, so no lesser minotaur). Remove the Script.run line to manage bounties by hand.
+def self.bounty_list
+  op = (UserVars.op rescue nil)
+  return "kill n'ecare, lost soul, vaespilon" if op.is_a?(Hash) && op['profile_current'].to_s.strip.downcase == 'plane5'
+  "kill minotaur warrior, minotaur magus"
+end
+
+Script.run("bounty_chooser", reim ? "gem" : bounty_list)
 Script.run("buyitems") unless reim
 Script.run("ewaggle")
 Script.run("timequit")
