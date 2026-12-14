@@ -646,7 +646,8 @@ module MdemonRefresh
   def self.hands_off_scripts
     # eloot saves what is in your hands when it starts and puts it back when it ends (0.14): a stone in the
     # left hand at that moment is dragged out of the kit afterwards. The -prerest runs it and its helpers.
-    ["scrolltender", "fizzfuse", "#{Char.name}-prerest", "stow_the_shiny", "unburden", "eloot"]
+    # fizzfletch (12/13) holds a shaft and a dagger, and the dagger lives in the same kit.
+    ["scrolltender", "fizzfuse", "#{Char.name}-prerest", "stow_the_shiny", "unburden", "eloot", "fizzfletch"]
   end
 
   # The one of those that's running, or nil. A paused script still counts.

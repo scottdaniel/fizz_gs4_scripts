@@ -1,0 +1,575 @@
+#fizzfletch.lic
+#Trains the Fletching artisan skill (500 ranks = mastered) while you're waiting around: cuts arrow
+#shafts from wood, pares one, cuts its nock and throws it away. No bow, glue, fletchings or paint.
+#A small fork of the learning mode of elanthia-online's fletchit.lic.
+#
+#  ;fizzfletch          fletch until your mind reaches the cutoff
+#  ;fizzfletch finish   stop after the shaft in hand and put everything away
+#  ;fizzfletch ranks    show your ranks
+#
+#;fizzcycle starts it during its waits and tells it when to wrap up.
+#
+#You need a handaxe (the bone-hafted iron ice axe), a dagger (the skinning dagger) and a room with
+#something to trash into (the woodstove in the Thirsty Penguin parlour, 12/13). Each tool goes back
+#into the container it came from. The game says "Get what?" to "get my ice axe" (12/13), so the axe
+#is asked for as "iron axe". Out of wood, it walks to the nearest fletcher, buys some and walks back.
+#If you hold the runestaff it is put away first and taken out again after (<Name>-rest).
+#
+#Rank ups ("That was a little easier.  Perhaps you are growing more skillful?", 12/13) are written to
+#<data>/fizzfletch_ranks.log and sent to ;exp_check's Discord webhook.
+#
+#It stops by itself for: your mind, a go4invoker or go4dreavening trip that is due, a demon that
+#wants rubbing, something hostile, or you leaving the room.
+#
+#Settings (;vars set name=value), all optional:
+#  fizzfletch_mind   stop at this % of your maximum field exp, as EXP shows it (90). 100 = never
+#                    stop for your mind.
+#  fizzfletch_axe    iron axe
+#  fizzfletch_knife  skinning dagger
+#  fizzfletch_sack   sack   (wood and shafts; the axe too if it can't tell where it came from)
+#  fizzfletch_kit    kit    (the same for the dagger)
+#  fizzfletch_limbs  limbs of wood bought per trip (3; fewer if you'd become encumbered)
+#  fizzfletch_discord  off = don't send rank ups to Discord (they're still logged)
+
+require 'json'
+require 'net/http'
+require 'uri'
+require 'yaml'
+
+module FizzFletch
+
+  # Tunables are METHODS so an edit applies on the next start (constants survive in Lich).
+  def self.setting(name, fallback)
+    value = UserVars.send("fizzfletch_#{name}").to_s.strip
+    value.empty? ? fallback : value
+  end
+
+  def self.mind_cutoff; setting("mind", "90").to_i; end
+  def self.axe;   setting("axe", "iron axe"); end
+  def self.knife; setting("knife", "skinning dagger"); end
+  def self.sack;  setting("sack", "sack"); end
+  def self.kit;   setting("kit", "kit"); end
+  def self.limbs; setting("limbs", "3").to_i; end
+  def self.master_ranks;            500; end
+  def self.silver_needed;           2000; end
+  def self.invoker_lead_seconds;    3 * 60; end
+  def self.dreavening_lead_seconds; 16 * 60; end # go4dreavening leaves up to 15 min before the start
+
+  # Scripts that move you or use your hands: never beside them.
+  def self.rivals
+    %w[bigshot reimshot fizzarts fizzfuse scrolltender go2 eloot ewaggle waggle eherbs ecure buyitems
+       unburden stow_the_shiny sell_extras summond fizzport sanctify_runestaff] +
+      %w[prep prerest].map { |s| "#{Char.name}-#{s}" }
+  end
+
+  def self.say(msg)
+    echo "[fizzfletch] #{msg}"
+  end
+
+  # --- hands ------------------------------------------------------------------------
+
+  def self.wood_pattern;  /\b(?:wood|log)\b/i; end
+  def self.shaft_pattern; /\bshaft\b/i; end      # one shaft
+  def self.any_shaft;     /\bshafts?\b/i; end    # one, or a bundle
+  def self.tool_pattern(name); /\b#{Regexp.escape(name.split.last)}\b/i; end
+
+  def self.hands
+    [GameObj.right_hand, GameObj.left_hand].select { |o| o && o.id }
+  end
+
+  def self.held(pattern)
+    hands.find { |o| o.name.to_s =~ pattern }
+  end
+
+  def self.wait_for(seconds)
+    give_up = Time.now + seconds
+    until (found = yield)
+      return false if Time.now > give_up
+      sleep 0.1
+    end
+    found
+  end
+
+  def self.take(what, pattern)
+    return true if held(pattern)
+    waitrt?
+    wait_for(10) { !$mdemon_kit_busy } # mdemon_refresh is rummaging in the kit
+    @got = dothistimeout("get #{what}", 3, /^You (?:remove|retrieve|get|pull|draw|take|grab|slip|pick|reach)|Get what|could not find/i).to_s
+    wait_for(2) { held(pattern) } ? true : false
+  end
+
+  # The handaxe or dagger from wherever it is ("my iron axe", then "my axe"), if its name has every
+  # word of the setting. The container it came from is where it goes back.
+  def self.take_tool(name, home)
+    pattern = tool_pattern(name)
+    return true if held(pattern)
+    @got = nil
+    take("my #{name.split.last}", pattern) if !take("my #{name}", pattern) && name.include?(" ")
+    tool = held(pattern)
+    return false unless tool
+    from = @got.to_s[/\bfrom\b.*\byour (?:[\w'-]+ )*([\w'-]+)\./i, 1]
+    @homes[pattern.source] = from if from
+    return true if name.split.all? { |word| tool.name.to_s.downcase.include?(word.downcase) }
+    put_tool_away(name, home)
+    false
+  end
+
+  def self.put_tool_away(name, home)
+    pattern = tool_pattern(name)
+    put_away(pattern, @homes[pattern.source] || home)
+  end
+
+  def self.put_away(pattern, container)
+    item = held(pattern)
+    return true unless item
+    waitrt?
+    dothistimeout("put ##{item.id} in my #{container}", 3, /^You |won't fit|can't|What were you/i)
+    return true if wait_for(2) { !held(pattern) }
+    dothistimeout("stow ##{item.id}", 3, /^You |won't fit|can't/i)
+    wait_for(2) { !held(pattern) } ? true : false
+  end
+
+  # The runestaff goes away with <Name>-rest, which knows where it lives; anything else with
+  # empty_hands (Lich's own, sheath-aware).
+  def self.clear_hands
+    rest = "#{Char.name}-rest"
+    if held(/runestaff/i) && Script.exists?(rest)
+      @had_runestaff = true
+      Script.run(rest, "away")
+    end
+    unless hands.empty?
+      @stashed = true
+      empty_hands
+    end
+    return true if wait_for(3) { hands.empty? }
+    say "!! couldn't empty your hands (#{hands.map(&:name).join(', ')})."
+    false
+  end
+
+  def self.restore_hands
+    rest = "#{Char.name}-rest"
+    if @had_runestaff && Script.exists?(rest)
+      Script.run(rest)
+    elsif @stashed
+      fill_hands
+    end
+  end
+
+  # --- when to stop ------------------------------------------------------------------
+
+  def self.demon_due?
+    !!(Script.running?("mdemon_refresh") && $mdemon_needs_rune == false && defined?(MdemonRefresh) &&
+       MdemonRefresh.respond_to?(:refresh_due?) && MdemonRefresh.refresh_due?)
+  end
+
+  # Why to put things away now (a trip on or nearly due, the demon, you said so), or nil.
+  def self.wrap_why
+    return "asked to wrap up" if $fizzfletch_wrap_up
+    return "you asked to finish" if @finish
+    return "you're dead" if checkdead
+    return "a trip is on" if $go4invoker_away || $go4dreavening_away
+    now = Time.now.to_i
+    if Script.running?("go4invoker") && $go4invoker_next_visit
+      return "an invoker visit is due" if $go4invoker_next_visit.to_i - now <= invoker_lead_seconds
+    end
+    if Script.running?("go4dreavening") && $go4dreavening_covers && $go4dreavening_start
+      return "a Dreavening is due or still on" if $go4dreavening_start.to_i - now <= dreavening_lead_seconds
+    end
+    return "your demon is due a rub" if demon_due?
+    nil
+  end
+
+  # Field experience as a share of your maximum, the figure EXP shows. percentmind is the game's mind
+  # bar, which reads high (100% at 91%, 90% at 88% on 12/13); bigshot works it out this way too.
+  def self.mind_percent
+    max = XMLData.max_field_exp.to_i
+    max > 0 ? XMLData.field_exp.to_i * 100 / max : percentmind
+  end
+
+  def self.mind_words
+    max = XMLData.max_field_exp.to_i
+    max > 0 ? "#{mind_percent}% (#{XMLData.field_exp} of #{max} field exp)" : "#{percentmind}% on the mind bar"
+  end
+
+  # nil = carry on
+  def self.stop_reason
+    return :wrap if (@why = wrap_why)
+    return :left if Room.current.id != @room
+    return :unsafe if Array(GameObj.targets).any? { |t| t && t.status.to_s !~ /dead|gone/ }
+    return :mind if mind_cutoff < 100 && mind_percent >= mind_cutoff
+    nil
+  end
+
+  def self.ranks
+    waitrt?
+    line = dothistimeout("artisan skills", 4, /In the skill of fletching,/i).to_s
+    number = line[/(\d+) ranks?\b/i, 1]
+    return number.to_i if number
+    line =~ /master/i ? master_ranks : nil
+  end
+
+  # --- rank ups ----------------------------------------------------------------------
+
+  def self.rank_up_line
+    /\A\s*(?:<[^>]*>\s*)*That was a little easier\.\s+Perhaps you are growing more skillful\?/
+  end
+
+  def self.watch_for_rank
+    DownstreamHook.remove("fizzfletch_rank")
+    DownstreamHook.add("fizzfletch_rank", proc { |line|
+      @ranked = true if line =~ rank_up_line
+      line
+    })
+  end
+
+  def self.rank_file
+    File.join(DATA_DIR, "fizzfletch_ranks.log")
+  end
+
+  # The last rank written down for this character, or nil.
+  def self.recorded_rank
+    File.readlines(rank_file).reverse_each do |line|
+      found = line[/\t#{Regexp.escape(Char.name)}\t(\d+)\s*\z/, 1]
+      return found.to_i if found
+    end
+    nil
+  rescue SystemCallError
+    nil
+  end
+
+  # Writes a new rank down and sends it to Discord. Nothing for one already written; the very first
+  # reading is only the starting point.
+  def self.record_rank(rank)
+    return unless rank
+    last = recorded_rank
+    return if last && rank <= last
+    File.open(rank_file, "a") { |f| f.puts "#{Time.now.strftime('%Y-%m-%d %H:%M')}\t#{Char.name}\t#{rank}" }
+    return unless last
+    text = rank >= master_ranks ? "Fletching MASTERED: #{rank} ranks!" : "Fletching rank up: #{rank} of #{master_ranks} ranks."
+    say text
+    discord(text)
+  end
+
+  # ;exp_check's webhook (<data>/exp_check.yaml, set with ;exp_check setup).
+  def self.discord(text)
+    return if setting("discord", "on") =~ /\Aoff\z/i
+    cfg = (YAML.safe_load(File.read(File.join(DATA_DIR, "exp_check.yaml"))) rescue nil)
+    url = cfg.is_a?(Hash) ? cfg["webhook_url"].to_s.strip : ""
+    return say("no Discord webhook set (;exp_check setup): not sent.") if url.empty?
+    uri = URI(url)
+    return say("the Discord webhook isn't an https address: not sent.") unless uri.is_a?(URI::HTTPS)
+    res = Net::HTTP.start(uri.host, uri.port, use_ssl: true, open_timeout: 5, read_timeout: 5) do |http|
+      http.post(uri.request_uri, { content: "[#{Char.name}] #{text}" }.to_json, "Content-Type" => "application/json")
+    end
+    say "Discord answered HTTP #{res.code}: not sent." unless res.is_a?(Net::HTTPSuccess)
+  rescue StandardError => e
+    say "couldn't reach Discord (#{e.class})." # not e.message: it can hold the address
+  end
+
+  def self.note_rank
+    return unless @ranked
+    @ranked = false
+    record_rank(ranks)
+  end
+
+  # --- the shop ----------------------------------------------------------------------
+
+  def self.go_to(target)
+    Script.run("go2", "#{target} --disable-confirm")
+  end
+
+  # { item name => order number } from the shop's catalog: two columns of "N. a thing", read as plain
+  # text up to the footer, the way ;fizzfuse reads its catalogs. (Reading it with status tags on gave
+  # nothing at Xenophon's, 12/13.)
+  def self.shop_menu
+    menu = {}
+    fput "order"
+    give_up = Time.now + 8
+    until Time.now > give_up
+      line = get?
+      if line.nil?
+        sleep 0.05
+        next
+      end
+      line.scan(/(\d+)\.\s+((?:a|an|some)\s.+?)(?=\s{2,}\d+\.\s|\s*\z)/) { |num, name| menu[name] = num }
+      break if line =~ /You can APPRAISE, INSPECT or DESCRIBE|ORDER by number/i
+    end
+    menu
+  end
+
+  def self.buy_wood
+    return false unless @room
+    say "out of wood: off to the fletcher."
+    @on_trip = true
+    put_tool_away(knife, kit)
+    if Lich::Util.silver_count < silver_needed
+      go_to("bank")
+      dothistimeout("withdraw #{silver_needed} silver", 5, /silver|teller/i)
+    end
+    go_to("fletcher")
+    menu = shop_menu
+    number = menu.find { |name, _| name =~ /\blimb of wood\b/i }&.last
+    bought = 0
+    if number
+      [limbs, 1].max.times do
+        fput "order #{number}"
+        fput "buy"
+        break unless wait_for(6) { held(wood_pattern) }
+        bought += 1
+        break unless put_away(wood_pattern, sack)
+        break if Char.percent_encumbrance > 0
+      end
+    else
+      say "!! no limb of wood on the ORDER list here#{menu.empty? ? ' (no list read)' : ": #{menu.keys.first(8).join(', ')}"}."
+    end
+    go_to("bank")
+    fput "deposit all"
+    go_to(@room)
+    @on_trip = false if Room.current.id == @room
+    say "bought #{bought} #{bought == 1 ? 'limb' : 'limbs'} of wood."
+    say "!! couldn't get back to room #{@room}." if @on_trip
+    bought > 0 && !@on_trip
+  end
+
+  # --- the fletching -----------------------------------------------------------------
+
+  # One shaft into an empty hand: :got, :none, or :bundle (the whole bundle came instead).
+  def self.fetch_shaft
+    return :got if held(shaft_pattern)
+    take("1 my shaft", any_shaft)
+    take("my shaft", any_shaft) unless held(any_shaft)
+    return :got if held(shaft_pattern)
+    return :none unless held(any_shaft)
+    put_away(any_shaft, sack)
+    :bundle
+  end
+
+  # A limb of wood into a bundle of shafts: :cut, :no_wood, :tools or :failed.
+  def self.cut_shafts
+    return :tools unless put_tool_away(knife, kit)
+    return :no_wood unless take("my wood", wood_pattern)
+    return :tools unless take_tool(axe, sack)
+    waitrt?
+    @last_reply = dothistimeout("cut arrow shaft my wood", 5, /^You |Roundtime|can't|cannot|What were you|Cut what/i)
+    sleep 0.5
+    waitrt?
+    made = wait_for(3) { held(any_shaft) }
+    put_away(any_shaft, sack)
+    put_away(wood_pattern, sack)
+    put_tool_away(axe, sack)
+    made ? :cut : :failed
+  end
+
+  # One knife step. True when it did something: a roundtime, or the shaft is gone.
+  def self.act(command)
+    waitrt?
+    @last_reply = dothistimeout(command, 5, /^You |Roundtime|can't|cannot|What were you|Cut what/i)
+    sleep 0.5
+    happened = checkrt > 0 || !held(shaft_pattern)
+    waitrt?
+    happened
+  end
+
+  # Pare and nock the shaft in hand: :worked, :lost (cut it apart), :stuck or :tools.
+  def self.work_shaft
+    return :tools unless take_tool(knife, kit)
+    blade = knife.split.last
+    worked = false
+    ["cut my shaft with my #{blade}", "cut nock in my shaft with my #{blade}"].each do |command|
+      return :lost unless held(shaft_pattern) # never let "my shaft" reach into the bundle
+      worked = true if act(command)
+    end
+    return :lost unless held(shaft_pattern)
+    worked ? :worked : :stuck
+  end
+
+  # Throws away the shaft in hand: :trashed, :no_trash or :failed.
+  def self.trash_shaft
+    2.times do
+      item = held(shaft_pattern)
+      return :trashed unless item
+      waitrt?
+      reply = dothistimeout("trash ##{item.id}", 5, /pleased with yourself|moment of personal pride|need to find a trash/i).to_s
+      if reply =~ /need to find a trash/i
+        fput "drop ##{item.id}" # one rough stick; you asked for no pauses
+        return :no_trash
+      end
+      return :trashed if wait_for(3) { !held(shaft_pattern) }
+    end
+    :failed
+  end
+
+  # A wrong guess at the game's wording must not eat wood or silver: a cut that yields no shaft you
+  # can hold, or a shop trip that yields no shafts, ends the run instead of repeating.
+  def self.fletch_loop
+    stuck = 0
+    wasted = 0
+    cut = false     # a bundle was cut and nothing has come out of it yet
+    bought = false  # wood was bought and nothing has been cut from it yet
+    loop do
+      note_rank
+      why = stop_reason
+      return why if why
+
+      case fetch_shaft
+      when :bundle
+        say "!! couldn't take a single shaft out of the bundle."
+        return :failed
+      when :none
+        if cut
+          say "!! cut a bundle but couldn't get a shaft out of it."
+          return :failed
+        end
+        case cut_shafts
+        when :no_wood
+          if bought
+            say "!! bought wood and got no shafts from it."
+            return :failed
+          end
+          return :no_wood unless buy_wood
+          bought = true
+        when :tools then return :tools
+        when :failed
+          wasted += 1
+          return :failed if wasted >= 4
+        else
+          wasted = 0
+          cut = true
+          bought = false
+        end
+        next
+      end
+      cut = false
+
+      case work_shaft
+      when :tools then return :tools
+      when :stuck then stuck += 1
+      else stuck = 0
+      end
+
+      case trash_shaft
+      when :no_trash then return :no_trash
+      when :failed then return :failed
+      end
+      return :failed if stuck >= 3
+      @done += 1
+      return :mastered if (@done % 25).zero? && ranks.to_i >= master_ranks
+    end
+  end
+
+  def self.tools_present?
+    { axe => sack, knife => kit }.each do |tool, home|
+      unless take_tool(tool, home)
+        say "!! couldn't get your #{tool}."
+        return false
+      end
+      put_tool_away(tool, home)
+    end
+    true
+  end
+
+  def self.clean_up
+    trash_shaft if held(shaft_pattern)
+    put_away(any_shaft, sack)
+    put_away(wood_pattern, sack)
+    put_tool_away(axe, sack)
+    put_tool_away(knife, kit)
+    restore_hands
+  end
+
+  def self.report(result)
+    case result
+    when :mind then say "your mind is at #{mind_words} and the limit is #{mind_cutoff}%: #{@started ? 'stopping here' : 'not starting'}."
+    when :wrap then say "#{@why}: wrapping up."
+    when :left then say "you've left the room: stopping."
+    when :unsafe then say "something hostile here: stopping."
+    when :no_wood then say "!! out of wood and couldn't buy any."
+    when :no_trash then say "!! nothing to trash into in this room."
+    when :failed then say "!! the cutting isn't working. Last reply: #{@last_reply.to_s.strip[0, 150]}"
+    when :mastered then say "Fletching is mastered: #{master_ranks} ranks."
+    end
+  end
+
+  def self.session(from_cycle)
+    why = stop_reason
+    return why if why
+    if (busy = rivals.find { |name| Script.running?(name) })
+      say ";#{busy} is running: not starting."
+      return :busy
+    end
+    before = ranks
+    record_rank(before)
+    return :mastered if before && before >= master_ranks
+    extra = hands.reject { |o| o.name.to_s =~ /runestaff|scepter/i }
+    if from_cycle && !extra.empty?
+      say "you're holding #{extra.map(&:name).join(' and ')}: leaving your hands alone."
+      return :hands_full
+    end
+
+    begin
+      @started = true
+      return :hands_full unless clear_hands
+      return :tools unless tools_present?
+      fletch_loop
+    ensure
+      clean_up
+      after = ranks
+      record_rank(after)
+      say "#{@done} #{@done == 1 ? 'shaft' : 'shafts'} thrown away; fletching ranks #{before || '?'} -> #{after || '?'} of #{master_ranks}."
+    end
+  end
+
+  # "fizzfletch finish", with or without the semicolon. The hook swallows the line.
+  def self.watch_for_finish
+    UpstreamHook.remove("fizzfletch_finish")
+    UpstreamHook.add("fizzfletch_finish", proc { |line|
+      if line =~ /\A(?:<c>)?;?fizzfl\w*\s+finish\b/i
+        @finish = true
+        respond "[fizzfletch] finishing after this shaft."
+        nil
+      else
+        line
+      end
+    })
+  end
+
+  # Killed or stopped somewhere on the shop trip: fizzcycle walks you back.
+  def self.note_stranded
+    $fizzfletch_stranded = true if @on_trip && Room.current.id != @room
+  end
+
+  def self.run
+    arg = Script.current.vars[1].to_s.downcase
+    if arg == "ranks"
+      have = ranks
+      say(have ? "fletching: #{have} of #{master_ranks} ranks." : "couldn't read your fletching ranks.")
+      return
+    end
+    return say("nothing to finish: fizzfletch wasn't running.") if arg == "finish"
+
+    # module state survives between runs (Lich re-opens the module)
+    @finish = false
+    @on_trip = false
+    @had_runestaff = false
+    @stashed = false
+    @started = false
+    @done = 0
+    @last_reply = nil
+    @why = nil
+    @ranked = false
+    @got = nil
+    @homes = {}
+    @room = Room.current.id
+    $fizzfletch_result = nil
+    $fizzfletch_wrap_up = false
+    $fizzfletch_stranded = false
+    watch_for_finish
+    watch_for_rank
+    $fizzfletch_result = session(arg == "cycle")
+    report($fizzfletch_result)
+  end
+end
+
+before_dying { UpstreamHook.remove("fizzfletch_finish"); DownstreamHook.remove("fizzfletch_rank"); FizzFletch.note_stranded }
+
+FizzFletch.run

@@ -114,7 +114,7 @@ module Go4Dreavening
   def never_wait_for; %w[playsongs rested timequit go4invoker go4dreavening]; end
 
   # Without bigshot: scripts that move you or are mid-errand, so the trip waits for them.
-  def solo_chores; %w[go2 eherbs ecure eloot unburden buyitems diskwait bounty_chooser undead_bounty ebounty fizzbounty fizzarts charge_me_up_scotty]; end
+  def solo_chores; %w[go2 eherbs ecure eloot unburden buyitems diskwait bounty_chooser undead_bounty ebounty fizzbounty fizzarts fizzfletch charge_me_up_scotty]; end
 
   # They run bigshot in bounty mode, where $bigshot_should_rest means "bounty done".
   def bounty_drivers; %w[fizzbounty ebounty]; end

@@ -75,7 +75,7 @@ module FizzleworthWisdom
   def self.busy_scripts
     %w[go2 eloot ewaggle waggle eherbs ecure useherbs bounty_chooser fizzarts fizzfuse scrolltender
        fizzport summond stow_the_shiny unburden sell_extras buyitems diskwait sanctify_runestaff
-       orb_check lumdonate] + %w[prep prerest rest].map { |s| "#{Char.name}-#{s}" }
+       orb_check lumdonate fizzfletch] + %w[prep prerest rest].map { |s| "#{Char.name}-#{s}" }
   end
 
   # ---- memory between logins (CharSettings, per character) ----

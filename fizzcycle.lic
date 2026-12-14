@@ -4,8 +4,17 @@
         game: gemstone
         tags: alchemy, guild, bigshot, hunting, afk
     requires: Lich > 5.14.2, bigshot, fizzarts, go2 (and fizzfuse, if mdemon_refresh runs)
-     version: 0.10
+     version: 0.11
         note: Written with assistance from Claude (Anthropic).
+
+  0.11 (12/13, Scott): waits are spent fletching. While it waits (for mind, mana or spirit, or for
+  go4invoker) it runs ;fizzfletch, which cuts and throws away arrow shafts for the Fletching artisan skill,
+  and tells it to put things away when the wait is over or the guild is ready. Once fletching has filled
+  your mind to its cutoff (90%), there is no more until after the next hunt: a high rank is hundreds of
+  experience, and you'd never drop far enough to hunt. `;fizzcycle nofletch` turns it off. A failure
+  (no wood, no trash, a missing tool) puts it off 30 minutes; after 3 it is off for the run.
+  The mind wait now reads your field exp, as bigshot does, not the mind bar (90% on the bar was 88% on
+  EXP, 12/13).
 
   0.9 (12/13, Scott): `fizzcycle finish`, typed while this runs (the semicolon is optional), stops it cleanly:
   what's going on is allowed to end (fizzarts stops at its next turn-in, a hunt runs its usual course), then
@@ -87,6 +96,7 @@
           ;fizzcycle reim
           ;fizzcycle reim orb          (an orb charge for a new quest when the free entry is used, Lumnis or Tutelage only)
           ;fizzcycle reim until 20:30
+          ;fizzcycle nofletch          (no ;fizzfletch during waits)
   Stop:   fizzcycle finish   (typed while it runs: stop once what's going on has ended, see 0.9)
           ;kill fizzcycle    (at once; a fizzarts or bigshot already running carries on by itself)
 =end
@@ -100,6 +110,8 @@ module FizzCycle
   def self.retry_seconds;        30 * 60; end
   def self.max_craft_failures;   3; end
   def self.max_empty_hunts;      3; end
+  def self.fletch_pause_seconds; 5 * 60; end  # after a fizzfletch that left almost at once
+  def self.fletch_lead_seconds;  3 * 60; end  # none this close to an invoker visit
   def self.refresh_wait_seconds; 90; end
   def self.reim_check_seconds;   10 * 60; end # Reim is asked about this often while it's what we hunt
   def self.reim_backoff_seconds; 15 * 60; end # and this often after "can't hunt it now"
@@ -239,7 +251,7 @@ module FizzCycle
   # What bigshot's own rest would still be waiting for ([key, words]), or nil.
   def self.waiting_for
     mind = number("rest_till_exp", 100)
-    return [:mind, "your mind to drop to #{mind}% (now #{percentmind}%)"] if percentmind > mind
+    return [:mind, "your mind to drop to #{mind}% (now #{field_percent.ceil}%)"] if field_percent > mind
     mana = number("rest_till_mana", 0)
     return [:mana, "mana to reach #{mana}% (now #{Char.percent_mana}%)"] if Char.percent_mana < mana
     spirit = number("rest_till_spirit", 0)
@@ -301,7 +313,84 @@ module FizzCycle
     Time.now - @refresh_since < refresh_wait_seconds
   end
 
+  # --- fizzfletch: something for your hands during a wait -----------------------------
+
+  # The same setting ;fizzfletch reads. 100 = your mind never stops it.
+  def self.fletch_mind
+    value = UserVars.fizzfletch_mind.to_s.strip
+    value =~ /\A\d+\z/ ? value.to_i : 90
+  end
+
+  # Field experience as EXP shows it, which is what bigshot rests by: the mind bar (percentmind) reads
+  # high. The waits use it, and ;fizzfletch measures the same way.
+  def self.field_percent
+    max = XMLData.max_field_exp.to_i
+    max > 0 ? XMLData.field_exp.to_i * 100.0 / max : percentmind
+  end
+
+  def self.refresh_due_now?
+    mdemon? && $mdemon_needs_rune == false && MdemonRefresh.refresh_due?
+  end
+
+  def self.fletch_due?
+    return false unless @fletch && @fletch_failures < max_craft_failures && Time.now >= @next_fletch
+    return false if @fletch_full || winding_down? || invoker_due_within?(fletch_lead_seconds)
+    return false if refresh_due_now?
+    return false unless Script.exists?("fizzfletch") && !Script.running?("fizzfletch")
+    fletch_mind >= 100 || field_percent < fletch_mind - 5
+  end
+
+  # Why a running fizzfletch should put its things away now, or nil. It watches your mind, the
+  # trip scripts and the demon itself.
+  def self.fletch_over
+    return "you asked to finish" if @finish
+    return "it's nearly #{stop_clock}" if winding_down?
+    return "a trip is starting" if trip_away?
+    return "fizzfuse is running" if Script.running?("fizzfuse")
+    return nil if invoker_due_within?(invoker_hold_seconds) # holding for go4invoker anyway
+    waiting = waiting_for
+    return "the guild is ready" if craft_due? && !(@hunt_next && waiting&.first != :mind)
+    return "you're rested" unless waiting
+    return "the demon needs a runestone" if runestone_check_due?
+    nil
+  end
+
+  def self.fletch
+    $fizzfletch_wrap_up = false
+    $fizzfletch_result = nil
+    $fizzfletch_stranded = false
+    started = Time.now
+    run_to_end("fizzfletch", "cycle") do
+      next if $fizzfletch_wrap_up
+      why = fletch_over
+      next unless why
+      $fizzfletch_wrap_up = true
+      say "#{why}: fizzfletch stops after this shaft."
+    end
+    @rest_ready = false # it puts the runestaff away: rest_ready checks you have it again
+    @said = nil
+    @homed = false if $fizzfletch_stranded # killed on its shop trip: we walk you back
+    @next_fletch = Time.now + 60
+    case $fizzfletch_result
+    when :mind then @fletch_full = true
+    when :wrap, :left, :unsafe, :busy, :hands_full
+      @next_fletch = Time.now + fletch_pause_seconds if Time.now - started < 60
+    when :mastered
+      @fletch = false
+      say "Fletching is mastered: no more of it."
+    else
+      @fletch_failures += 1
+      @next_fletch = Time.now + retry_seconds
+      if @fletch_failures < max_craft_failures
+        say "fizzfletch couldn't carry on (#{@fletch_failures} of #{max_craft_failures}): trying again in #{retry_seconds / 60} minutes."
+      else
+        say "fizzfletch failed #{@fletch_failures} times: no more fletching this run."
+      end
+    end
+  end
+
   # --- finish ------------------------------------------------------------------------
+
 
   def self.finish_hook; "fizzcycle_finish"; end
 
@@ -511,6 +600,7 @@ module FizzCycle
       go_home
       rest_ready
       say_once(:invoker, "waiting in the resting room for go4invoker.")
+      return fletch if fletch_due?
       sleep 5
       return
     end
@@ -538,13 +628,14 @@ module FizzCycle
       go_home
       rest_ready
       say_once(waiting[0], "resting: waiting for #{waiting[1]}.")
-      sleep 10
+      fletch_due? ? fletch : sleep(10)
     else
       go_home
       return if @finish || trip_away? || invoker_due_within?(invoker_hold_seconds) # typed, or it came due, on the walk
       @said = nil
       hunt
       @hunt_next = false
+      @fletch_full = false
     end
   end
 
@@ -586,16 +677,20 @@ module FizzCycle
     @orb_late_said = false
     @rest_ready = false
     @finish = false
+    @fletch_failures = 0
+    @fletch_full = false
+    @next_fletch = Time.at(0)
     @args = Script.current.vars[1..].to_a.join(" ").downcase
     @reim = @args =~ /\breim\b/ ? true : false
     @orb = @args =~ /\borb\b/ ? true : false
+    @fletch = @args =~ /\bnofletch\b/ ? false : true
     @stop_at = parse_stop_time(@args)
     problem = start_problem
     return say(problem) if problem
 
     hunts = @reim ? "Reim hunts (;reimshot once#{@orb ? ", an orb charge for a new quest when the free entry is used, on Lumnis or the Tutelage" : ', free entry only'}; the loaded bigshot profile, #{setting('profile_current')}, resting in room #{resting_room}, when Reim can't be hunted)" : ";bigshot single (profile #{setting('profile_current')}, resting room #{resting_room})"
     watch_for_finish
-    say "alternating ;fizzarts with #{hunts}. Type `fizzcycle finish` to stop after what's running (;kill fizzcycle: at once)."
+    say "alternating ;fizzarts with #{hunts}. Waits are #{@fletch && Script.exists?('fizzfletch') ? 'spent on ;fizzfletch' : 'just waits'}. Type `fizzcycle finish` to stop after what's running (;kill fizzcycle: at once)."
     say "stopping at #{stop_clock}#{@stop_at.day == Time.now.day ? '' : ' tomorrow'}: nothing new starts from #{(@stop_at - stop_lead_seconds).strftime('%H:%M')}." if @stop_at
     if Script.running?("go4invoker") && !$go4invoker_next_visit
       say "!! this go4invoker can't tell me when its visits are: ;kill go4invoker, then ;go4invoker."
@@ -604,6 +699,10 @@ module FizzCycle
   end
 end
 
-before_dying { $fizzarts_wrap_up = false; UpstreamHook.remove("fizzcycle_finish") }
+before_dying do
+  $fizzarts_wrap_up = false
+  $fizzfletch_wrap_up = true if Script.running?("fizzfletch") # it puts its things away and stops
+  UpstreamHook.remove("fizzcycle_finish")
+end
 
 FizzCycle.run
