@@ -115,6 +115,29 @@ charlshrine2 = Proc.new do
 	exit
 end
 
+#Step 8 wrestling match. Kai ends it on his own, often while you are still in
+#roundtime, where fput would discard the line - so watch for it with a hook.
+wrestle_kai = Proc.new do
+	won = false
+	DownstreamHook.add('fizzvoln_kai', proc { |line|
+		won = true if line =~ /task well done|I accept your devotion/
+		line
+	})
+	before_dying { DownstreamHook.remove('fizzvoln_kai') }
+	fput "say :loud Kai, I challenge you to wrestle!"
+	waitfor "motions for you to attack"
+	['punch', 'throw', 'kick'].cycle { |brawl|
+		fput "stand" until won or standing?
+		waitrt?
+		break if won
+		result = dothistimeout "#{brawl} kai", 3, /What were you referring to|(?:Punch|Throw|Kick) what\?|Kai/
+		break if won or result =~ /What were you referring to| what\?/
+	}
+	DownstreamHook.remove('fizzvoln_kai')
+	waitrt?
+	fput "stand" until standing?
+end
+
 step17 = Proc.new do
 	echo "All right, we'll see if we can get this done. When all are here, type ;u to unpause the script! Make sure your friends laugh a LOT. That, to me, seems to be the key."
 	pause_script
@@ -444,41 +467,16 @@ else
 	elsif XMLData.society_task =~/a wrestling contest/
 		Script.run('go2', '6960')
 		fput "go arch"
-		multifput "open my #{Lich.lootsack}", "stow all"
-		fput "say :loud Kai, I challenge you to wrestle!"
-		waitfor "motions for you to attack"
-		loop {
-				['punch','throw','kick'].each { |brawl|
-				fput "stand" until standing?
-				waitrt?
-				result = dothistimeout "#{brawl} kai",3,/What were you referring to|Kai/
-				break if result =~ /What were you referring to/
-												}
-			}
+		multifput "open my #{Vars.lootsack}", "stow all"
+		wrestle_kai.call
 		fput "out"
 		Script.run('go2', '18205')
 #Step 8 Vaalor
 	elsif XMLData.society_task =~/challenge Lord Kai to a wrestling match/
 		Script.run('go2', '13495')
 		fput "go arch"
-		multifput "open my #{Lich.lootsack}", "stow all"
-		fput "say :loud Kai, I challenge you to wrestle!"			
-		waitfor "motions for you to attack"
-		loop {
-			   fput "punch kai"
-			   sleep 1
-			   fput "stand" 
-			   sleep 1
-			   fput "throw kai"
-			   sleep 1
-			   fput "stand"  
-			   sleep 1
-			   fput "kick kai"
-			   sleep 1
-			   fput "stand"
-			   sleep 1
-			   break if get=~/by a sudden tingling sensation/
-			  }
+		multifput "open my #{Vars.lootsack}", "stow all"
+		wrestle_kai.call
 		fput "out"
 		Script.run('go2', '25966')
 		exit
