@@ -31,8 +31,10 @@
       message and the script exits.
     - weeklycap.lic (Picko and Salvi only): reads RESOURCE while bigshot hunts and, once the
       weekly Essence / Devotion count is full (50,000), rests, logs out and posts to Discord.
-    - go4dreavening.lic (free accounts only, for now): takes bigshot to Dreaven's table
-      at the Wayside Inn when a Dreavening is announced, waits out the spell-up, comes back.
+    - go4dreavening.lic: takes bigshot to Dreaven's table at the Wayside Inn when a Dreavening
+      is announced, waits out the spell-up, comes back. From any town this side of the
+      DragonSpine; a character resting elsewhere keeps the invoker. go4invoker skips a visit when a
+      Dreavening comes first.
     Logging out stops them but leaves afk_now on (11/25 Salvi logged back in at 10:24 and
     missed the 14:00 invoker, bigshot running the whole time). So deadexit runs ;afk resume
     once per login, when bigshot is running and afk_now was set ON (unset doesn't count):
@@ -137,10 +139,12 @@ module Afk
 
   # Scripts ;afk on starts and ;afk off stops. Methods, not constants, so an edit
   # applies on the next run without restarting Lich.
-  # go4dreavening: free accounts only while it's being tried out (12/08, Scott: "we'll test
-  # this first only with our free 2 play characters"). To give it to everyone, drop the test.
+  # go4dreavening: everyone since 12/12 (free accounts from 12/08, Fizzlestiks 12/11). Scott:
+  # "make go4dreavening the default for all characters and only go4invoker if a Dreavening
+  # isn't happening". go4dreavening itself only goes from towns this side of the DragonSpine, and go4invoker
+  # skips a visit when a Dreavening go4dreavening will go to comes first.
   def self.afk_scripts
-    %w[go4invoker] + (free_account? ? %w[go4dreavening] : []) + (service_char? ? %w[weeklycap] : [])
+    %w[go4invoker go4dreavening] + (service_char? ? %w[weeklycap] : [])
   end
 
   # Picko and Salvi hunt only to fill the weekly resource count (Essence / Devotion, 50,000), then
@@ -151,14 +155,6 @@ module Afk
 
   def self.service_char?
     service_chars.include?(Char.name)
-  end
-
-  # The same check eherbs uses, with Infomon's account.type ("FREE") as a fallback. 12/08:
-  # Brayis, Htrowelzzif, Lysandar and Hylotic are FREE, everyone else PREMIUM.
-  def self.free_account?
-    [Account.subscription, Account.type].any? { |v| v.to_s =~ /\A(?:F2P|FREE)\z/i }
-  rescue StandardError
-    false
   end
 
   # Characters whose prep/prerest play music even when AFK (display only: the

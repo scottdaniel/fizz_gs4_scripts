@@ -27,7 +27,9 @@
           NOT quitting. Nothing else changes; hunt on if you like.
     * Below the cap it does nothing at all.
   With bigshot not running it does nothing (you're playing by hand), so a leftover afk_now ON
-  can't log you out while you're at the keyboard. While ;reimshot or ;fizzcycle run it only
+  can't log you out while you're at the keyboard. Under ;pickocycle it also watches the guild
+  half, and instead of acting itself it sets $weeklycap_full: pickocycle ends what it's doing,
+  goes to the resting room and asks deadexit to log out. While ;reimshot or ;fizzcycle run it only
   sends the Discord line: they find their own stopping point and log out themselves.
 
   Started by ;afk on (and by deadexit's ;afk resume after a login) on Picko and Salvi only --
@@ -110,6 +112,10 @@ module WeeklyCap
 
   def self.bigshot?
     Script.running?("bigshot")
+  end
+
+  def self.pickocycle?
+    Script.running?("pickocycle")
   end
 
   def self.other_unattended?
@@ -234,6 +240,12 @@ module WeeklyCap
       say "#{describe(r)} -- the weekly cap is full."
     end
 
+    if pickocycle? && afk_now?
+      set_status("#{describe(r)} FULL -- pickocycle is finishing up")
+      $weeklycap_full = quit_reason(r)
+      return
+    end
+
     if other_unattended?
       return if @told_other
 
@@ -290,6 +302,7 @@ module WeeklyCap
   # script ending). Quiet: the caller says why.
   def self.release
     was = @requested || @quit_started
+    $weeklycap_full = nil
     $deadexit_request = nil if @requested
     @requested = false
     @quit_started = nil
@@ -310,7 +323,7 @@ module WeeklyCap
   end
 
   def self.tick
-    unless bigshot? || other_unattended?
+    unless bigshot? || pickocycle? || other_unattended?
       set_status("idle (bigshot isn't running)")
       say "bigshot stopped -- not logging out." if release
       @fresh = nil
@@ -341,6 +354,7 @@ module WeeklyCap
     else
       @announced = @told_off = @told_other = false
       @quit_started = nil
+      $weeklycap_full = nil
       set_status("#{describe(r)}; checked #{((Time.now - @fresh_at) / 60).round} min ago")
     end
   end

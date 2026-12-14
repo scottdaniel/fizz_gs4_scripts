@@ -16,10 +16,11 @@
   reads them with get. A DownstreamHook never sees them (see dreavening_weapon's 10/27 history).
 
   Every character runs it (;afk on starts it, ;afk off stops it; free accounts first, from
-  12/08; Fizzlestiks 12/11; everyone 12/12). It goes from Wehnimer's Landing and, since 12/13,
-  Icemule Trace (a short walk with go2): a character resting farther off keeps the invoker (see
-  in_town?). go4invoker skips a visit when a Dreavening this would go to is due before the
-  spells run out.
+  12/08; Fizzlestiks 12/11; everyone 12/12). Since 12/13 it goes from any town this side of the
+  DragonSpine -- Wehnimer's Landing, Icemule Trace, River's Rest, Solhaven -- since go2 gets to
+  the inn from all of them; a character resting anywhere else keeps the invoker (see in_town?).
+  go2 may pay a fare on the way, so keep some silver in the bank. go4invoker skips a visit when a
+  Dreavening this would go to is due before the spells run out.
 
   Logs 10/19-12/11 (146 events): the regular ones start at 03:00, 15:00, 19:00 and 23:00
   (game time, US Eastern), usually 0-25 min past the hour, now and then up to 2 hours late
@@ -102,7 +103,7 @@ module Go4Dreavening
   def stay_limit;   30; end  # minutes after the start to give up waiting at the table
   def wave_limit;   90; end  # seconds to wait on one wave before waving again
   def join_limit;   20; end  # minutes of waving before giving up (the final group ends it sooner)
-  def go_limit;    180; end  # one go2 run is stopped after this many seconds
+  def go_limit;    300; end  # one go2 run is stopped after this many seconds
   def poll_seconds;  2; end
   def cooldown;     60; end  # minutes after an end during which no new event is started
 
@@ -122,10 +123,10 @@ module Go4Dreavening
   # Runs that can't be walked out of: a Reim run loses the quest (and the orb charges it cost).
   def stand_aside_for; %w[reimshot]; end
 
-  # Trips start from Wehnimer's Landing, where the Wayside Inn is, or Icemule Trace (Scott 12/13:
-  # go2 walks to 3619 easily). Characters resting farther off (12/12: Picko and Salvi in River's
-  # Rest, Noebbly in Ta'Vaalor) keep the invoker.
-  def town_pattern; /Wehnimer's Landing|Icemule Trace/i; end
+  # Trips start from any town this side of the DragonSpine (Scott 12/13: "go2 can travel from
+  # anywhere this side of the dragon spine mountains"). Farther off (12/12: Noebbly in Ta'Vaalor)
+  # keeps the invoker.
+  def town_pattern; /Wehnimer's Landing|Icemule Trace|River's Rest|Solhaven/i; end
 
   def in_town?(id)
     return false if id.nil?
@@ -513,6 +514,13 @@ module Go4Dreavening
     unpause_bigshot
   end
 
+  # ;fizzcycle and ;pickocycle are as unattended as their hunts, and bigshot is only part of what they run
+  # (go4invoker treats them the same way), so a ;go4dreavening bigshot watcher goes during their guild
+  # visits and rests too.
+  def unattended_cycle?
+    %w[fizzcycle pickocycle].any? { |n| Script.running?(n) }
+  end
+
   def solo_tick
     unless in_town?(home_room)
       say "room #{room_id.inspect} is too far from the Wayside Inn -- leaving this Dreavening alone." unless @far_said == @event_id
@@ -558,7 +566,7 @@ module Go4Dreavening
       return :stand_aside
     end
     unless bigshot?
-      return :no_bigshot if $go4dreavening_bigshot_only
+      return :no_bigshot if $go4dreavening_bigshot_only && !unattended_cycle?
 
       return solo_tick
     end
@@ -607,7 +615,7 @@ module Go4Dreavening
     return false if (bounty_drivers + stand_aside_for).any? { |n| Script.running?(n) }
     return in_town?(resting_room) if bigshot?
 
-    !$go4dreavening_bigshot_only && in_town?(home_room)
+    (!$go4dreavening_bigshot_only || unattended_cycle?) && in_town?(home_room)
   rescue StandardError
     false
   end
