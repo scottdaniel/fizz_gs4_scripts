@@ -24,21 +24,46 @@
 # 10/30 12:34: the first version feinted on EVERY pass while stamina lasted --
 # ten feints on one hobgoblin, about 30 s, before the first swing.
 #
-# Weapon techniques (11/27, Blunt Weapons): before the feint/swing rhythm, each
-# call first tries
-#   1. Dizzying Swing (weapon dizzyingswing): 7 stamina, 2 s roundtime, minor
-#      damage, and the target is confused for 15 + 5 x rank seconds.
-#   2. Pummel (weapon pummel): 15 stamina, an assault of one or more strikes,
-#      and Concussive Blows for 2 minutes. 11/26 it hit a zombie for 72, then
-#      "Pummel is still in cooldown." until "...ready to perform the Pummel
-#      technique" 22 s after it started.
-# Both have cooldowns. Lich's Weapon.available? checks rank, stamina, the
-# game's cooldown list and overexertion, so a technique is only tried when the
-# game should take it. If the game still answers "...is still in cooldown",
-# that technique is skipped for COOLDOWN_RETRY seconds and the same call goes
-# on to the next step, so no pass is wasted. The rhythm counter counts plain
-# swings only. Clobber is a reaction: bigshot already sends it on its own
-# ("weapon clobber #id", 15 times on ghoul masters 11/26), so it isn't here.
+# Weapon techniques (Blunt Weapons, since 11/27). Feint and Dizzying Swing are
+# setups (the wiki's type for both); Pummel is the assault they set up, so it
+# only goes while a setup that LANDED is still working on the target (12/12,
+# Scott: "he should do feint or dizzying swing first since they are setup
+# attacks. Then do pummel"). Each call does the first of:
+#   1. cman feint (9 stamina, 3 s): opens each new target, then after every five
+#      plain swings -- the rhythm above. It goes first so the techniques can
+#      never starve it. Landed = "<foe> buys the ruse" (not "almost buys the
+#      ruse"); the wiki: it drops the target's stance and leaves it Staggered
+#      for (success margin / 6) seconds, margin = the SMR endroll over 100
+#      (12/11: endrolls 28-247, median 145, so about 7 s).
+#   2. Dizzying Swing (weapon dizzyingswing): 7 stamina, 2 s, minor damage, and
+#      the target is Confused for 15 + 5 x rank seconds. Landed = "<foe> is
+#      confused!" in the lines after the swing (12/11: 126 of them; the misses
+#      read "...manages to narrowly avoid the blow!"). It has NO cooldown: 12/11
+#      the first version swung it every pass until he was fatigued (17 dizzies,
+#      0 pummels, 0 feints), so each target gets one try per confusion window,
+#      landed or not.
+#   3. Pummel (weapon pummel): 15 stamina, an assault of one or more strikes,
+#      Concussive Blows for 2 minutes, 22 s cooldown (11/26). Pummel and Dizzying
+#      Swing both get a Target Stance Bonus, so the feint helps both. Goes only
+#      while the target is confused or still staggered from a landed feint.
+#   4. Pummel is ready but nothing is working on the target (the dizzy missed,
+#      or its confusion ran out before the cooldown did): an extra feint, if
+#      he has the stamina for it AND the pummel after it (24), at most one try
+#      every FEINT_RETRY seconds. The pummel goes on the next call.
+#   5. A plain swing.
+# A new zombie gets feint, dizzy, pummel, then swings. His stamina was 72 max on
+# 12/10-11, so that 31-stamina opener leaves room for the next feint.
+#
+# 12/12: Pummel isn't in his WEAPON list yet (Blunt Weapons 48 trained + 4 from
+# the spikestar; the rank comes back for good at 50 trained, next level), so
+# Weapon.available?("pummel") is false and steps 3-4 never fire until then.
+# Lich's Weapon.available? checks rank, stamina, the game's cooldown list and
+# overexertion, so a technique is only tried when the game should take it. If
+# the game still answers "...is still in cooldown", that technique is skipped
+# for COOLDOWN_RETRY seconds and the same call goes on to the next step, so no
+# pass is wasted. Only plain swings count toward the next feint. Clobber is a
+# reaction: bigshot already sends it on its own ("weapon clobber #id", 15 times
+# on ghoul masters 11/26), so it isn't here.
 #
 # Deliberately does NOT switch back to stance defensive -- bigshot's own
 # hunting/wander stance settings take over once this returns.
@@ -74,32 +99,109 @@ end
 # down (Pummel's whole cooldown was 22 s on 11/26).
 COOLDOWN_RETRY = 15 unless defined?(COOLDOWN_RETRY)
 
-# Use a weapon technique if Lich and the game both say it's ready. Weapon.use
-# waits out roundtime first and returns the answering line (for Pummel, the
-# line that ends the assault), or nil if it never sent anything.
-# @return [Boolean] true if the technique actually went off
-def try_weapon_technique(name, foe)
+# A landed feint counts as a setup for at least this long, even when its
+# Staggered is shorter: its stance drop lasts past that, and the next call
+# (after its 3 s roundtime) is the one that uses it.
+FEINT_SETUP_MIN = 6 unless defined?(FEINT_SETUP_MIN)
+
+# An extra feint for a ready Pummel (step 4) goes at most this often, so a
+# feint that keeps failing can't eat his stamina.
+FEINT_RETRY = 10 unless defined?(FEINT_RETRY)
+
+# Stamina an extra feint needs: the feint (9) and the pummel after it (15).
+PUMMEL_RESERVE = 24 unless defined?(PUMMEL_RESERVE)
+
+# Whether a technique should be tried now: Lich and our own cooldown note agree.
+def technique_ready?(name, foe)
   return false if target_dead?(foe)
   cooling = ($fizzlestiks_weapon_cooldowns ||= {})
   return false if cooling[name] && Time.now < cooling[name]
-  return false unless Weapon.available?(name, target: foe)
+
+  Weapon.available?(name, target: foe)
+end
+
+# Use a weapon technique if Lich and the game both say it's ready. Weapon.use
+# waits out roundtime first and returns the answering line (for Pummel, the
+# line that ends the assault), or nil if it never sent anything. A block runs
+# before the roundtime wait, while the technique's own lines are still coming.
+# @return [Boolean] true if the technique actually went off
+def try_weapon_technique(name, foe)
+  return false unless technique_ready?(name, foe)
 
   result = Weapon.use(name, foe, results_of_interest: /is still in cooldown\./)
   return false if result.nil?
   if result =~ /is still in cooldown\./
-    cooling[name] = Time.now + COOLDOWN_RETRY
+    $fizzlestiks_weapon_cooldowns[name] = Time.now + COOLDOWN_RETRY
     return false
   end
+  yield if block_given?
   waitrt?
   true
 end
 
+# What's been done to each target: id => { feint_tried:, feint_until:,
+# dizzy_tried:, confused_at:, seen: }. Kept across calls; old targets dropped.
+def marks_for(foe)
+  all = ($fizzlestiks_setups ||= {})
+  all.delete_if { |_id, m| Time.now - m[:seen] > 300 }
+  m = (all[foe.id.to_s] ||= {})
+  m[:seen] = Time.now
+  m
+end
+
+def confusion_secs
+  15 + 5 * [(Weapon["dizzying_swing"] rescue 0).to_i, 1].max
+end
+
+# A setup that landed is still working: confused, or staggered from a feint.
+def set_up?(m)
+  now = Time.now
+  return true if m[:confused_at] && now - m[:confused_at] < confusion_secs
+
+  !m[:feint_until].nil? && now < m[:feint_until]
+end
+
+# One try per confusion window, landed or not, so a dodgy target can't drain
+# his stamina.
+def dizzy_due?(m)
+  m[:dizzy_tried].nil? || Time.now - m[:dizzy_tried] >= confusion_secs
+end
+
+# Reads the swing's own lines (they follow the wind-up line Weapon.use returns)
+# up to its "Roundtime: 2 sec.". 12/11 order: wind-up, SMR, the hit, damage,
+# "A zombie is confused!", Roundtime.
+def dizzy_confused?
+  deadline = Time.now + 3
+  while Time.now < deadline
+    line = get?
+    if line.nil?
+      sleep 0.05
+      next
+    end
+    return true if line =~ /\bis confused!/
+    return false if line =~ /^Roundtime:/
+  end
+  false
+end
+
 # Feint if Lich says it's usable right now. CMan.use waits out roundtime first
-# and returns the answering line, or nil if it never sent anything.
+# and returns the "You feint ..." line, which says whether it landed. The SMR
+# line just before it gives the margin, and with it how long the Staggered lasts.
 # @return [Boolean] true if a feint was actually sent
-def try_feint(foe)
+def try_feint(foe, m)
   return false unless CMan.available?("feint", target: foe)
-  !CMan.use("feint", foe).nil?
+
+  m[:feint_tried] = Time.now
+  line = CMan.use("feint", foe)
+  return false if line.nil?
+
+  if line =~ /buys the ruse/ && line !~ /almost buys/
+    smr = Array(reget(10, /^SMR SvD:/)).last.to_s
+    endroll = smr[/==\s*\+?(-?\d+)/, 1].to_i
+    staggered = endroll > 100 ? (endroll - 100) / 6.0 : 0
+    m[:feint_until] = Time.now + [staggered, FEINT_SETUP_MIN].max
+  end
+  true
 end
 
 # --- main ----------------------------------------------------------------
@@ -130,17 +232,36 @@ fput "stance offensive" if stance != "offensive"
 
 last_id, swings = $fizzlestiks_attack_rhythm
 swings = nil unless last_id == foe.id # new target: open with a feint
+m = marks_for(foe)
 
-# Weapon techniques first, whenever they're off cooldown (see the header).
-# They don't touch the swing count, but a new target still gets its feint.
-if try_weapon_technique("dizzying_swing", foe) || try_weapon_technique("pummel", foe)
+# 1. Feint: opens each new target, then after every five plain swings.
+if (swings.nil? || swings >= 5) && try_feint(foe, m)
+  $fizzlestiks_attack_rhythm = [foe.id, 0]
+  exit
+end
+
+# 2. Dizzying Swing once per confusion window.
+if dizzy_due?(m) && try_weapon_technique("dizzying_swing", foe) {
+     m[:dizzy_tried] = Time.now
+     m[:confused_at] = Time.now if dizzy_confused?
+   }
   $fizzlestiks_attack_rhythm = [foe.id, swings]
   exit
 end
 
-if (swings.nil? || swings >= 5) && try_feint(foe)
-  $fizzlestiks_attack_rhythm = [foe.id, 0]
-else
-  plain_attack(foe)
-  $fizzlestiks_attack_rhythm = [foe.id, swings.to_i + 1]
+# 3. Pummel, only onto a target a landed setup is still working on.
+if set_up?(m) && try_weapon_technique("pummel", foe)
+  $fizzlestiks_attack_rhythm = [foe.id, swings]
+  exit
 end
+
+# 4. Pummel is ready but nothing is working on the target: an extra feint first.
+if !set_up?(m) && technique_ready?("pummel", foe) && Char.stamina.to_i >= PUMMEL_RESERVE &&
+   (m[:feint_tried].nil? || Time.now - m[:feint_tried] >= FEINT_RETRY) && try_feint(foe, m)
+  $fizzlestiks_attack_rhythm = [foe.id, 0]
+  exit
+end
+
+# 5. A plain swing.
+plain_attack(foe)
+$fizzlestiks_attack_rhythm = [foe.id, swings.to_i + 1]
