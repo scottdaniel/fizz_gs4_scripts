@@ -518,7 +518,7 @@ module Go4Dreavening
   # (go4invoker treats them the same way), so a ;go4dreavening bigshot watcher goes during their guild
   # visits and rests too.
   def unattended_cycle?
-    %w[fizzcycle pickocycle].any? { |n| Script.running?(n) }
+    %w[fizzcycle pickocycle salvicycle].any? { |n| Script.running?(n) }
   end
 
   def solo_tick

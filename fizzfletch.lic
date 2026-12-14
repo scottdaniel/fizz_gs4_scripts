@@ -26,6 +26,7 @@
 #Settings (;vars set name=value), all optional:
 #  fizzfletch_mind   stop at this % of your maximum field exp, as EXP shows it. 100, the default since
 #                    12/14, means your mind never stops it.
+#  (Salvi's defaults, 12/14: handaxe, dagger, backpack, cloak)
 #  fizzfletch_axe    iron axe
 #  fizzfletch_knife  skinning dagger
 #  fizzfletch_sack   sack   (wood and shafts; the axe too if it can't tell where it came from)
@@ -47,10 +48,14 @@ module FizzFletch
   end
 
   def self.mind_cutoff; setting("mind", "100").to_i; end
-  def self.axe;   setting("axe", "iron axe"); end
-  def self.knife; setting("knife", "skinning dagger"); end
-  def self.sack;  setting("sack", "sack"); end
-  def self.kit;   setting("kit", "kit"); end
+  # [axe, dagger, wood container, dagger container] where ;vars doesn't say otherwise
+  def self.tools
+    Char.name == "Salvi" ? ["handaxe", "dagger", "backpack", "cloak"] : ["iron axe", "skinning dagger", "sack", "kit"]
+  end
+  def self.axe;   setting("axe", tools[0]); end
+  def self.knife; setting("knife", tools[1]); end
+  def self.sack;  setting("sack", tools[2]); end
+  def self.kit;   setting("kit", tools[3]); end
   def self.limbs; setting("limbs", "3").to_i; end
   def self.master_ranks;            500; end
   def self.silver_needed;           2000; end

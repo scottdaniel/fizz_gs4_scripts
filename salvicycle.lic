@@ -1,0 +1,669 @@
+=begin
+      author: Fizzleworth
+        name: salvicycle
+        game: gemstone
+        tags: alchemy, guild, bigshot, hunting, afk, reim, fletching
+    requires: Lich > 5.14.2, bigshot, fizzarts, go2 (reimshot for `reim`, fizzfletch for waits)
+     version: 0.1
+        note: Written with assistance from Claude (Anthropic).
+
+  Salvi's ;pickocycle (Scott, 12/14): alternates Cleric Guild work with single bigshot hunts, so the
+  guild's waits are spent hunting. A copy of pickocycle.lic 0.2 with Salvi's names: a fix to
+  pickocycle or fizzcycle does not reach it by itself.
+
+    1. ;fizzarts alternate does guild tasks until the guild says to come back in N minutes. If it
+       is still going after 45 minutes it stops at its next turn-in.
+    2. Then to the resting room, where it waits for your mind, mana and spirit to reach the
+       profile's rest-till settings (as bigshot's own rest would) and runs ;bigshot single: one
+       hunt and the rest chores after it.
+    3. When the guild's wait is over, back to 1. Until then it hunts again. A hunt that is still
+       going then, and has had 10 minutes, is sent home (bigshot finishes its fight first).
+
+  It hunts whichever profile bigshot has loaded, and fizzarts uses its own saved ;fizzarts setup
+  (data/GSIV/Salvi/fizzarts.yaml). When your guild dues are due, fizzarts takes 1,500 silver from
+  the bank and pays them.
+
+  WAITS are spent on ;fizzfletch (`nofletch` turns it off), until fletching has filled your mind to
+  its cutoff; then no more until after the next hunt. It needs a handaxe, a dagger and somewhere to
+  trash into (see fizzfletch.lic for its settings). A failure puts it off 30 minutes; after 3 it is
+  off for the run.
+
+  THE WEEKLY CAP: Salvi hunts to fill the weekly Devotion count. ;weeklycap (started here if it isn't
+  running) says when it's full and Lumnis and the Tutelage are used up; with afk_now on this then ends
+  what it's doing (fizzarts at its next turn-in, a hunt is sent home), goes to the resting room and has
+  deadexit post to Discord and log out. With afk_now off weeklycap only sends the Discord line and this
+  carries on.
+
+  go4invoker and go4dreavening: before a visit or a Dreavening it says it will go to, fizzarts is
+  asked to stop at its next turn-in from 20 minutes before and nothing new starts from 15. Nothing
+  moves you while either is on its trip. Copies of go4invoker, go4dreavening, deadexit or weeklycap
+  already running have to be restarted to know about this script.
+
+  A wait takes you to the resting room once. Walk off during it and nothing moves you or starts
+  until you're back. While a ;fizzfuse is running nothing starts and nothing moves you.
+
+  It stops, saying why (and sending it to Discord through deadexit), if you die, it can't walk to
+  the resting room, bigshot ends anywhere else (you killed it, or something went wrong), or 3
+  bigshot runs in a row never get to hunting. fizzarts exiting for any other reason (an error,
+  nothing left to train) puts guild work off 30 minutes; after 3 in a row it only hunts.
+
+  REIM (`;salvicycle reim`). The hunting half is a trip into the Village of Reim instead of the loaded
+  bigshot profile: `;reimshot once`, which does the inn rest's last chores, the spell-up, the bounty
+  board, the climb in, one `;bigshot single` hunt on the reimshot profile and the walk back to the
+  Raging Thrak Inn in the Landing. The guild half is the same ;fizzarts alternate, at the guild
+  ;fizzarts setup names. The inn is home while Reim is what's being hunted, with the reimshot
+  profile's rest-till numbers.
+    * The two-hour quest clock runs the whole time, guild visits included: a hunt only goes in while a
+      quest has 8 minutes or more left, or a new one can start. A new quest takes the free daily entry;
+      an ORB CHARGE (real money) only with `orb` (`;salvicycle reim orb`), and then only while a Gift
+      of Lumnis or Fash'lo'nae's Tutelage is running.
+    * When Reim can't be hunted, the hunting half is the loaded bigshot profile; Reim is asked about
+      again every 15 minutes (every 10 while it's on).
+    * Needs Salvi-prep, Salvi-prerest and Salvi-attack-reim. Don't run ;reimshot or ;fizzreim yourself.
+
+  UNTIL (`;salvicycle until 20:30`, or `8:30pm`). From 6 minutes before that time nothing new starts:
+  a running fizzarts stops at its next turn-in, a running hunt is sent home, and then this stops where
+  you are (no logout, no Discord). Past times mean tomorrow's.
+
+  Usage:  ;salvicycle
+          ;salvicycle reim
+          ;salvicycle reim orb          (an orb charge for a new quest when the free entry is used)
+          ;salvicycle reim until 20:30
+          ;salvicycle nofletch          (no ;fizzfletch during waits)
+  Stop:   salvicycle finish   (typed while it runs: stop once what's going on has ended)
+          ;kill salvicycle    (at once; a fizzarts or bigshot already running carries on by itself)
+=end
+
+module SalviCycle
+  # Tunables are METHODS so an edit applies on the next start (constants survive in Lich).
+  def self.craft_limit_seconds;  45 * 60; end
+  def self.min_hunt_seconds;     10 * 60; end # a hunt gets this long before the guild calls you home
+  def self.invoker_wrap_seconds; 20 * 60; end # ask a running fizzarts to stop this close to a due visit
+  def self.invoker_hold_seconds; 15 * 60; end # start nothing this close to one
+  def self.dreavening_wrap_seconds; 20 * 60; end # the same two for a Dreavening go4dreavening will go to
+  def self.dreavening_hold_seconds; 15 * 60; end
+  def self.dreavening_fletch_seconds; 16 * 60; end # fizzfletch leaves this close to one itself
+  def self.retry_seconds;        30 * 60; end
+  def self.max_craft_failures;   3; end
+  def self.max_empty_hunts;      3; end
+  def self.fletch_pause_seconds; 5 * 60; end  # after a fizzfletch that left almost at once
+  def self.fletch_lead_seconds;  3 * 60; end  # none this close to an invoker visit
+  def self.reim_check_seconds;   10 * 60; end # Reim is asked about this often while it's what we hunt
+  def self.reim_backoff_seconds; 15 * 60; end # and this often after "can't hunt it now"
+
+  # ...or sooner when reimshot says when that could change ($reimshot_retry minutes: the quest
+  # ending, the free entry coming back): a minute after, never more than the usual backoff.
+  def self.reim_backoff
+    mins = $reimshot_retry
+    return reim_backoff_seconds unless mins.is_a?(Integer) && mins >= 0
+    [(mins + 1) * 60, reim_backoff_seconds].min
+  end
+  def self.stop_lead_seconds;    6 * 60; end  # `until`: nothing new starts this close to the time
+
+  def self.say(msg)
+    echo "[salvicycle] #{msg}"
+  end
+
+  # The same state is only announced once.
+  def self.say_once(key, msg)
+    return if @said == key
+    @said = key
+    say(msg)
+  end
+
+  def self.stop(why)
+    $deadexit_notice = "salvicycle stopped: #{why}"
+    say "stopping: #{why}"
+    exit
+  end
+
+  # --- bigshot's loaded profile -------------------------------------------------
+
+  # While Reim is what we hunt, its profile's rest numbers and the inn answer for the resting room and the
+  # rest-till settings (reimshot's `check` leaves them in $reimshot_rest); anything else is bigshot's.
+  def self.setting(name)
+    return @reim_rest[name].to_s.strip if @kind == :reim && @reim_rest && @reim_rest.key?(name)
+    UserVars.op.is_a?(Hash) ? UserVars.op[name].to_s.strip : ""
+  end
+
+  # --- Reim, or the loaded profile ----------------------------------------------------
+
+  # `orb` is off again when the `until` time is less than this away: a charge buys a two-hour quest
+  def self.orb_min_run_seconds; 60 * 60; end
+
+  # reimshot's orb argument: `orb` carries `tutelage`, so reimshot reads EXP itself when a charge is the
+  # next thing and spends none unless Lumnis or the 5x is running.
+  def self.orb_arg
+    return " noorb" unless @orb
+    if @stop_at && @stop_at - Time.now < orb_min_run_seconds
+      unless @orb_late_said
+        @orb_late_said = true
+        say "less than an hour to #{stop_clock}: no orb charge for a new quest from here."
+      end
+      return " noorb"
+    end
+    " tutelage"
+  end
+
+  def self.set_kind(kind, until_time, why = nil)
+    if kind != @kind
+      @homed = false # home moves with the kind
+      @said = nil
+      if kind == :reim
+        say "Reim can be hunted: the hunting half is ;reimshot (the inn is home)."
+      else
+        say "no Reim hunt now (#{why}): hunting the loaded profile (#{UserVars.op.is_a?(Hash) ? UserVars.op['profile_current'] : '?'}) instead, asking again in #{((until_time - Time.now) / 60.0).ceil} minutes."
+      end
+    end
+    @kind = kind
+    @kind_until = until_time
+  end
+
+  # Without `reim` it's always the loaded profile. With it, reimshot is asked every few minutes.
+  def self.hunt_kind
+    return @kind = :bigshot unless @reim
+    return @kind if @kind && Time.now < @kind_until
+    $reimshot_result = nil
+    $reimshot_why = nil
+    $reimshot_retry = nil
+    Script.run("reimshot", "check#{orb_arg}")
+    case $reimshot_result
+    when :ready
+      @reim_rest = $reimshot_rest
+      set_kind(:reim, Time.now + reim_check_seconds)
+    when :none
+      set_kind(:bigshot, Time.now + reim_backoff, $reimshot_why)
+    else
+      set_kind(:bigshot, Time.now + 5 * 60, "REIM INFO didn't answer")
+    end
+    @kind
+  end
+
+  # --- until --------------------------------------------------------------------------
+
+  # "until 20:30", "until 8:30pm", "until 8pm": a Time, or nil when the text names none. A time that has
+  # passed today is tomorrow's.
+  def self.parse_stop_time(text)
+    m = text.match(/\buntil\s+(\d{1,2})(?::(\d\d))?\s*([ap])?m?\b/i)
+    return nil unless m
+    return nil unless m[2] || m[3]
+    hour = m[1].to_i
+    minute = m[2].to_i
+    hour = hour % 12 + (m[3].downcase == "p" ? 12 : 0) if m[3]
+    return nil if hour > 23 || minute > 59
+    now = Time.now
+    at = Time.local(now.year, now.month, now.day, hour, minute)
+    at += 24 * 60 * 60 if at <= now
+    at
+  end
+
+  def self.stop_clock
+    @stop_at.strftime("%H:%M")
+  end
+
+  # Nothing new from here on; what's running is wrapped up.
+  def self.winding_down?
+    !!@stop_at && Time.now >= @stop_at - stop_lead_seconds
+  end
+
+  def self.time_up
+    say "it's #{Time.now.strftime('%H:%M')}: stopping, as you asked (until #{stop_clock})."
+    exit
+  end
+
+  def self.number(name, fallback)
+    setting(name) =~ /\A\d+\z/ ? setting(name).to_i : fallback
+  end
+
+  def self.resting_room
+    number("resting_room_id", 0)
+  end
+
+  def self.room_id
+    Room.current&.id.to_i
+  end
+
+  # What bigshot's own rest would still be waiting for ([key, words]), or nil.
+  def self.waiting_for
+    mind = number("rest_till_exp", 100)
+    return [:mind, "your mind to drop to #{mind}% (now #{field_percent.ceil}%)"] if field_percent > mind
+    mana = number("rest_till_mana", 0)
+    return [:mana, "mana to reach #{mana}% (now #{Char.percent_mana}%)"] if Char.percent_mana < mana
+    spirit = number("rest_till_spirit", 0)
+    return [:spirit, "spirit to reach #{spirit} (now #{Char.spirit})"] if Char.spirit < spirit
+    nil
+  end
+
+  # --- go4invoker ---------------------------------------------------------------
+
+  def self.invoker_due_within?(seconds)
+    return false unless Script.running?("go4invoker") && $go4invoker_next_visit
+    $go4invoker_next_visit - Time.now.to_i <= seconds
+  end
+
+  # go4invoker or go4dreavening is walking you somewhere and back: start nothing and move nothing.
+  def self.trip_away?
+    !!($go4invoker_away || $go4dreavening_away)
+  end
+
+  # go4dreavening says whether it will go and when it starts; true from `seconds` before until it's over.
+  def self.dreavening_due_within?(seconds)
+    return false unless Script.running?("go4dreavening") && $go4dreavening_covers && $go4dreavening_start
+    $go4dreavening_start - Time.now <= seconds
+  end
+
+  # Why nothing new should start right now, or nil.
+  def self.spellup_due
+    return "go4invoker" if invoker_due_within?(invoker_hold_seconds)
+    return "go4dreavening" if dreavening_due_within?(dreavening_hold_seconds)
+    nil
+  end
+
+  # --- the weekly cap -------------------------------------------------------------
+
+  # weeklycap sets $weeklycap_full (the Discord line's reason) when the count is full and you're away.
+  def self.week_full?
+    !$weeklycap_full.to_s.empty?
+  end
+
+  def self.quit_for_week
+    reason = $weeklycap_full.to_s
+    if wandered_off?
+      say "the weekly cap is full; you've left the resting room, so you stay where you are while deadexit logs you out."
+    else
+      go_home
+      rest_ready
+      say "the weekly cap is full: in the resting room, asking deadexit to log out."
+    end
+    $deadexit_request = reason
+    exit
+  end
+
+  def self.start_weeklycap
+    return unless %w[Picko Salvi].include?(Char.name)
+    return if Script.running?("weeklycap") || !Script.exists?("weeklycap")
+    Script.start("weeklycap")
+  end
+
+  # --- fizzfletch: something for your hands during a wait -----------------------------
+
+  # The same setting ;fizzfletch reads. 100 = your mind never stops it.
+  def self.fletch_mind
+    value = UserVars.fizzfletch_mind.to_s.strip
+    value =~ /\A\d+\z/ ? value.to_i : 100
+  end
+
+  # Field experience as EXP shows it, which is what bigshot rests by: the mind bar (percentmind) reads
+  # high. The waits use it, and ;fizzfletch measures the same way.
+  def self.field_percent
+    max = XMLData.max_field_exp.to_i
+    max > 0 ? XMLData.field_exp.to_i * 100.0 / max : percentmind
+  end
+
+  def self.fletch_due?
+    return false unless @fletch && @fletch_failures < max_craft_failures && Time.now >= @next_fletch
+    return false if @fletch_full || winding_down? || week_full? || invoker_due_within?(fletch_lead_seconds)
+    return false if dreavening_due_within?(dreavening_fletch_seconds)
+    return false unless Script.exists?("fizzfletch") && !Script.running?("fizzfletch")
+    fletch_mind >= 100 || field_percent < fletch_mind - 5
+  end
+
+  # Why a running fizzfletch should put its things away now, or nil. It watches your mind, the
+  # trip scripts itself.
+  def self.fletch_over
+    return "you asked to finish" if @finish
+    return "it's nearly #{stop_clock}" if winding_down?
+    return "a trip is starting" if trip_away?
+    return "the weekly cap is full" if week_full?
+    return "fizzfuse is running" if Script.running?("fizzfuse")
+    return nil if spellup_due # holding for a spell-up anyway
+    waiting = waiting_for
+    return "the guild is ready" if craft_due? && !(@hunt_next && waiting&.first != :mind)
+    return "you're rested" unless waiting
+    nil
+  end
+
+  def self.fletch
+    $fizzfletch_wrap_up = false
+    $fizzfletch_result = nil
+    $fizzfletch_stranded = false
+    started = Time.now
+    run_to_end("fizzfletch", "cycle") do
+      next if $fizzfletch_wrap_up
+      why = fletch_over
+      next unless why
+      $fizzfletch_wrap_up = true
+      say "#{why}: fizzfletch stops after this shaft."
+    end
+    @rest_ready = false # it puts the runestaff away: rest_ready checks you have it again
+    @said = nil
+    @homed = false if $fizzfletch_stranded # killed on its shop trip: we walk you back
+    @next_fletch = Time.now + 60
+    case $fizzfletch_result
+    when :mind then @fletch_full = true
+    when :wrap, :left, :unsafe, :busy, :hands_full
+      @next_fletch = Time.now + fletch_pause_seconds if Time.now - started < 60
+    when :mastered
+      @fletch = false
+      say "Fletching is mastered: no more of it."
+    else
+      @fletch_failures += 1
+      @next_fletch = Time.now + retry_seconds
+      if @fletch_failures < max_craft_failures
+        say "fizzfletch couldn't carry on (#{@fletch_failures} of #{max_craft_failures}): trying again in #{retry_seconds / 60} minutes."
+      else
+        say "fizzfletch failed #{@fletch_failures} times: no more fletching this run."
+      end
+    end
+  end
+
+  # --- finish ------------------------------------------------------------------------
+
+
+  def self.finish_hook; "salvicycle_finish"; end
+
+  # "salvicycle finish", with or without the semicolon (";fizzc finish" too). The hook swallows the line, so
+  # neither the game nor Lich sees it.
+  def self.watch_for_finish
+    UpstreamHook.remove(finish_hook)
+    UpstreamHook.add(finish_hook, proc { |line|
+      if line =~ /\A(?:<c>)?;?salvic\w*\s+finish\b/i
+        @finish = true
+        respond "[salvicycle] finishing: what's going on is allowed to end, then to the resting room and stop."
+        nil
+      else
+        line
+      end
+    })
+  end
+
+  # Nothing is running any more: to the resting room (unless you've gone off on an errand) and stop.
+  def self.finish_up
+    if wandered_off?
+      say "finished, as you asked. You've left the resting room, so you stay where you are."
+    else
+      go_home
+      rest_ready
+      say "finished, as you asked: you're in the resting room."
+    end
+    exit
+  end
+
+  # --- the two halves -------------------------------------------------------------
+
+  def self.run_to_end(name, arg)
+    Script.start(name, arg)
+    deadline = Time.now + 10
+    sleep 0.1 until Script.running?(name) || Time.now > deadline
+    while Script.running?(name)
+      yield
+      sleep 1
+    end
+  end
+
+  def self.craft_due?
+    @craft_failures < max_craft_failures && Time.now >= @next_craft
+  end
+
+  def self.craft
+    @rest_ready = false
+    $fizzarts_wait_until = nil
+    $fizzarts_turned_in = false
+    $fizzarts_wrap_up = false
+    $fizzarts_mastered = false
+    say "guild work: starting ;fizzarts."
+    @homed = false
+    started = Time.now
+    run_to_end("fizzarts", "alternate") do
+      next if $fizzarts_wrap_up
+      why = if @finish then "you asked to finish"
+            elsif week_full? then "the weekly cap is full"
+            elsif winding_down? then "it's nearly #{stop_clock}"
+            elsif Time.now - started >= craft_limit_seconds then "it has had #{craft_limit_seconds / 60} minutes"
+            elsif invoker_due_within?(invoker_wrap_seconds) then "the invoker is due"
+            elsif dreavening_due_within?(dreavening_wrap_seconds) then "a Dreavening is due"
+            end
+      next unless why
+      $fizzarts_wrap_up = true
+      say "#{why}: fizzarts will stop at its next turn-in."
+    end
+
+    if $fizzarts_mastered
+      # Everything fizzarts trains is mastered (Illusions at 63, 12/10): nothing left to fetch at the guild.
+      @craft_failures = max_craft_failures
+      say "fizzarts says everything you train is mastered: no more guild work, only hunting from here."
+    elsif $fizzarts_wait_until
+      @craft_failures = 0
+      @next_craft = $fizzarts_wait_until
+      say "the guild wants #{((@next_craft - Time.now) / 60.0).ceil} minutes."
+    elsif $fizzarts_turned_in
+      @craft_failures = 0
+      @next_craft = Time.now
+    else
+      craft_failed
+    end
+  ensure
+    $fizzarts_wrap_up = false
+  end
+
+  def self.craft_failed
+    @craft_failures += 1
+    @next_craft = Time.now + retry_seconds
+    if @craft_failures < max_craft_failures
+      say "fizzarts stopped on its own (#{@craft_failures} of #{max_craft_failures}). Trying it again in #{retry_seconds / 60} minutes."
+    else
+      $deadexit_notice = "salvicycle: fizzarts stopped on its own #{@craft_failures} times in a row, so it is only hunting now."
+      say "fizzarts stopped on its own #{@craft_failures} times in a row: only hunting from here. Restart ;salvicycle once it's sorted out."
+    end
+  end
+
+  def self.go_home
+    unless room_id == resting_room
+      Script.run("go2", resting_room.to_s)
+      stop("couldn't walk to the resting room #{resting_room} (in #{room_id}).") unless room_id == resting_room
+    end
+    @homed = true
+  end
+
+  # Waiting at home: run <Name>-rest if there is one, once per stay (as fizzcycle does). Guild work (fizzarts stows it) and hunts end the stay.
+  def self.rest_ready
+    return if @rest_ready
+    @rest_ready = true
+    name = "#{Char.name}-rest"
+    return unless Script.exists?(name)
+    Script.run(name)
+  end
+
+  # You were brought home for a wait and have left since (nothing of ours moved you: @homed is
+  # cleared before anything that does).
+  def self.wandered_off?
+    @homed && room_id != resting_room
+  end
+
+  # bigshot finishes its fight, walks home and does its rest chores, as when go4invoker calls it.
+  def self.call_home(why = "the guild is ready")
+    say "#{why}: sending bigshot home."
+    $rest_reason = "#{why}." if $rest_reason.to_s.strip.empty?
+    $bigshot_should_rest = true
+  end
+
+  # Run every second while a hunt (bigshot's or reimshot's) is going: sends bigshot home when the guild is
+  # ready and the hunt has had its time, or at once when `until` is near.
+  def self.watch_hunt
+    return unless $bigshot_status == :hunting
+    @hunt_since ||= Time.now
+    return if @hunt_called
+    why = if winding_down? then "it's nearly #{stop_clock}"
+          elsif week_full? then "the weekly cap is full"
+          elsif craft_due? && Time.now - @hunt_since >= min_hunt_seconds then "the guild is ready"
+          end
+    return unless why
+    @hunt_called = true
+    call_home(why)
+  end
+
+  def self.hunt
+    @rest_ready = false
+    @hunt_since = nil # when it first got to hunting
+    @hunt_called = false
+    return reim_hunt if @kind == :reim
+    say "hunting: ;bigshot single (profile #{setting('profile_current')})."
+    @homed = false
+    run_to_end("bigshot", "single") { watch_hunt }
+    finish_hunt
+  end
+
+  # A hunt is over: where bigshot should have left you, and whether it ever got to hunting.
+  def self.finish_hunt
+    sleep 1 while trip_away?
+    stop("you're dead.") if checkdead
+    unless room_id == resting_room
+      stop("bigshot ended in room #{room_id}, not the resting room #{resting_room}, so it looks like it was stopped.")
+    end
+    @empty_hunts = @hunt_since ? 0 : @empty_hunts + 1
+    stop("#{@empty_hunts} bigshot runs in a row never got to hunting.") if @empty_hunts >= max_empty_hunts
+  end
+
+  # One trip into the Village (see REIM in the header). :none = nothing to hunt after all: the loaded
+  # profile is the hunting half for a while.
+  def self.reim_hunt
+    say "hunting Reim: ;reimshot once#{orb_arg}."
+    @homed = false
+    $reimshot_result = nil
+    $reimshot_why = nil
+    run_to_end("reimshot", "once#{orb_arg}") { watch_hunt }
+    sleep 1 while trip_away?
+    stop("you're dead.") if checkdead
+    case $reimshot_result
+    when :hunted
+      finish_hunt
+    when :none
+      set_kind(:bigshot, Time.now + reim_backoff, $reimshot_why)
+    else
+      stop("reimshot ended without finishing#{$reimshot_why ? " (#{$reimshot_why.to_s.sub(/\.\z/, '')})" : ': it was stopped or crashed, see the log'}.")
+    end
+  end
+
+  # --- main -----------------------------------------------------------------------
+
+  # One decision: hold for the invoker, do guild work, rest, or hunt.
+  def self.step
+    stop("you're dead.") if checkdead
+    return time_up if winding_down?
+    if trip_away?
+      sleep 5
+      return
+    end
+    if Script.running?("fizzfuse") # walking you now would break its purchase
+      say_once(:fuse, "waiting for fizzfuse to finish.")
+      sleep 5
+      return
+    end
+    return quit_for_week if week_full?
+    return finish_up if @finish
+    hunt_kind # Reim or the loaded profile: home and the rest numbers follow it
+    if wandered_off?
+      say_once(:away, "you've left the resting room: nothing more until you're back (;go2 #{resting_room}).")
+      sleep 5
+      return
+    end
+    if (trip = spellup_due)
+      go_home
+      rest_ready
+      say_once(trip, "waiting in the resting room for #{trip}.")
+      return fletch if fletch_due?
+      sleep 5
+      return
+    end
+
+    return if @finish # typed during the checks above: the next step finishes
+
+    waiting = waiting_for
+    # After guild work it's the hunt's turn. Only a full mind sends you back to the guild instead
+    # (it drains there too); mana and spirit are rested for, or guild work with no waits (Guild
+    # Night vouchers) would drain your mana and never let a hunt start.
+    if craft_due? && !(@hunt_next && waiting&.first != :mind)
+      @said = nil
+      craft
+      @hunt_next = true
+    elsif waiting
+      go_home
+      rest_ready
+      say_once(waiting[0], "resting: waiting for #{waiting[1]}.")
+      fletch_due? ? fletch : sleep(10)
+    else
+      go_home
+      return if @finish || week_full? || trip_away? || spellup_due # typed, or it came due, on the walk
+      @said = nil
+      hunt
+      @hunt_next = false
+      @fletch_full = false
+    end
+  end
+
+  def self.start_problem
+    return "bigshot's loaded profile has no resting room." if resting_room.zero?
+    wanted = %w[bigshot fizzarts go2]
+    wanted << "reimshot" if @reim
+    missing = wanted.reject { |name| Script.exists?(name) }
+    return "can't find #{missing.join(', ')}." unless missing.empty?
+    watched = %w[bigshot fizzarts fizzcycle]
+    watched += %w[reimshot fizzreim treim] if @reim
+    busy = watched.select { |name| Script.running?(name) }
+    return "#{busy.join(' and ')} already running: stop it first, then start ;salvicycle." unless busy.empty?
+    return "`until` needs a time like 20:30 or 8:30pm (you said: #{@args.strip})." if @args =~ /\buntil\b/ && !@stop_at
+    return "you're in Reim (#{XMLData.room_title}): walk out first (;reimshot once brings you to the inn after a hunt)." if in_reim?
+    return "bigshot has the reimshot profile loaded (a crash left it): load your usual one first (;bigshot profile load <name>)." if UserVars.op.is_a?(Hash) && UserVars.op["profile_current"] == "reimshot"
+    nil
+  end
+
+  def self.in_reim?
+    XMLData.room_title.to_s =~ /Reim (?:Settlement|Castle)|Pitfall Trap/i ? true : false
+  end
+
+  def self.run
+    # module state survives between runs (Lich re-opens the module)
+    @craft_failures = 0
+    @empty_hunts = 0
+    @next_craft = Time.at(0)
+    @hunt_next = false
+    @homed = false
+    @said = nil
+    @kind = nil
+    @kind_until = Time.at(0)
+    @reim_rest = nil
+    @hunt_since = nil
+    @hunt_called = false
+    @orb_late_said = false
+    @rest_ready = false
+    @finish = false
+    @fletch_failures = 0
+    @fletch_full = false
+    @next_fletch = Time.at(0)
+    @args = Script.current.vars[1..].to_a.join(" ").downcase
+    @reim = @args =~ /\breim\b/ ? true : false
+    @orb = @args =~ /\borb\b/ ? true : false
+    @fletch = @args =~ /\bnofletch\b/ ? false : true
+    @stop_at = parse_stop_time(@args)
+    problem = start_problem
+    return say(problem) if problem
+
+    hunts = @reim ? "Reim hunts (;reimshot once#{@orb ? ", an orb charge for a new quest when the free entry is used, on Lumnis or the Tutelage" : ', free entry only'}; the loaded bigshot profile, #{setting('profile_current')}, resting in room #{resting_room}, when Reim can't be hunted)" : ";bigshot single (profile #{setting('profile_current')}, resting room #{resting_room})"
+    watch_for_finish
+    start_weeklycap
+    say "alternating ;fizzarts with #{hunts}. Waits are #{@fletch && Script.exists?('fizzfletch') ? 'spent on ;fizzfletch' : 'just waits'}. Type `salvicycle finish` to stop after what's running (;kill salvicycle: at once)."
+    say "stopping at #{stop_clock}#{@stop_at.day == Time.now.day ? '' : ' tomorrow'}: nothing new starts from #{(@stop_at - stop_lead_seconds).strftime('%H:%M')}." if @stop_at
+    if Script.running?("go4invoker") && !$go4invoker_next_visit
+      say "!! this go4invoker can't tell me when its visits are: ;kill go4invoker, then ;go4invoker."
+    end
+    loop { step }
+  end
+end
+
+before_dying do
+  $fizzarts_wrap_up = false
+  $fizzfletch_wrap_up = true if Script.running?("fizzfletch") # it puts its things away and stops
+  UpstreamHook.remove("salvicycle_finish")
+end
+
+SalviCycle.run

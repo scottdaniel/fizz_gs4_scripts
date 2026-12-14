@@ -1017,8 +1017,8 @@ module ReimShot
   def self.start_problem
     missing = ["bigshot", "go2", "symbolz", prep_script, prerest_script, attack_script].reject { |name| Script.exists?(name) }
     return "can't find #{missing.join(', ')}." unless missing.empty?
-    others = %w[bigshot fizzreim treim fizzcycle pickocycle fizzarts]
-    others -= %w[fizzcycle pickocycle] if once?   # one of them is the one that asked
+    others = %w[bigshot fizzreim treim fizzcycle pickocycle salvicycle fizzarts]
+    others -= %w[fizzcycle pickocycle salvicycle] if once?   # one of them is the one that asked
     busy = others.select { |name| Script.running?(name) }
     return "#{busy.join(' and ')} already running: stop it first." unless busy.empty?
     return "you're in #{title}: walk back to the Village or out of Reim first (;reimesc from the vault)." if in_reim? && !in_village? && !in_pit?

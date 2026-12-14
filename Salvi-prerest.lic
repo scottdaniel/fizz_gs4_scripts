@@ -2,6 +2,10 @@
 
 module SalviPrerest
 
+# `;Salvi-prerest reim` (;reimshot's rests at the Landing inn, on the Reim quest clock): no bounty
+# picking and no shopping -- the quest is a two-hour clock. Same as Picko-prerest reim.
+reim = Script.current.vars[1].to_s.downcase == "reim"
+
 # First, get off any unmapped room (go2 "current room not found"): see unlost.lic.
 # Stops here -- bigshot is stopped too -- if it can't walk out.
 Script.run("unlost")
@@ -22,14 +26,17 @@ Script.run("bounty_chooser", "deliver")
 # nothing (one line saying why) when she is not there, can't help, or the table is far.
 Script.run("go4heal")
 Script.run("eherbs")
+# Reim chests hand out clumps of dirt with silver or a gem inside; the eloot sell only empties your
+# hands, so open them first (as Picko-prerest does).
+Script.run("clumpbreak") if reim && Script.exists?("clumpbreak")
 # ;eloot sell under the appraisal recorder, then store anything eloot refused to
 # sell (appraised above your eloot limits) in the locker -- only when encumbered
 # past bigshot's limit. See stow_the_shiny.lic.
 Script.start("eloot_guard") unless Script.running?("eloot_guard")  # unpauses eloot when its containers are full
 Script.run("stow_the_shiny", "sell")
 Script.run("unburden")  # a box eloot left in hand (10/24: crashed pool count) -> sell again
-Script.run("bounty_chooser")  # shadow mare / shadow steed list: data/GSIV/Salvi/bounty_chooser.yaml
-Script.run("buyitems")
+Script.run("bounty_chooser") unless reim  # shadow mare / shadow steed list: data/GSIV/Salvi/bounty_chooser.yaml
+Script.run("buyitems") unless reim
 
 # Sweep every wand out of the default stow container into the active bigshot
 # profile's fresh-wand container, staged for waving. "wand" is no longer a STOW

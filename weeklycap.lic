@@ -146,8 +146,9 @@ module WeeklyCap
     Script.running?("bigshot")
   end
 
+  # ;pickocycle or ;salvicycle: both end what they are doing on $weeklycap_full.
   def self.pickocycle?
-    Script.running?("pickocycle")
+    %w[pickocycle salvicycle].any? { |name| Script.running?(name) }
   end
 
   def self.other_unattended?

@@ -795,7 +795,7 @@ module Go4Invoker
     end
     unless bigshot?
       # fizzcycle and reimshot are unattended too, and bigshot is only part of what they run
-      return :no_bigshot if $go4invoker_bigshot_only && !%w[fizzcycle pickocycle reimshot].any? { |name| Script.running?(name) }
+      return :no_bigshot if $go4invoker_bigshot_only && !%w[fizzcycle pickocycle salvicycle reimshot].any? { |name| Script.running?(name) }
       return solo_tick(visit, r)
     end
     return :bigshot_paused if Script.paused?("bigshot") # someone else (deader, disarmguard) paused it

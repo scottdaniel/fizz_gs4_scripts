@@ -1,0 +1,12 @@
+# Salvi-attack-reim.lic
+# Salvi's attack script for ;reimshot (the Village of Reim, hunted the bigshot way): bigshot runs it
+# once per pass against the target it has locked.
+#
+# Reim's creatures are all non-corporeal undead (gswiki Settlement_of_Reim), so this is his usual
+# undead routine, Salvi-attack (Holding, then Condemn; Symbol of Mana and wands when mana is low),
+# then reimchest.lic: when the fight is over and the mind is fried, search ONE chest (see it).
+#
+# UNVERIFIED (first live run still to come).
+
+Script.run("Salvi-attack")
+Script.run("reimchest")
