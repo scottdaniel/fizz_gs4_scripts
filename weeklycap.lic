@@ -1,6 +1,7 @@
 =begin
   weeklycap.lic -- watches the weekly resource count (RESOURCE: Essence for a Wizard,
-  Devotion for a Cleric...) while bigshot hunts, and logs out for the week once it is full.
+  Devotion for a Cleric...) while bigshot hunts, and logs out for the week once it is full AND the
+  Gift of Lumnis and Fash'lo'nae's Tutelage are both used up.
 
   The service characters (Picko, Salvi) hunt only to fill the weekly 50,000 -- levelling up is
   secondary. The game stops adding to the count at 50,000 a week (RESOURCE shows
@@ -19,7 +20,10 @@
       have absorbed some experience; only then does it start over at 0 (Scott, 12/09). So a
       FULL reading is only believed once 100 exp has been absorbed since this script started.
       Until then it says "not confirmed yet" and looks again every minute.
-    * When the weekly count has reached its cap:
+    * When the weekly count has reached its cap but EXP still shows the Gift of Lumnis or
+      Fash'lo'nae's Tutelage running (Scott, 12/13), it keeps hunting and looks again every
+      5 minutes. It quits once neither line shows. If EXP doesn't answer, it doesn't quit.
+    * When the cap is full and both multipliers are done:
         - afk_now ON  (away): tells bigshot to rest, waits for it to be home with its rest
           chores (selling, spell-up, bounty...) finished, pauses it, and sets $deadexit_request.
           deadexit posts one line to Discord ("Game quit due to ...") and types QUIT.
@@ -49,9 +53,11 @@
         game: gemstone
         tags: resource, essence, devotion, afk, discord
     requires: Lich > 5.4.0
-     version: 1.0
+     version: 1.1
 
   changelog:
+    1.1 (12/13)
+      - a full cap no longer quits while the Gift of Lumnis or Fash'lo'nae's Tutelage is running.
     1.0 (12/09)
       - new. Picko and Salvi quit for the week once the weekly cap is full.
 =end
@@ -86,6 +92,32 @@ module WeeklyCap
 
   def self.full?(r)
     r && r[:cap].positive? && r[:weekly] >= r[:cap]
+  end
+
+  # The experience multiplier still running ("the Gift of Lumnis" / "Fash'lo'nae's Tutelage"),
+  # false when EXP shows neither, nil when EXP didn't answer. Each prints its own line in EXP (the
+  # same two ;reimshot reads); Fash'lo'nae starts the second Lumnis ends.
+  def self.read_bonus
+    lines = Lich::Util.quiet_command_xml("exp", /Level:\s+\d+\s+Fame:/, /<prompt/, true, 6, true)
+    return nil if Array(lines).empty?
+
+    text = lines.join(" ")
+    return "the Gift of Lumnis" if text.include?("strange sense of serenity")
+    return "Fash'lo'nae's Tutelage" if text.include?("heightened understanding of events around you")
+
+    false
+  rescue StandardError => e
+    say "couldn't read EXP (#{e.class}: #{e.message})"
+    nil
+  end
+
+  # read_bonus, asked at most every CHECK_EVERY (every 30 s while EXP isn't answering).
+  def self.bonus
+    if @bonus_at.nil? || Time.now - @bonus_at > (@bonus.nil? ? 30 : CHECK_EVERY)
+      @bonus = read_bonus
+      @bonus_at = Time.now
+    end
+    @bonus
   end
 
   def self.describe(r)
@@ -221,7 +253,8 @@ module WeeklyCap
   end
 
   def self.quit_reason(r)
-    "the weekly #{r[:label]} cap is full (#{describe(r)}) -- logged out for the week.#{reset_note}".chomp(".")
+    "the weekly #{r[:label]} cap is full (#{describe(r)}) and the experience multipliers are done -- " \
+      "logged out for the week.#{reset_note}".chomp(".")
   end
 
   # ---- the watch ---------------------------------------------------------------------
@@ -238,6 +271,12 @@ module WeeklyCap
     unless @announced
       @announced = true
       say "#{describe(r)} -- the weekly cap is full."
+    end
+
+    # Only the two ways that log out wait for the multipliers; the Discord-only ones don't quit anyway.
+    if afk_now? && (pickocycle? || !other_unattended?)
+      running = bonus
+      return hold_for_bonus(r, running) unless running == false
     end
 
     if pickocycle? && afk_now?
@@ -265,6 +304,17 @@ module WeeklyCap
       @told_off = true
       discord_notice("Weekly #{r[:label]} cap is full (#{describe(r)}). Not quitting: afk_now is off.#{reset_note}")
     end
+  end
+
+  # Full, but not time to go: a multiplier is running (or EXP didn't say).
+  def self.hold_for_bonus(r, running)
+    say "not logging out after all." if release
+    why = running || "EXP didn't answer"
+    set_status("#{describe(r)} FULL -- not quitting: #{running ? "#{running} is still running" : why}")
+    return if @told_hold == why
+
+    @told_hold = why
+    say "#{running ? "#{running} is still running" : "EXP didn't answer"}: hunting on, and logging out once both multipliers are done."
   end
 
   # Ask for a rest if bigshot is hunting, then quit once it is home with its chores done.
@@ -353,6 +403,7 @@ module WeeklyCap
       cap_reached(r)
     else
       @announced = @told_off = @told_other = false
+      @told_hold = @bonus_at = nil
       @quit_started = nil
       $weeklycap_full = nil
       set_status("#{describe(r)}; checked #{((Time.now - @fresh_at) / 60).round} min ago")
@@ -382,6 +433,8 @@ module WeeklyCap
     else
       say "RESOURCE gave no (Weekly) line."
     end
+    running = read_bonus
+    say "experience multiplier: #{running.nil? ? "unknown (EXP didn't answer)" : (running || 'none -- Lumnis and the Tutelage are both off')}."
     say "afk_now #{afk_now? ? 'ON' : 'OFF'}; bigshot #{bigshot? ? 'running' : 'not running'}; deadexit #{deadexit_running? ? 'running' : 'NOT running'}."
   end
 
@@ -392,7 +445,7 @@ module WeeklyCap
       return
     end
     say "reading: #{describe(r)}."
-    say "if this were full: afk_now #{afk_now? ? 'ON -> rest, wait for home + chores, pause bigshot, then deadexit quits' : 'OFF -> a Discord line only'}."
+    say "if this were full: afk_now #{afk_now? ? 'ON -> once Lumnis and the Tutelage are done too: rest, wait for home + chores, pause bigshot, then deadexit quits' : 'OFF -> a Discord line only'}."
     discord_notice("TEST -- weekly #{r[:label]} #{describe(r)}. This is only a test of the Discord line; nothing is quitting.")
     say "sent the test Discord line through deadexit." if deadexit_running?
   end
@@ -404,6 +457,7 @@ module WeeklyCap
     @quit_started = nil
     @nudged_at = nil
     @exp_base = nil
+    @told_hold = @bonus_at = @bonus = nil
     case arg.to_s.strip.downcase
     when "", "bigshot" # deadexit's ;afk resume passes "bigshot": same thing, it only acts while bigshot runs
       watch

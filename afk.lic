@@ -30,7 +30,8 @@
       about every 4 hours. A character with no FWI trinket set in go2 just gets a
       message and the script exits.
     - weeklycap.lic (Picko and Salvi only): reads RESOURCE while bigshot hunts and, once the
-      weekly Essence / Devotion count is full (50,000), rests, logs out and posts to Discord.
+      weekly Essence / Devotion count is full (50,000) and the Gift of Lumnis and Fash'lo'nae's
+      Tutelage are both used up, rests, logs out and posts to Discord.
     - go4dreavening.lic: takes bigshot to Dreaven's table at the Wayside Inn when a Dreavening
       is announced, waits out the spell-up, comes back. From any town this side of the
       DragonSpine; a character resting elsewhere keeps the invoker. go4invoker skips a visit when a

@@ -28,7 +28,7 @@
   off for the run.
 
   THE WEEKLY CAP: Picko hunts to fill the weekly Essence count. ;weeklycap (started here if it isn't
-  running) says when it's full; with afk_now on this then ends what it's doing (fizzarts at its next
+  running) says when it's full and Lumnis and the Tutelage are used up; with afk_now on this then ends what it's doing (fizzarts at its next
   turn-in, a hunt is sent home), goes to the resting room and has deadexit post to Discord and log
   out. With afk_now off weeklycap only sends the Discord line and this carries on.
 
