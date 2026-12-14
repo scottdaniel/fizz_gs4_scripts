@@ -9,9 +9,9 @@
 
   0.11 (12/13, Scott): waits are spent fletching. While it waits (for mind, mana or spirit, or for
   go4invoker) it runs ;fizzfletch, which cuts and throws away arrow shafts for the Fletching artisan skill,
-  and tells it to put things away when the wait is over or the guild is ready. Once fletching has filled
-  your mind to its cutoff (90%), there is no more until after the next hunt: a high rank is hundreds of
-  experience, and you'd never drop far enough to hunt. `;fizzcycle nofletch` turns it off. A failure
+  and tells it to put things away when the wait is over or the guild is ready. There is no mind limit
+  (removed 12/14); with `;vars set fizzfletch_mind=N`, once fletching has filled your mind to N% there is no
+  more until after the next hunt. `;fizzcycle nofletch` turns it off. A failure
   (no wood, no trash, a missing tool) puts it off 30 minutes; after 3 it is off for the run.
   The mind wait now reads your field exp, as bigshot does, not the mind bar (90% on the bar was 88% on
   EXP, 12/13).
@@ -318,7 +318,7 @@ module FizzCycle
   # The same setting ;fizzfletch reads. 100 = your mind never stops it.
   def self.fletch_mind
     value = UserVars.fizzfletch_mind.to_s.strip
-    value =~ /\A\d+\z/ ? value.to_i : 90
+    value =~ /\A\d+\z/ ? value.to_i : 100
   end
 
   # Field experience as EXP shows it, which is what bigshot rests by: the mind bar (percentmind) reads

@@ -287,7 +287,7 @@ module PickoCycle
   # The same setting ;fizzfletch reads. 100 = your mind never stops it.
   def self.fletch_mind
     value = UserVars.fizzfletch_mind.to_s.strip
-    value =~ /\A\d+\z/ ? value.to_i : 90
+    value =~ /\A\d+\z/ ? value.to_i : 100
   end
 
   # Field experience as EXP shows it, which is what bigshot rests by: the mind bar (percentmind) reads

@@ -3,14 +3,16 @@
 #shafts from wood, pares one, cuts its nock and throws it away. No bow, glue, fletchings or paint.
 #A small fork of the learning mode of elanthia-online's fletchit.lic.
 #
-#  ;fizzfletch          fletch until your mind reaches the cutoff
+#  ;fizzfletch          fletch until something below stops it
 #  ;fizzfletch finish   stop after the shaft in hand and put everything away
 #  ;fizzfletch ranks    show your ranks
 #
 #;fizzcycle starts it during its waits and tells it when to wrap up.
 #
 #You need a handaxe (the bone-hafted iron ice axe), a dagger (the skinning dagger) and a room with
-#something to trash into (the woodstove in the Thirsty Penguin parlour, 12/13). Each tool goes back
+#something to trash into (the woodstove in the Thirsty Penguin parlour, 12/13). In a room without one
+#(River's Rest's Sanctuary, 12/14) it walks to the nearest room the map marks as having a receptacle,
+#up to 10 moves off, fletches there and walks back when it stops. Each tool goes back
 #into the container it came from. The game says "Get what?" to "get my ice axe" (12/13), so the axe
 #is asked for as "iron axe". Out of wood, it walks to the nearest fletcher, buys some and walks back.
 #If you hold the runestaff it is put away first and taken out again after (<Name>-rest).
@@ -22,8 +24,8 @@
 #wants rubbing, something hostile, or you leaving the room.
 #
 #Settings (;vars set name=value), all optional:
-#  fizzfletch_mind   stop at this % of your maximum field exp, as EXP shows it (90). 100 = never
-#                    stop for your mind.
+#  fizzfletch_mind   stop at this % of your maximum field exp, as EXP shows it. 100, the default since
+#                    12/14, means your mind never stops it.
 #  fizzfletch_axe    iron axe
 #  fizzfletch_knife  skinning dagger
 #  fizzfletch_sack   sack   (wood and shafts; the axe too if it can't tell where it came from)
@@ -44,7 +46,7 @@ module FizzFletch
     value.empty? ? fallback : value
   end
 
-  def self.mind_cutoff; setting("mind", "90").to_i; end
+  def self.mind_cutoff; setting("mind", "100").to_i; end
   def self.axe;   setting("axe", "iron axe"); end
   def self.knife; setting("knife", "skinning dagger"); end
   def self.sack;  setting("sack", "sack"); end
@@ -52,6 +54,7 @@ module FizzFletch
   def self.limbs; setting("limbs", "3").to_i; end
   def self.master_ranks;            500; end
   def self.silver_needed;           2000; end
+  def self.max_trash_moves;         10; end
   def self.invoker_lead_seconds;    3 * 60; end
   def self.dreavening_lead_seconds; 16 * 60; end # go4dreavening leaves up to 15 min before the start
 
@@ -331,6 +334,32 @@ module FizzFletch
     bought > 0 && !@on_trip
   end
 
+  # --- somewhere to trash -------------------------------------------------------------
+
+  # This room has no receptacle: go to the nearest room the map tags with one and carry on there.
+  # Once a session, and only from the room we're fletching in (never after you've walked off).
+  def self.move_to_trash
+    return false if @moved || Room.current.id != @room || checkdead
+    tagged = Map.list.compact.select { |r| Array(r.tags).any? { |t| t.to_s.start_with?("meta:trashcan") } }.map(&:id)
+    tagged -= [@room]
+    target = tagged.empty? ? nil : Room.current.find_nearest(tagged)
+    path = target && Room.current.path_to(target)
+    return false unless path && path.length <= max_trash_moves
+    say "nothing to trash into here: fletching in room #{target} instead, then back to #{@home}."
+    put_tool_away(knife, kit)
+    @moved = true
+    go_to(target)
+    @room = Room.current.id # wherever that left us is where we are now
+    @room == target
+  end
+
+  # Back to where the session started, unless you've walked somewhere else yourself.
+  def self.go_back
+    return unless @moved && Room.current.id == @room && !checkdead
+    go_to(@home)
+    say "!! couldn't get back to room #{@home}." unless Room.current.id == @home
+  end
+
   # --- the fletching -----------------------------------------------------------------
 
   # One shaft into an empty hand: :got, :none, or :bundle (the whole bundle came instead).
@@ -385,16 +414,19 @@ module FizzFletch
 
   # Throws away the shaft in hand: :trashed, :no_trash or :failed.
   def self.trash_shaft
-    2.times do
+    tries = 0
+    while tries < 2
       item = held(shaft_pattern)
       return :trashed unless item
       waitrt?
       reply = dothistimeout("trash ##{item.id}", 5, /pleased with yourself|moment of personal pride|need to find a trash/i).to_s
       if reply =~ /need to find a trash/i
+        next if move_to_trash # try again there
         fput "drop ##{item.id}" # one rough stick; you asked for no pauses
         return :no_trash
       end
       return :trashed if wait_for(3) { !held(shaft_pattern) }
+      tries += 1
     end
     :failed
   end
@@ -475,6 +507,7 @@ module FizzFletch
     put_tool_away(axe, sack)
     put_tool_away(knife, kit)
     restore_hands
+    go_back
   end
 
   def self.report(result)
@@ -533,9 +566,9 @@ module FizzFletch
     })
   end
 
-  # Killed or stopped somewhere on the shop trip: fizzcycle walks you back.
+  # Killed or stopped on the shop trip, or in the room it moved to for trash: fizzcycle walks you back.
   def self.note_stranded
-    $fizzfletch_stranded = true if @on_trip && Room.current.id != @room
+    $fizzfletch_stranded = true if (@on_trip && Room.current.id != @home) || (@moved && Room.current.id == @room)
   end
 
   def self.run
@@ -559,7 +592,8 @@ module FizzFletch
     @ranked = false
     @got = nil
     @homes = {}
-    @room = Room.current.id
+    @moved = false
+    @room = @home = Room.current.id
     $fizzfletch_result = nil
     $fizzfletch_wrap_up = false
     $fizzfletch_stranded = false
