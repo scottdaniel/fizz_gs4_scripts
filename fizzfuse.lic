@@ -4,7 +4,7 @@
         game: gemstone
         tags: scroll infusion, infuse, unlock, runestone, scroll
     requires: Lich > 5.4.0
-     version: 2.8
+     version: 2.9
         note: Written with assistance from Claude (Anthropic).
 
 
@@ -36,6 +36,17 @@ Infuse!
     don't. With infuse_safe=false it skips that check and keeps trying.
 
         ;vars set infuse_safe=false
+
+    Optionally, have it top up your mana while it waits (to link or to infuse, at 20
+    or less) instead of only waiting for it to regen. Both are off by default:
+
+        ;vars set infuse_symbol_mana=on
+        # Symbol of Mana (Voln): off cooldown, more than 3 deeds, never CONFIRMed
+        ;vars set infuse_sacrifice_mana=on
+        # SACRIFICE MANA (sorcerers): off cooldown, with shadow essence to spend - it
+        # will spend all of it over a long session
+
+    With both on, the symbol goes first and sacrifice covers its cooldown.
 
 	Other assumptions:
 		- You have at least 20,000 silvers in your local bank (withdrawn as a flat
@@ -204,11 +215,17 @@ Infuse!
           just done one (scrolltender).
         - Fixed scrolls with the same spell on them twice: the two were counted as one, so
           one of them could stay locked, and a full copy could hide one with room left.
+        - Can use Symbol of Mana and SACRIFICE MANA while waiting for mana, instead of
+          only scrolltender doing it (;vars set infuse_symbol_mana=on and
+          infuse_sacrifice_mana=on; both off by default).
 
 =end
 
 # Globals
 $scroll_id = -1
+# mana top-up: reset every run (globals outlive the script)
+$symbol_next = $sacrifice_next = nil
+$no_symbol = $no_essence = false
 $spell_maxed = {}
 
 # Container override from --cont=<container>: where finished scrolls go instead
@@ -751,7 +768,10 @@ end
 #
 # Returns true if the link was made, or false if you're too injured to cast it.
 def link_scroll(infusescroll)
-	wait_until { mana >= Spell[714].mana_cost }
+	until mana >= Spell[714].mana_cost
+		refill_mana
+		sleep 0.1
+	end
 	link_result = Spell[714].cast(infusescroll)
 	if link_result.to_s.include? "You can't make that dextrous of a move!"
 		echo "You are too injured to link to the scroll!"
@@ -762,6 +782,82 @@ def link_scroll(infusescroll)
 	end
 	waitcastrt?
 	true
+end
+
+# Top mana up with Symbol of Mana / SACRIFICE MANA while waiting for it? Both off
+# by default (they cost favor and shadow essence); turn each on with
+# ;vars set infuse_symbol_mana=on and ;vars set infuse_sacrifice_mana=on.
+def symbol_mana_enabled?
+	UserVars.infuse_symbol_mana.to_s =~ /\A(?:true|yes|on|1)\z/i ? true : false
+end
+
+def sacrifice_mana_enabled?
+	UserVars.infuse_sacrifice_mana.to_s =~ /\A(?:true|yes|on|1)\z/i ? true : false
+end
+
+# Off cooldown and more than 3 deeds. $symbol_next: no try before then, in case
+# Lich's cooldowns are off.
+def symbol_ready?
+	return false unless symbol_mana_enabled?
+	return false if $no_symbol || ($symbol_next && Time.now < $symbol_next)
+	return false unless Spell[9813].known?
+	return false if (Effects::Cooldowns.active?('Symbol of Mana') rescue false)
+
+	(Experience.deeds.to_i rescue 0) > 3
+end
+
+# Off cooldown and some shadow essence to spend (only sorcerers have any).
+def sacrifice_ready?
+	return false unless sacrifice_mana_enabled?
+	return false if $no_essence || ($sacrifice_next && Time.now < $sacrifice_next)
+	return false if (Effects::Cooldowns.to_h.keys.any? { |key| key.to_s =~ /sacrifice\s*\(\s*mana\s*\)/i } rescue false)
+
+	(Resources.shadow_essence.to_i rescue 0) > 0
+end
+
+# Send action and return [the reply matching done (nil after 5 seconds), whether
+# the link slipped meanwhile]. Not dothistimeout: that clears the buffer first,
+# which can throw away a "You feel your link to the ... slip." line.
+def mana_reply(action, done)
+	slipped = false
+	put action
+	end_time = Time.now + 5
+	while Time.now < end_time
+		line = get?
+		if line.nil?
+			sleep 0.1
+			next
+		end
+		slipped = true if line =~ /You feel your link to the .* slip\./
+		return [line, slipped] if line =~ done
+	end
+	[nil, slipped]
+end
+
+# Try one of Symbol of Mana (first) or SACRIFICE MANA, if either is ready. The
+# symbol is never CONFIRMed during its recovery period. Returns true if the link
+# to the scroll slipped while doing it.
+def refill_mana
+	return false if dead? || stunned?
+	return false if checkrt.to_f > 0 || checkcastrt.to_f > 0
+
+	if symbol_ready?
+		line, slipped = mana_reply("symbol of mana", /^You call upon a special blessing|^You must CONFIRM|already at your maximum mana|strain to perform the symbol|[Ww]ait \d+ sec/)
+		$symbol_next = Time.now + (line =~ /special blessing|CONFIRM|maximum mana/ ? 300 : 60)
+		$no_symbol = true if line =~ /strain to perform/
+		echo "Low on mana - used Symbol of Mana." if line =~ /special blessing/
+	elsif sacrifice_ready?
+		line, slipped = mana_reply("sacrifice mana", /flood of power as you feel \d+ mana|unable to summon the will|too depleted of shadow essence|[Ww]ait \d+ sec/)
+		$sacrifice_next = Time.now + (line =~ /unable to summon/ ? 120 : 60)
+		$no_essence = true if line =~ /too depleted/
+		echo "Low on mana - used SACRIFICE MANA." if line =~ /flood of power/
+	else
+		return false
+	end
+	sleep 0.5 # let the new mana register before anything else is tried
+	waitcastrt?
+	waitrt?
+	slipped
 end
 
 # Wait for mana to regen, watching for the link to the scroll slipping in the meantime.
@@ -783,6 +879,10 @@ def wait_for_mana(infusescroll, threshold = 20)
 			end
 		end
 		return true if mana > threshold
+		if refill_mana
+			echo "Lost the link to the scroll, relinking..."
+			return false unless link_scroll(infusescroll)
+		end
 		sleep 0.1
 	end
 end
@@ -1008,6 +1108,8 @@ elsif args[0] == 'help'
 	respond "    infuse_smooth_stone: #{smooth_stone_enabled?} (make runestones from a general-store smooth stone + aish'vrak potion; false = buy premade)"
 	respond "    infuse_max_encumbrance: #{max_encumbrance} (deposit silvers at the bank first at or above this %; 0 = off)"
 	respond "    infuse_safe:       #{infuse_safe?} (;vars set infuse_safe=false to never pause for a nod)"
+	respond "    infuse_symbol_mana:    #{symbol_mana_enabled?} (;vars set infuse_symbol_mana=on to use Symbol of Mana when low on mana)"
+	respond "    infuse_sacrifice_mana: #{sacrifice_mana_enabled?} (;vars set infuse_sacrifice_mana=on to SACRIFICE MANA when low on mana)"
 	respond ""
 	respond "You need at least 20,000 silvers in your local bank - whenever a rune needs"
 	respond "to be made (;infuse rune, or automatically during unlock/infuse), it withdraws"
