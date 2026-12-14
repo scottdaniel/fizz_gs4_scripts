@@ -31,8 +31,10 @@
 
   Auto-pauses (no command needed) for as long as ;eloot sell is running
   (not eloot alone), and resumes once it finishes -- see EXCLUSIVE_SCRIPTS
-  to add others. Any pause -- that auto-pause or a manual "playsongs
-  pause" -- stows the instrument, and resuming gets it back out.
+  to add others. A two-handed instrument also pauses while ;dreavening_weapon
+  holds the weapon out in Dreaven's room (see weapon_hand_wanted?). Any
+  pause -- that auto-pause or a manual "playsongs pause" -- stows the
+  instrument, and resuming gets it back out.
 
   Bigshot auto-pause is opt-in per character, since it only matters if the
   instrument occupies a hand you need free while hunting (spellcasting
@@ -339,6 +341,7 @@ module Playsongs
   @blocking_script = nil
   @was_paused = false
   @tune_requested = false
+  @two_handed = false # set once the game says INSTRUMENT needs both hands
 
   def self.pause!
     @pause_mutex.synchronize { @paused = true }
@@ -362,9 +365,20 @@ module Playsongs
     @pause_mutex.synchronize { @tune_requested }
   end
 
+  # dreavening_weapon holds the weapon in the right hand while you're in Dreaven's room, so his
+  # party's bless lands on it. A two-handed instrument would put the weapon away for every song
+  # and dreavening_weapon would take it back out 3 s later: 12/11 23:39-23:46 (Fizzlestiks,
+  # oak hand drum), every 30 s until playsongs was killed. A one-handed one (the tambourine)
+  # plays fine there with the weapon in the other hand.
+  def self.weapon_hand_wanted?
+    $dreavening_weapon_on && Script.running?('dreavening_weapon') ? true : false
+  end
+
   # @return [String, nil] "name arg1 arg2..." for the first running script
   #   matching an EXCLUSIVE_SCRIPTS entry, or nil if none match
   def self.blocking_script
+    return "dreavening_weapon (the weapon stays out in Dreaven's room)" if @two_handed && weapon_hand_wanted?
+
     running = Script.list
     EXCLUSIVE_SCRIPTS.each do |spec|
       match = running.find do |s|
@@ -731,6 +745,13 @@ module Playsongs
         return
       end
       if line =~ TWO_HANDED_REGEX
+        @two_handed = true
+        if weapon_hand_wanted?
+          # the main loop sees blocking_script, stows the instrument and waits
+          echo "#{INSTRUMENT} needs both hands, and dreavening_weapon wants the weapon out in Dreaven's room -- waiting until you leave."
+          record_rank_ups_only(rank_ups)
+          return
+        end
         echo "#{INSTRUMENT} needs both hands -- putting the right hand away and retrying."
         # STORE (not STOW): routes a readied weapon to its sheath per the
         # in-game STORE config instead of dumping the runestaff in the default

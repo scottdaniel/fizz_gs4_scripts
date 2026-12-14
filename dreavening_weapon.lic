@@ -19,6 +19,8 @@
   time it's eating -- it does `ready weapon`. If the weapon is in your LEFT hand and the
   right is empty, it does `swap`. Anywhere else it does nothing at all, so it won't
   interfere with scrolls, wands, instruments or anything else that has your hands.
+  While it's on, ;playsongs puts away an instrument that needs both hands (the drum) and
+  waits until you leave the room, instead of putting the weapon away for every song.
 
   History: 10/25 and 10/27 versions tried to tell when a Dreavening was on from what
   Dreaven said, and kept readying the weapon after it ended -- on 10/27 four times at the
@@ -43,6 +45,12 @@ def dreaven_here?
   Array(GameObj.pcs).any? { |pc| pc.noun == "Dreaven" }
 end
 
+# $dreavening_weapon_on: true while it's on. playsongs reads it: a two-handed instrument (the
+# drum) would put the weapon away for every song and this would take it back out 3 s later
+# (12/11 23:39-23:46, Fizzlestiks, every 30 s until playsongs was killed), so playsongs waits.
+$dreavening_weapon_on = nil
+before_dying { $dreavening_weapon_on = nil }
+
 echo "dreavening_weapon: will keep your weapon in your main hand while you're in Dreaven's room."
 
 # XMLData.room_count goes up every time you move, so it names "this visit to this room"
@@ -52,7 +60,8 @@ loop do
   sleep 1
 
   dreaven_room = XMLData.room_count if dreaven_here?
-  if dreaven_room != XMLData.room_count || dead?
+  $dreavening_weapon_on = dreaven_room == XMLData.room_count && !dead?
+  unless $dreavening_weapon_on
     empty_since = nil
     next
   end
