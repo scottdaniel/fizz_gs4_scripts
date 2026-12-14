@@ -4,8 +4,12 @@
         game: gemstone
         tags: reim, bigshot, hunting, afk
     requires: Lich > 5.14.2, bigshot, go2, symbolz, and the character's own <Name>-prep, <Name>-prerest and <Name>-attack-reim
-     version: 0.7
+     version: 0.8
         note: Written with assistance from Claude (Anthropic).
+
+  0.8 (12/13): the saved reimshot profile's resting room is corrected to the current inn each time it is loaded.
+  The profile was only written the first time, so Picko's kept Icemule's 3428 after 0.5 moved the inn: bigshot
+  rested him there and reimshot then stopped with "bigshot ended in room 3428, not the inn".
 
   0.7 (12/13): before a trip that needs an orb charge, looks for an orb in your boot (takes it out and puts it
   straight back). A spent orb crumbles, and until now that only showed at the chains, after the whole prep had
@@ -340,6 +344,7 @@ module ReimShot
       File.write(profile_path, base.merge(profile_overrides).to_yaml)
       say "made the bigshot profile #{profile_name} from #{setting('profile_current')}."
     end
+    fix_profile_rest_room
     @previous_op = UserVars.op unless setting("profile_current") == profile_name
     Script.run("bigshot", "profile load #{profile_name}")
     stop("bigshot didn't load the profile #{profile_name}.") unless setting("profile_current") == profile_name
@@ -352,6 +357,17 @@ module ReimShot
       say "the profile rests till spirit #{op['rest_till_spirit']} but your maximum is #{goal}: using #{goal}."
       UserVars.op = op.merge("rest_till_spirit" => goal.to_s)
     end
+  end
+
+  # bigshot rests where its profile says, so an older profile's inn would leave the character somewhere
+  # this script doesn't expect. Only that one setting is touched.
+  def self.fix_profile_rest_room
+    data = YAML.safe_load(File.read(profile_path), permitted_classes: [Symbol], aliases: true) rescue nil
+    stop("couldn't read the bigshot profile #{profile_path}.") unless data.is_a?(Hash)
+    old = data["resting_room_id"].to_s
+    return if old == rest_room.to_s
+    File.write(profile_path, data.merge("resting_room_id" => rest_room.to_s).to_yaml)
+    say "the #{profile_name} profile rested in room #{old}: changed to the inn, #{rest_room}."
   end
 
   def self.shut_down
