@@ -14,6 +14,10 @@ module NoebblyPrerest
 Script.run("unlost")
 exit if $unlost_failed
 
+# A rescue child who followed him to the rest goes to the guard FIRST, before the shopping
+# walk below can lose her (bounty_chooser deliver; does nothing without a child in the room).
+Script.run("bounty_chooser", "deliver")
+
 # Hurt, resting in the Landing, and Hylotic is at her Thrak Inn table (healtable.lic)? Get
 # healed there first, so eherbs below only pays for what she can't fix. go4heal does
 # nothing (one line saying why) when she is not there, can't help, or the table is far.
@@ -23,6 +27,13 @@ Script.start("eloot_guard") unless Script.running?("eloot_guard")  # unpauses el
 Script.run("diskwait")  # eloot only finds the disk's boxes if the disk is here when the sell starts (10/28)
 Script.run("stow_the_shiny", "sell")  # eloot sell under the appraisal recorder; too-valuable refusals go to the locker when encumbered (stow_the_shiny.lic)
 Script.run("unburden")  # a box eloot left in hand -> sell again
+# Bounties (12/14, Scott: "we should be doing bounties for Noebbly as well, his one is
+# wrong"): turns in a finished task, then takes a darkwoode / werebear / greater orc task in
+# Upper Trollfang, an heirloom or rescue child whose attacker is one of them there, or a
+# Wehnimer's Landing gem order (he loots for the group). Anything else -- like the bone golem
+# heirloom he held that day -- is removed. Lists: data/GSIV/Noebbly/bounty_chooser.yaml.
+# Stands aside while ebounty/fizzbounty runs (his bounty profile).
+Script.run("bounty_chooser")
 Script.run("ewaggle")
 
 # Rest with the weapon and shield put away. eloot sell does STORE WEAPON when it starts

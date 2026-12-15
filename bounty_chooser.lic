@@ -5,7 +5,7 @@
         game: gemstone
         tags: bounty, adventurer's guild
     requires: Lich > 5.4.0
-     version: 1.12
+     version: 1.13
 
   undead_bounty.lic with the "must be undead" test replaced by an allowed list, and
   with heirloom and rescue-child tasks accepted by AREA.
@@ -29,6 +29,8 @@
            certain towns' dealers (`gem_towns:` in the yaml, empty = any town). With
            `skip_gems_as_tail: true` in the yaml, none at all while this character's bigshot
            runs as `;bigshot tail` (the group's looter picks up every gem).
+       With `skip_heirlooms_as_tail: true`, heirloom tasks are not kept while it runs as a tail
+       either: the looter searches every corpse, so a tail never loots the heirloom.
        With --kill-areas (or `kill_areas:`), anything kept for its CREATURE must also be
        in one of those areas -- for creatures that live in more than one place.
 
@@ -50,6 +52,13 @@
   started in. See undead_bounty.lic for those details.
 
   changelog:
+    1.13
+      - `skip_heirlooms_as_tail: true` in the yaml: while this character's bigshot runs as a tail,
+        heirloom tasks are not kept -- the taskmaster's "lost heirloom" offer is removed before
+        walking to the guard, and an heirloom task already held is removed. A tail never searches
+        a corpse (the group looter does), so "Hunt down the creature and LOOT the item from its
+        corpse" can't be done. 12/14 for Hylotic tailing Noebbly; Scott: "Yes, skip them".
+        Rescue-child tasks are judged as before.
     1.12
       - `skip_gems_as_tail: true` in the yaml: while this character's bigshot runs as a tail
         (`;bigshot tail`), gem orders are not kept -- a new one is removed before walking to the
@@ -412,7 +421,8 @@ module BountyChooser
 
   # What counts as a good task. creatures/areas/gem_towns/kill_areas are lowercase lists.
   # no_gems: refuse every gem order (skip_gems_as_tail while bigshot runs as a tail).
-  Rules = Struct.new(:creatures, :areas, :gem_towns, :kill_areas, :undead, :no_gems)
+  # no_heirlooms: refuse every heirloom task (skip_heirlooms_as_tail while bigshot runs as a tail).
+  Rules = Struct.new(:creatures, :areas, :gem_towns, :kill_areas, :undead, :no_gems, :no_heirlooms)
 
   def self.ask_master_for_bounty(bounty_type, max_attempts: 10)
     go_to_advguild
@@ -1000,6 +1010,8 @@ module BountyChooser
       # a search-type heirloom is found by kneeling and SEARCHing room after room (ebounty does
       # that); bigshot only kills, so it would sit there forever (Salvi, 12/09)
       return false if task.respond_to?(:search_heirloom?) && task.search_heirloom?
+      # a bigshot tail never loots a corpse, so it can't LOOT the heirloom either (1.13)
+      return false if task.type == :heirloom && rules.no_heirlooms
       creature_task_allowed?(task, rules) || area_allowed?(task.location, rules.areas)
     when :gem
       gem_wanted?(task.town, rules)
@@ -1057,6 +1069,16 @@ module BountyChooser
                         verdict: 'gem order in an unwanted town - rerolled')
           respond "BountyChooser: gem order in #{assignment.town}, not one of #{rules.gem_towns.join(', ')} - requesting removal and rerolling..."
         end
+        ask_master_for_removal
+        next
+      end
+
+      # Same for a lost-heirloom offer while hunting as a bigshot tail: removed before walking
+      # to the guard, since the group looter (not you) searches every corpse.
+      if assignment.type == :heirloom_assignment && rules.no_heirlooms
+        record_bounty(creature: nil, number: nil, type: assignment.type, location: assignment.town,
+                      verdict: 'heirloom offer while hunting as a bigshot tail - rerolled')
+        respond 'BountyChooser: heirloom offer, but the group looter searches the corpses while you tail - requesting removal and rerolling...'
         ask_master_for_removal
         next
       end
@@ -1177,6 +1199,7 @@ module BountyChooser
     respond '    gem_towns:            # optional; leave out for gem orders from any town'
     respond '      - Icemule Trace'
     respond '    skip_gems_as_tail: true  # optional; no gem orders while bigshot runs as ;bigshot tail'
+    respond '    skip_heirlooms_as_tail: true  # optional; no heirloom tasks while bigshot runs as ;bigshot tail'
     respond '    kill_areas:           # optional; leave out to keep a listed creature in any area'
     respond '      - Frozen Battlefield'
     respond ''
@@ -1309,4 +1332,10 @@ else
   respond "BountyChooser: and gem orders#{gem_towns.empty? ? ' in any town' : " from the gem dealers in: #{gem_towns.join(', ')}"}."
 end
 
-BountyChooser.run(bounty_type, BountyChooser::Rules.new(creatures, areas, gem_towns, kill_areas, undead, no_gems))
+# skip_heirlooms_as_tail: no heirloom tasks while this character's bigshot is a group tail --
+# the looter searches every corpse, so the heirloom is never looted (1.13, 12/14, Hylotic).
+skip_heirlooms_as_tail = (saved['skip_heirlooms_as_tail'] || saved[:skip_heirlooms_as_tail]).to_s =~ /\A\s*(?:true|yes|on|1)\s*\z/i ? true : false
+no_heirlooms = skip_heirlooms_as_tail && BountyChooser.bigshot_tail?
+respond 'BountyChooser: no heirloom tasks: bigshot is running as a tail, and the group looter searches the corpses.' if no_heirlooms
+
+BountyChooser.run(bounty_type, BountyChooser::Rules.new(creatures, areas, gem_towns, kill_areas, undead, no_gems, no_heirlooms))
