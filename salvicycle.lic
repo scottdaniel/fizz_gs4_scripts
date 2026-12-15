@@ -32,7 +32,8 @@
   running) says when it's full and Lumnis and the Tutelage are used up; with afk_now on this then ends
   what it's doing (fizzarts at its next turn-in, a hunt is sent home), goes to the resting room and has
   deadexit post to Discord and log out. With afk_now off weeklycap only sends the Discord line and this
-  carries on.
+  carries on. `nocap` carries on past the cap with afk_now still on, so go4invoker, go4dreavening and
+  deadexit's death watch keep working (go4dreavening does nothing with afk_now off).
 
   go4invoker and go4dreavening: before a visit or a Dreavening it says it will go to, fizzarts is
   asked to stop at its next turn-in from 20 minutes before and nothing new starts from 15. Nothing
@@ -70,6 +71,7 @@
           ;salvicycle reim orb          (an orb charge for a new quest when the free entry is used)
           ;salvicycle reim until 20:30
           ;salvicycle nofletch          (no ;fizzfletch during waits)
+          ;salvicycle reim nocap        (don't stop for the weekly cap)
   Stop:   salvicycle finish   (typed while it runs: stop once what's going on has ended)
           ;kill salvicycle    (at once; a fizzarts or bigshot already running carries on by itself)
 =end
@@ -263,7 +265,7 @@ module SalviCycle
 
   # weeklycap sets $weeklycap_full (the Discord line's reason) when the count is full and you're away.
   def self.week_full?
-    !$weeklycap_full.to_s.empty?
+    !@nocap && !$weeklycap_full.to_s.empty?
   end
 
   def self.quit_for_week
@@ -281,7 +283,7 @@ module SalviCycle
 
   def self.start_weeklycap
     return unless %w[Picko Salvi].include?(Char.name)
-    return if Script.running?("weeklycap") || !Script.exists?("weeklycap")
+    return if @nocap || Script.running?("weeklycap") || !Script.exists?("weeklycap")
     Script.start("weeklycap")
   end
 
@@ -607,7 +609,7 @@ module SalviCycle
     wanted << "reimshot" if @reim
     missing = wanted.reject { |name| Script.exists?(name) }
     return "can't find #{missing.join(', ')}." unless missing.empty?
-    watched = %w[bigshot fizzarts fizzcycle]
+    watched = %w[bigshot fizzarts fizzcycle fizzfletch]
     watched += %w[reimshot fizzreim treim] if @reim
     busy = watched.select { |name| Script.running?(name) }
     return "#{busy.join(' and ')} already running: stop it first, then start ;salvicycle." unless busy.empty?
@@ -644,6 +646,7 @@ module SalviCycle
     @reim = @args =~ /\breim\b/ ? true : false
     @orb = @args =~ /\borb\b/ ? true : false
     @fletch = @args =~ /\bnofletch\b/ ? false : true
+    @nocap = @args =~ /\bnocap\b/ ? true : false
     @stop_at = parse_stop_time(@args)
     problem = start_problem
     return say(problem) if problem
@@ -651,6 +654,7 @@ module SalviCycle
     hunts = @reim ? "Reim hunts (;reimshot once#{@orb ? ", an orb charge for a new quest when the free entry is used, on Lumnis or the Tutelage" : ', free entry only'}; the loaded bigshot profile, #{setting('profile_current')}, resting in room #{resting_room}, when Reim can't be hunted)" : ";bigshot single (profile #{setting('profile_current')}, resting room #{resting_room})"
     watch_for_finish
     start_weeklycap
+    say "nocap: carrying on past the weekly cap." if @nocap
     say "alternating ;fizzarts with #{hunts}. Waits are #{@fletch && Script.exists?('fizzfletch') ? 'spent on ;fizzfletch' : 'just waits'}. Type `salvicycle finish` to stop after what's running (;kill salvicycle: at once)."
     say "stopping at #{stop_clock}#{@stop_at.day == Time.now.day ? '' : ' tomorrow'}: nothing new starts from #{(@stop_at - stop_lead_seconds).strftime('%H:%M')}." if @stop_at
     if Script.running?("go4invoker") && !$go4invoker_next_visit

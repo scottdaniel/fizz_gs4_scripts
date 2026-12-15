@@ -18,7 +18,8 @@
 #If you hold the runestaff it is put away first and taken out again after (<Name>-rest).
 #
 #Rank ups ("That was a little easier.  Perhaps you are growing more skillful?", 12/13) are written to
-#<data>/fizzfletch_ranks.log and sent to ;exp_check's Discord webhook.
+#<data>/fizzfletch_ranks.log. Every 5th rank (5, 10, 15 ...) and mastery also go to ;exp_check's Discord
+#webhook (Scott, 12/14: every rank was spammy).
 #
 #It stops by itself for: your mind, a go4invoker or go4dreavening trip that is due, a demon that
 #wants rubbing, something hostile, or you leaving the room.
@@ -58,6 +59,7 @@ module FizzFletch
   def self.kit;   setting("kit", tools[3]); end
   def self.limbs; setting("limbs", "3").to_i; end
   def self.master_ranks;            500; end
+  def self.discord_every;           5;   end
   def self.silver_needed;           2000; end
   def self.max_trash_moves;         10; end
   def self.invoker_lead_seconds;    3 * 60; end
@@ -255,7 +257,7 @@ module FizzFletch
     return unless last
     text = rank >= master_ranks ? "Fletching MASTERED: #{rank} ranks!" : "Fletching rank up: #{rank} of #{master_ranks} ranks."
     say text
-    discord(text)
+    discord(text) if rank >= master_ranks || rank / discord_every > last / discord_every
   end
 
   # ;exp_check's webhook (<data>/exp_check.yaml, set with ;exp_check setup).
@@ -528,6 +530,16 @@ module FizzFletch
     end
   end
 
+  # playsongs (the prerest scripts start it while you're at the keyboard) holds the instrument, and
+  # fletching needs both hands: stop it, as the prep scripts do. It puts the instrument away itself.
+  def self.stop_music
+    return unless Script.running?("playsongs")
+    say "stopping ;playsongs: fletching needs both hands."
+    Script.kill("playsongs")
+    wait_for(10) { !Script.running?("playsongs") }
+    sleep 1
+  end
+
   def self.session(from_cycle)
     why = stop_reason
     return why if why
@@ -535,6 +547,7 @@ module FizzFletch
       say ";#{busy} is running: not starting."
       return :busy
     end
+    stop_music
     before = ranks
     record_rank(before)
     return :mastered if before && before >= master_ranks
