@@ -23,6 +23,19 @@
 #   steps 2-4 / any slot whose move isn't available: a plain attack, the way a failed
 #           (m3)/(s10) gate skipped that command.
 #
+# Blue crystal (12/15, Scott: "blue crystal should be part of the attack routine since
+# they are so short-lived"): right before a plain attack, if Spirit Strike (117, +75 AS)
+# isn't already up, he rubs a blue crystal for that swing. It lasts only until the next
+# attack -- Hylotic's 12/08 rub stayed up 95 s of walking and ended on her first swing --
+# so rubbing one in Noebbly-prep spent it on whatever the hunt's first swing was. His
+# arcarium also hands him a free one on some kills ("Harvested essence stirs ... an
+# invisible force guides you!", 28 times 12/14-15); Lich marks 117 up on "An invisible
+# force guides you." and down on "The guiding force leaves you.", so those aren't
+# doubled up. Only before a plain attack: a Verdict didn't use one up (12/15 04:55:49).
+# Both hands are full in a fight, so the greatshield goes over his shoulder (STORE
+# SHIELD) for the GET and comes back with READY SHIELD. The crystal crumbles when
+# rubbed ("The blue crystal suddenly disintegrates!"). sell_extras keeps 5.
+#
 # Written 11/19 from the 11/03 profile line and log (prepare 1603 / cast / shield bash
 # #id); NOT run live yet.
 #
@@ -40,6 +53,10 @@ CAST_WAIT = /^\s*\.\.\.wait|^Wait \d+ sec/i unless defined?(CAST_WAIT)
 CAST_DONE = /Cast Roundtime \d+ Sec|Roundtime: \d+ sec|can't think clearly enough to prepare|^\s*\.\.\.wait|^Wait \d+ sec/i unless defined?(CAST_DONE)
 CANT_CAST_WOUNDED = /can't think clearly enough to prepare a spell/i unless defined?(CANT_CAST_WOUNDED)
 
+SPIRIT_STRIKE = 117 unless defined?(SPIRIT_STRIKE)
+BLUE_CRYSTAL = /\bblue crystal\z/i unless defined?(BLUE_CRYSTAL)   # "blue crystal", "bound blue crystal"
+RUB_DONE = /Cast Roundtime|Roundtime:|disintegrates/i unless defined?(RUB_DONE)
+
 # Monster-agnostic death check: bigshot itself never text-matches kill messages --
 # it reads GameObj status, which Lich keeps current. "dead" while the corpse lingers,
 # "gone" once it decays or is looted.
@@ -54,8 +71,9 @@ def verdict_mana
   cost.positive? ? cost : VERDICT_FALLBACK_MANA
 end
 
-# Sends cmd and collects every line through the cast roundtime.
-def cast_collect(cmd, timeout = 6)
+# Sends cmd and collects every line through the cast roundtime (or the first line
+# matching done).
+def cast_collect(cmd, timeout = 6, done = CAST_DONE)
   lines = []
   clear
   put cmd
@@ -66,15 +84,72 @@ def cast_collect(cmd, timeout = 6)
       sleep 0.1
     else
       lines << line
-      break if line =~ CAST_DONE
+      break if line =~ done
     end
     break if Time.now.to_f >= deadline
   end
   lines.join("\n")
 end
 
+# [crystal, container] for the first blue crystal in a worn container whose contents
+# Lich has seen, or nil. Same lookup as qverb.
+def find_blue_crystal
+  Array(GameObj.inv).each do |container|
+    crystal = Array(GameObj.containers[container.id]).find { |i| i.full_name.to_s =~ BLUE_CRYSTAL }
+    return [crystal, container] if crystal
+  end
+  nil
+end
+
+def holding?(id)
+  [GameObj.right_hand, GameObj.left_hand].any? { |h| h && h.id.to_s == id.to_s }
+end
+
+# Waits up to secs for the hand update after a GET.
+def wait_holding(id, secs = 1.0)
+  deadline = Time.now.to_f + secs
+  sleep 0.1 until holding?(id) || Time.now.to_f >= deadline
+  holding?(id)
+end
+
+def shield_in_hand?
+  [GameObj.right_hand, GameObj.left_hand].any? { |h| h && h.noun.to_s =~ /shield\z/i }
+end
+
+# Spirit Strike for the swing about to happen (see the header). Never leaves him
+# without the greatshield: the crystal goes back if it's still in a hand, then READY
+# SHIELD, whatever the GET or RUB did.
+def rub_blue_crystal(foe)
+  return if Spell[SPIRIT_STRIKE].active?
+  crystal, container = find_blue_crystal
+  return unless crystal
+  waitrt?
+  return if target_dead?(foe)
+  begin
+    fput "store shield"
+    fput "get ##{crystal.id}"
+    if wait_holding(crystal.id)
+      text = cast_collect("rub ##{crystal.id}", 3, RUB_DONE)
+      echo "Noebbly-attack: rubbed a blue crystal but no Spirit Strike came up" unless text =~ /invisible force guides you/i
+    end
+  ensure
+    pause 0.2
+    fput "put ##{crystal.id} in ##{container.id}" if holding?(crystal.id)   # it normally crumbles
+    fput "ready shield"
+    pause 0.3
+    unless shield_in_hand?
+      fput "put ##{crystal.id} in ##{container.id}" if holding?(crystal.id)
+      fput "ready shield"
+      pause 0.3
+      echo "Noebbly-attack: the greatshield didn't come back after the blue crystal -- fighting without it" unless shield_in_hand?
+    end
+  end
+end
+
 # Plain attack with whatever is in hand. No-ops if the target is already dead.
 def plain_attack(foe)
+  return if target_dead?(foe)
+  rub_blue_crystal(foe)
   return if target_dead?(foe)
   fput "attack"
   waitrt?

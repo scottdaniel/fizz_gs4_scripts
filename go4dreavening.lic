@@ -46,7 +46,10 @@
     * The spell-up is over at "That's everything for everyone!" (or the channel's "THIS
       DREAVENING IS FINISHED."). It then waits until Dreaven and his alts have left the room
       (party below; Dreaven hides under the table during the event, his alts don't), or
-      leave_after minutes, then go2 back to where it started and unpauses bigshot. 12/08 23:31
+      leave_after minutes, then go2 back to bigshot's resting room and unpauses bigshot. (Not
+      "wherever it was when it left": 12/14 22:51 Hylotic, a bigshot tail, was still in
+      Noebbly's group when both watchers left in the same second, his walk pulled her one room
+      east before her trip started, and she came back to the Thrak barroom, not 1259.) 12/08 23:31
       (Brayis stayed to watch): the end at 23:31:32, Dreaven gathered all ten into his group by
       23:31:41, and at 23:32:12 "Najash just moved quietly out, with his group following
       closely." took the whole party out at once -- led by an alt, not by Dreaven.
@@ -437,10 +440,12 @@ module Go4Dreavening
     end
   end
 
-  # Returns :done, :late, :no_seat, :unreachable, :stuck or :moved.
-  def trip
+  # Returns :done, :late, :no_seat, :unreachable, :stuck or :moved. home: the room to come back
+  # to; run_visit passes bigshot's resting room, solo trips and ;go4dreavening now come back to
+  # where they left from.
+  def trip(home = nil)
     @waved_from_inn = false
-    home = home_room
+    home ||= home_room
     result = nil
     begin
       $go4dreavening_away = true
@@ -492,6 +497,9 @@ module Go4Dreavening
 
   # bigshot is resting at home: hold it, let the chores finish, go.
   def run_visit
+    # Noted now, while resting_at_home? still holds: a tail still in her leader's group can be
+    # walked off by his trip before hers starts (12/14 22:51, Hylotic back in 1195, not 1259).
+    home = resting_room || home_room
     pause_bigshot
     say "holding bigshot for the Dreavening."
     said = false
@@ -507,7 +515,7 @@ module Go4Dreavening
     sleep 1 until table_open? || @final_at || event_over?
     return :late if @final_at || event_over?
 
-    result = trip
+    result = trip(home)
     report(result)
     result
   ensure

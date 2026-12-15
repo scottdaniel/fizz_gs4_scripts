@@ -26,7 +26,10 @@
 #      the SMALLER of your two eloot limits (anything cheaper than that would
 #      have been sold) or the gemshop refused to quote it at all. Items eloot
 #      never appraised -- the moonstone cube, small statue etc. that Picko-prep
-#      rubs -- are never touched.
+#      rubs -- are never touched. A flag lasts until the item is stored: anything
+#      announced in valuable_loot.log (rule 5) and not STORED since counts too, for up
+#      to DEDUPE_DAYS days (12/15: eloot quit before appraising anything the one rest
+#      Noebbly was over his limit, and the items it had announced stayed put).
 #
 #   3. They go in the mantle, not loose in the trunk: everything fresh from a hunt
 #      is unloresung, so the flagged items are put in "an inky black linen
@@ -116,10 +119,14 @@ end
 def self.flagged_items
   $shiny_debug = nil
   flagged = ($shiny_quotes || {})
-  return [] if flagged.empty?
   threshold = eloot_limits.min
   names = flagged.select { |_name, amount| amount == :refused || amount.to_i >= threshold }.keys.map { |n| plain_name(n) }
-  $shiny_debug = "recorded #{flagged.map { |n, v| "#{n}=#{v}" }.join('; ')} (threshold #{threshold}"
+  # Plus everything announced earlier and not stored since: eloot appraises an item only
+  # once and $shiny_quotes starts empty every rest, so on its own a flag lasted one rest.
+  remembered = open_found_names
+  names |= remembered
+  $shiny_debug = "recorded #{flagged.map { |n, v| "#{n}=#{v}" }.join('; ')} (threshold #{threshold}); " \
+                 "announced and not stored: #{remembered.empty? ? 'none' : remembered.join(', ')}"
   return [] if names.empty?
 
   fput "open my #{loot_container}"
@@ -215,7 +222,13 @@ def self.found_key(name, quote)
 end
 
 def self.already_found?(item, quote)
-  return false unless File.exist?(log_file)
+  open_found_keys.include?(found_key(item.name, quote))
+end
+
+# [[plain name, value], ...] for every FOUND line from the last DEDUPE_DAYS days that no
+# STORED line has closed yet.
+def self.open_found_keys
+  return [] unless File.exist?(log_file)
   cutoff = Time.now - DEDUPE_DAYS * 86_400
   open_keys = []
   File.foreach(log_file) do |line|
@@ -230,7 +243,16 @@ def self.already_found?(item, quote)
       open_keys.delete_at(open_keys.index { |k| k[0] == plain_name(name) } || open_keys.length)
     end
   end
-  open_keys.include?(found_key(item.name, quote))
+  open_keys
+end
+
+# Names of the items announced as too valuable and not stored since, so a flag outlives
+# the rest it was recorded in. 12/15 04:56: Noebbly reached his 30% limit, but eloot quit
+# before appraising anything ("Unable to pick up the charred steel trunk"), so nothing was
+# recorded that rest, and the six items announced on Discord since 12/14 22:19 (the
+# embossed ora shield at 45,360, stickpins, a necklace) stayed in his cloak.
+def self.open_found_names
+  open_found_keys.map(&:first).uniq
 end
 
 def self.commas(number)
@@ -264,7 +286,8 @@ end
 def self.announce_new(items)
   items.each do |item|
     quote = quote_for(item)
-    next if already_found?(item, quote)
+    # nil: flagged from the log, not appraised this rest -- it was announced back then.
+    next if quote.nil? || already_found?(item, quote)
     value = quote == :refused ? "too valuable for the gemshop to quote" : "appraised at #{commas(quote)} silvers"
     log_line("FOUND   ##{item.id}  #{item.name}  (#{value})")
     sent = post_webhook("Found a valuable item: #{item.name} -- #{value}, too valuable to sell.")
@@ -379,7 +402,7 @@ announce_new(items) unless mode == "dry"
 if !over && mode != "force"
   echo "stow_the_shiny: encumbrance #{current}% is under bigshot's #{limit}% limit -- nothing to store."
 elsif items.empty?
-  echo "stow_the_shiny: #{current}% encumbered (limit #{limit}%), but no too-valuable item eloot flagged is in the #{loot_container} -- nothing to store.#{($shiny_quotes || {}).empty? ? ' (Nothing has been recorded from eloot yet: the sell has to run under the recorder -- see the header.)' : " [#{$shiny_debug}]"}"
+  echo "stow_the_shiny: #{current}% encumbered (limit #{limit}%), but no too-valuable item is in the #{loot_container} -- nothing to store.#{$shiny_debug ? " [#{$shiny_debug}]" : ' (Nothing recorded from eloot this rest and nothing announced and not stored in valuable_loot.log.)'}"
 elsif mode == "dry"
   echo "stow_the_shiny (dry run): would put #{items.length} item(s) in the mantle (max #{MANTLE_LIMIT}, the rest in the trunk): #{items.map(&:name).join(', ')}"
 else

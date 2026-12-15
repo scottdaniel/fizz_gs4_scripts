@@ -24,6 +24,13 @@ Script.run("bounty_chooser", "deliver")
 Script.run("go4heal")
 Script.run("eherbs")
 Script.start("eloot_guard") unless Script.running?("eloot_guard")  # unpauses eloot when its containers are full
+# Statues and moonstone cubes over the limits in data/GSIV/Noebbly/sell_extras.yaml go to the
+# pawnshop. His eloot sell_exclude keeps every one he loots for the group, and he rubs none.
+# 12/15 04:56: 9 statues and 13 cubes filled his cloak, he was at the 30% encumbered limit,
+# eloot couldn't lift a box off the disk at the locksmith pool ("You are unable to handle
+# the additional load") and quit the whole sale, and bigshot sat "encumbered" from 04:57.
+# So this runs BEFORE eloot sell, and before diskwait so the disk is back for eloot.
+Script.run("sell_extras")
 Script.run("diskwait")  # eloot only finds the disk's boxes if the disk is here when the sell starts (10/28)
 Script.run("stow_the_shiny", "sell")  # eloot sell under the appraisal recorder; too-valuable refusals go to the locker when encumbered (stow_the_shiny.lic)
 Script.run("unburden")  # a box eloot left in hand -> sell again
