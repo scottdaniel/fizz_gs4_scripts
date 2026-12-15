@@ -12,7 +12,19 @@
 #
 # Decision each pass:
 #
-#   stance offensive (once, if not already), then:
+#   stance offensive (once, if not already), then the first of these that fits.
+#   Every maneuver that costs stamina (bull rush, staggering blow) leaves
+#   STAMINA_RESERVE (40) untouched (12/15, Scott: "we should keep a reserve of
+#   40 stamina for it's attacks" -- Executioner's Stance, set in Brayis-prep).
+#
+#   two or more live creatures and at least two of them still on their feet:
+#     CMAN BULLRUSH (12/15, Scott: "bull rush should be used like mstrike when
+#     there are 2+ mobs in the room"). 14 stamina, 3 s roundtime (CMAN HELP;
+#     the wiki says 4). It rushes one creature into the others: knockdown,
+#     Staggered for 5 + margin/6 s and Vulnerable for 15 + 5 x rank s on each
+#     one hit. It goes before MSTRIKE so the swings land on creatures that are
+#     down and staggered. Aimed at the target if it's standing, else at a
+#     standing one. Prone is read the way bigshot reads it (npc_prone?).
 #
 #   two or more live creatures, Multi-Strike off cooldown, not Overexerted:
 #     MSTRIKE (12/09, Scott: "Brayis also has multi opponent combat ranks of 15
@@ -24,14 +36,34 @@
 #     says "You spin about but don't see anything to hit!" (no roundtime), it
 #     attacks instead in the same pass.
 #
-#   stamina >= TACKLE_STAMINA_COST: cman tackle. The game itself is the source
+#   a creature he hasn't opened on yet: CMAN SBLOW, once per creature (12/15,
+#     Scott: "sblow is a good opening maneuver"). Staggering Blow is a weapon
+#     attack, 15 stamina, roundtime = ATTACK - 2 (4 s with the maul on 12/15), and the
+#     creature is Staggered (can't act) for damage/20 + rank seconds. One try
+#     per creature even when it misses; $brayis_opened holds the ids.
+#
+#   A maneuver that answers without any roundtime was refused (wrong gear,
+#   wrong weapon, a reply nobody has seen yet): it attacks in the same pass
+#   instead, and that maneuver is skipped for CMAN_SKIP_SECS (10 minutes), so
+#   bigshot never re-invokes this script into the same refusal over and over.
+#   Seen live 12/15 (typed by hand): "You dip your shoulder and rush towards a
+#   ghoul master!" ... "You slam into the ghoul master, who is sent careening to
+#   the ground!" (3 s), and "Winding back with your vultite-studded maul, you
+#   launch yourself at a ghoul master with staggering might!" (4 s).
+#
+#   ONLY WHILE HE HAS RANKS IN TACKLE (CMan.known?). He unlearned all 5 on 12/15
+#     08:31, and at 0 ranks the game still lets him try -- "It's a bit trickier
+#     than it looked, your body goes wide and you land in a heap on the
+#     ground." on every try that morning -- so with no ranks it is never sent.
+#     With ranks, and stamina - TACKLE_STAMINA_COST >= STAMINA_RESERVE:
+#     cman tackle. The game itself is the source
 #     of truth for whether the target is already down -- see ALREADY_DOWN_MSG
 #     below -- so this always attempts the tackle rather than trusting a
 #     remembered flag. Once the target actually goes down (this attempt or an
 #     earlier one), follows up immediately with a plain attack instead of
 #     waiting for the next bigshot pass.
 #
-#   otherwise (stamina too low to tackle, OR this creature type has already
+#   otherwise (no tackle ranks, stamina too low, OR this creature type has already
 #     told us it can't be knocked down -- see NO_KNOCKDOWN_MSG): just a plain
 #     attack with his current weapon instead of sitting idle waiting for
 #     stamina to regenerate, or burning 7 stamina + 2s roundtime per pass on
@@ -159,6 +191,16 @@
 
 TACKLE_STAMINA_COST = 7 unless defined?(TACKLE_STAMINA_COST)
 
+# Stamina no maneuver here may spend (12/15, kept for Executioner's Stance).
+STAMINA_RESERVE = 40 unless defined?(STAMINA_RESERVE)
+
+# Costs from CMAN HELP (12/14-12/15 logs).
+SBLOW_STAMINA_COST    = 15 unless defined?(SBLOW_STAMINA_COST)
+BULLRUSH_STAMINA_COST = 14 unless defined?(BULLRUSH_STAMINA_COST)
+
+# How long a maneuver that answered with no roundtime is left alone.
+CMAN_SKIP_SECS = 600 unless defined?(CMAN_SKIP_SECS)
+
 # --- patterns ----------------------------------------------------------------
 
 # GS4's outright refusal when the target is already down -- no stamina spent,
@@ -240,6 +282,14 @@ end
 # the ALREADY_DOWN_MSG refusal, which never rolls at all).
 def extract_endroll(text)
   text =~ /o100 roll:.*?==\s*([+-]?\d+)/ ? Regexp.last_match(1).to_i : nil
+end
+
+# Does he have any ranks in Tackle? None since 12/15 08:31 (unlearned), and an
+# untrained tackle just drops him on the ground. Infomon's CMAN ranks.
+def tackle_known?
+  CMan.known?("tackle")
+rescue StandardError
+  false
 end
 
 # Has this creature's type already told us it can't be knocked down?
@@ -329,6 +379,106 @@ def mstrike_or_attack(foe)
   end
 end
 
+# --- staggering blow / bull rush (12/15) ---------------------------------------
+
+# Creature ids he has already opened on with Staggering Blow (id => Time).
+# Global because bigshot re-invokes this script fresh every pass.
+$brayis_opened ||= {}
+
+# Maneuver short name => when it last answered with no roundtime.
+$brayis_cman_off ||= {}
+
+# "...wait 2 seconds." -- the command never ran (roundtime still up), so it is
+# not a refusal and must not switch the maneuver off.
+WAIT_MSG = /\.\.\.wait \d+ sec/i unless defined?(WAIT_MSG)
+
+# Same prone test as bigshot.lic (and tackle-bot.lic): the live <crtrStatus>
+# feed through Creature[id], else the GameObj status text.
+PRONE_REGEX = /sleeping|webbed|stunned|kneeling|sitting|^lying|prone|frozen|held in place|entangled/ unless defined?(PRONE_REGEX)
+PRONE_STATUSES = %w[sleeping webbed stunned kneeling sitting prone immobilized].freeze unless defined?(PRONE_STATUSES)
+
+def npc_prone?(foe)
+  return false if foe.nil?
+  creature = defined?(Creature) ? Creature[foe.id] : nil
+  return PRONE_STATUSES.any? { |s| creature.has_status?(s) } if creature
+  !!(foe.status.to_s =~ PRONE_REGEX)
+rescue StandardError
+  !!(foe.status.to_s =~ PRONE_REGEX)
+end
+
+# Would spending `cost` stamina still leave STAMINA_RESERVE?
+def above_reserve?(cost)
+  checkstamina.to_i - cost >= STAMINA_RESERVE
+end
+
+# Known, off cooldown, not Overexerted, not recently refused, and the reserve
+# survives paying for it.
+def cman_ready?(name, cost)
+  off = $brayis_cman_off[name]
+  return false if off && Time.now - off < CMAN_SKIP_SECS
+  return false unless CMan.available?(name)
+  above_reserve?(cost)
+rescue StandardError
+  false
+end
+
+# Sends the maneuver and reports whether it took a roundtime. No roundtime and
+# no "...wait" means it was refused: switch it off for CMAN_SKIP_SECS so the
+# caller's plain attack is what happens on the next passes too.
+def cman_took?(name, cmd)
+  text = action_and_collect(cmd)
+  return true if text =~ /Roundtime:/ || checkrt.to_f > 0
+  return false if text =~ WAIT_MSG
+  $brayis_cman_off[name] = Time.now
+  echo "#{name}: no roundtime, so it didn't happen -- plain attacks instead for " \
+       "#{CMAN_SKIP_SECS / 60} min. The game said: #{text.strip[0, 200].inspect}"
+  false
+end
+
+def opener_ready?(foe)
+  return false if $brayis_opened.key?(foe.id.to_s)
+  cman_ready?("sblow", SBLOW_STAMINA_COST)
+end
+
+def sblow_or_attack(foe)
+  $brayis_opened.delete_if { |_id, at| Time.now - at > 1800 } if $brayis_opened.size > 50
+  $brayis_opened[foe.id.to_s] = Time.now
+  if cman_took?("sblow", "cman sblow ##{foe.id}")
+    waitrt?
+  else
+    waitrt?
+    finish_attack(foe)
+  end
+end
+
+# The creature to rush, or nil when fewer than two live creatures are standing.
+def bullrush_target(foe)
+  live = live_targets
+  return nil if live.size < MSTRIKE_MIN_CREATURES
+  return nil if live.any? { |t| t.noun.to_s =~ /nest/i }
+
+  standing = live.reject { |t| npc_prone?(t) }
+  return nil if standing.size < 2
+
+  standing.find { |t| t.id.to_i == foe.id.to_i } || standing.first
+rescue StandardError
+  nil
+end
+
+def bullrush_ready?(foe)
+  !bullrush_target(foe).nil? && cman_ready?("bullrush", BULLRUSH_STAMINA_COST)
+end
+
+def bullrush_or_attack(foe)
+  rushed = bullrush_target(foe) || foe
+  if cman_took?("bullrush", "cman bullrush ##{rushed.id}")
+    waitrt?
+  else
+    waitrt?
+    finish_attack(foe)
+  end
+end
+
 # --- disarm handling ---------------------------------------------------------
 
 # GS4 prints this for EVERY way of having an item knocked away (a death dirge's
@@ -405,9 +555,13 @@ end
 
 fput "stance offensive" if stance != "offensive"
 
-if mstrike_ready?
+if bullrush_ready?(foe)
+  bullrush_or_attack(foe)
+elsif mstrike_ready?
   mstrike_or_attack(foe)
-elsif checkstamina >= TACKLE_STAMINA_COST && !tackle_immune?(foe)
+elsif opener_ready?(foe)
+  sblow_or_attack(foe)
+elsif tackle_known? && above_reserve?(TACKLE_STAMINA_COST) && !tackle_immune?(foe)
   tackle_then_maybe_finish(foe)
 else
   finish_attack(foe)

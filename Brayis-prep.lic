@@ -74,6 +74,48 @@ end
 
 fput "grip two"
 
+# Executioner's Stance (12/15, Scott: "exectuioner's stance is something that can just be set
+# during the prep routine"). A martial stance: CMAN EXECUTIONER, 20 stamina, needs the
+# two-handed weapon in hand (so it comes after READY), lasts 4 hours, refreshable, ends on
+# death or STOP STANCE (gswiki Category:Martial Stance skills). At rank 2 a killing blow with
+# the maul has a 35% chance to carry on into a second creature at -25 AS.
+# Lich's spell list has no entry for it, so it's "on" when the effects dialogs list it or when
+# this script set it under 4 hours ago; it is re-set with under 30 minutes left. Reply text is
+# Lich's (cman.rb), not yet seen in his logs.
+EXECUTIONER_OK = /You (?:assume|re-settle into) the Executioner's Stance/ unless defined?(EXECUTIONER_OK)
+EXECUTIONER_COST = 20 unless defined?(EXECUTIONER_COST)
+EXECUTIONER_SECS = 4 * 3600 unless defined?(EXECUTIONER_SECS)
+EXECUTIONER_REFRESH_MINUTES = 30 unless defined?(EXECUTIONER_REFRESH_MINUTES)
+
+def self.executioner_minutes_left
+  shown = [Effects::Spells, Effects::Buffs].map { |r| r.time_left(/Executioner/i).to_f }.max
+  at = $brayis_executioner_at
+  mine = at ? (EXECUTIONER_SECS - (Time.now - at)) / 60.0 : 0
+  [shown, mine].max
+rescue StandardError
+  0
+end
+
+def self.set_executioner
+  return if executioner_minutes_left >= EXECUTIONER_REFRESH_MINUTES
+  return unless CMan.known?("executioner")
+  if checkstamina < EXECUTIONER_COST
+    echo "Brayis-prep: only #{checkstamina} stamina -- Executioner's Stance needs #{EXECUTIONER_COST}; hunting without it"
+    return
+  end
+  waitrt?
+  reply = dothistimeout("cman executioner", 5, EXECUTIONER_OK)
+  if reply.to_s =~ EXECUTIONER_OK
+    $brayis_executioner_at = Time.now
+  else
+    echo "Brayis-prep: CMAN EXECUTIONER didn't confirm (#{reply.inspect}); hunting without it"
+  end
+  waitrt?
+rescue StandardError => e
+  echo "Brayis-prep: couldn't set Executioner's Stance (#{e.message})"
+end
+set_executioner
+
 # Puts away loot eloot has no room for and unpauses it, so a full cloak can't
 # leave you fighting with your hands full (see eloot_guard.lic).
 Script.start("eloot_guard") unless Script.running?("eloot_guard")
