@@ -5,23 +5,25 @@
         name: Fizzleworth-wisdom
         game: gemstone
         tags: vissi, wisdom, roleplaying award, experience
-     version: 0.2
+     version: 0.3
         note: Written with assistance from Claude (Anthropic).
 
   Taps the Wisdom vissi in Fizzleworth's aversaris arcarium (TAP MY AVER ARC) when it's ready,
   but only while he is earning experience. Scott 12/12: not at every login, because if he isn't
   generating experience the award is wasted.
 
-  The vissi (tier 1, Aversaris) gives a level 1 multiplier roleplaying award. The wiki says every
-  2 days (gswiki Wisdom_vissi, "RPA per Tier Breakdown"), but the log says sooner (0.2, 12/13):
-  tapped 12/12 11:01:24, tapped again 12/13 09:54:09 (22 h 53 min later) with the same success
-  message. The award itself is short: "recent adventures echo" was in EXP at 11:31:40 and gone by
+  The vissi (tier 1, Aversaris) gives a level 1 multiplier roleplaying award every 2 days (gswiki
+  Wisdom_vissi, "RPA per Tier Breakdown"). That isn't a timer from the last tap: the game runs fixed
+  2-day windows, the same for everyone, and allows one tap in each (0.3, from its own refusal on
+  12/16, below). They start at midnight Eastern: 12/13, 12/15, 12/17 and so on. So taps on 12/12
+  11:01 and 12/13 09:54 both worked, and one on 12/16 was refused 32 hours after the 12/15 one.
+  The award itself is short: "recent adventures echo" was in EXP at 11:31:40 on 12/12 and gone by
   12:00:58. A multiplier lasts for a set amount of absorbed experience (gswiki Roleplaying_award),
   so a charge is wasted when nothing is absorbed with it.
 
   It taps when all of these hold:
-    * 22 hours have passed since the last tap (22 h 53 min is the shortest gap seen to work).
-      The time is kept between logins, and a tap typed by hand while this runs counts too.
+    * A new window has started since the last tap. The time of the tap is kept between logins,
+      and a tap typed by hand while this runs counts too.
     * Field experience went UP in the last 60 minutes: a kill, a bounty, a guild task. Just
       being logged in doesn't count.
     * No multiplier award is running already: EXP doesn't show "Your recent adventures echo
@@ -37,12 +39,16 @@
     >tap my aver arc
     For a moment, the air shimmers around you as a faint alien resonance hums in your mind. ...
     Cast Roundtime 3 Seconds.
-  Not seen yet: the reply when it isn't ready. Any other reply is shown in bold (once per
-  different reply) and it tries again an hour later, while you're still earning somewhere safe.
+  Seen 12/16 17:25:21, too early:
+    You sense that the ability is not ready to be activated again yet.  [It was last activated about
+    a day ago (31 hours, 54 minutes) and has been activated 1 time out of 1 time in the current
+    global schedule window, which ends about half a day from now (6 hours, 34 minutes). ...]
+  After that reply it waits for the end of the window the game gives. Any other reply is shown in
+  bold (once per different reply) and it tries again an hour later.
 
   Usage:  ;Fizzleworth-wisdom          (in Fizzleworth's autostart list)
   Stop:   ;kill Fizzleworth-wisdom
-  Knob:   ;vars set wisdom_tap_hours=20    hours from a tap before trying again (default 22)
+  Knob:   ;vars set wisdom_window_hours=24    length of a window (default 48; a tier 2 vissi is daily)
 =end
 
 module FizzleworthWisdom
@@ -61,9 +67,18 @@ module FizzleworthWisdom
     /For a moment, the air shimmers around you as a faint alien resonance|A ripple of blue light folds across your vision|The fabric of space twists beside you/
   end
 
-  def self.cooldown_hours
-    v = UserVars.wisdom_tap_hours.to_s.strip
-    v =~ /\A\d+(?:\.\d+)?\z/ && v.to_f > 0 ? v.to_f : 22.0
+  def self.not_ready_re
+    /the ability is not ready to be activated again yet/
+  end
+
+  def self.window_hours
+    v = UserVars.wisdom_window_hours.to_s.strip
+    v =~ /\A\d+(?:\.\d+)?\z/ && v.to_f > 0 ? v.to_f : 48.0
+  end
+
+  # The start of a window: the 12/16 17:25:21 refusal said 6 hours, 34 minutes were left.
+  def self.known_window_start
+    Time.local(2026, 12, 17, 0, 0, 0).to_i
   end
 
   def self.earning_window_minutes
@@ -89,8 +104,15 @@ module FizzleworthWisdom
     CharSettings['retry_after'].to_i
   end
 
+  # When the window that `time` falls in is over (the windows before known_window_start work too).
+  def self.window_end(time)
+    length = (window_hours * 3600).round
+    known_window_start + ((time - known_window_start).div(length) + 1) * length
+  end
+
+  # A minute into the next window, or later if the game said so.
   def self.due_at
-    [last_tap + (cooldown_hours * 3600).round, retry_after].max
+    [window_end(last_tap) + 60, retry_after].max
   end
 
   def self.remember_tap(time)
@@ -100,10 +122,19 @@ module FizzleworthWisdom
     @rpa_said = false
   end
 
-  # Not the reply we know (most likely "not ready yet"): try again in an hour.
-  def self.back_off(now)
+  # Refused: try again after `seconds`.
+  def self.back_off(now, seconds)
     CharSettings['retries'] = CharSettings['retries'].to_i + 1
-    CharSettings['retry_after'] = now + 3600
+    CharSettings['retry_after'] = now + seconds
+  end
+
+  # Seconds until the window ends, from the game's refusal ("... window, which ends about half a day from
+  # now (6 hours, 34 minutes)"), plus a minute because it leaves out the seconds. nil if it isn't there.
+  def self.window_left(line)
+    inside = line.to_s[/global schedule window, which ends [^(]*\(([^)]*)\)/, 1]
+    parts = inside.to_s.scan(/(\d+) (day|hour|minute|second)/)
+    return nil if parts.empty?
+    parts.sum { |n, unit| n.to_i * { 'day' => 86_400, 'hour' => 3600, 'minute' => 60, 'second' => 1 }[unit] } + 60
   end
 
   # ---- reading the game ----
@@ -157,7 +188,7 @@ module FizzleworthWisdom
     lines.join(' ').include?(RPA_LINE)
   end
 
-  # Sends the tap and reads what came back for up to 4 seconds: [:tapped, line] or [:other, lines].
+  # Sends the tap and reads what came back for up to 4 seconds: [:tapped, line], [:not_ready, line] or [:other, lines].
   def self.tap_reply
     clear
     put TAP_COMMAND
@@ -172,6 +203,7 @@ module FizzleworthWisdom
       line = line.to_s.strip
       next if line.empty? || line == '>'
       return [:tapped, line] if line =~ tapped_re
+      return [:not_ready, line] if line =~ not_ready_re
       lines << line
     end
     [:other, lines]
@@ -188,8 +220,12 @@ module FizzleworthWisdom
     if result == :tapped
       remember_tap(Time.now.to_i)
       echo "Tapped the Wisdom vissi. Next tap from #{when_text(due_at)}, while you're earning experience."
+    elsif result == :not_ready && (left = window_left(reply))
+      back_off(Time.now.to_i, left)
+      echo "The Wisdom vissi has been used in this window already. Next tap from #{when_text(due_at)}, while you're earning experience."
     else
-      back_off(now)
+      back_off(now, 3600)
+      reply = Array(reply)
       said = reply.empty? ? 'no reply' : "the reply was: #{reply.first(3).join(' / ')}"
       if CharSettings['last_reply'] == said
         echo "Same reply as before; trying again from #{when_text(due_at)}."
