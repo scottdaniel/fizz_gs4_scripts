@@ -80,10 +80,17 @@
     * What she can cure goes by Empath Base ranks (Spells.empath): Limb Repair 1102 (arms, hands,
       legs: minor from 2 ranks, medium and major from 7 at 7 mana a step), System Repair 1103
       (nerves: 3 / 8), Head Repair 1104 (head, neck: 4 / 9), Organ Repair 1105 (chest, abdomen,
-      back, eyes: 5 / 10). Scars: 1111-1114, minor from 11-14 ranks, worse from 15-18, and taking
-      scars needs Mental Lore, Transference. She only takes what she can cure on the spot with the
-      mana she has, and never a body part carrying a scar she can't cure (she'd be stuck with it).
-    * Blood only when she'd still have half her health afterwards.
+      back, eyes: 5 / 10). Scars: 1111-1114, minor from 11-14 ranks, worse from 15-18; taking a
+      patient's scar also needs Mental Lore, Transference, curing her own doesn't. She only takes
+      what she can cure on the spot with the mana she has. Taking a wound also clears any scar
+      the patient has on that part, and it doesn't come to her (gswiki Empathic transfer; not
+      seen live yet), so a scar there doesn't stop her; a scar on its own needs Transference.
+      Her own scars she cures between patients, while a quarter of her mana stays for them (scar
+      cures have 29-39 s of roundtime, 12/17).
+    * Blood: one TRANSFER moves at most 75 HP (gswiki Empathic transfer; less at low levels), so
+      she takes it a transfer at a time and CUREs her own blood in between (1 mana per 10 HP),
+      never going under a quarter of her health. Until 12/17 it was all or nothing, and only if
+      she'd keep half her health: Brayis at 58/220 got no blood while she sat at full.
 
   If she leaves the table (you walk her somewhere, go4dreavening, go4invoker) she is not walked
   back: she shows "away" and carries on once she's at a table again. One exception, so an
@@ -114,7 +121,9 @@ module HealTable
   def request_minutes;   15; end  # a patient file older than this is ignored
   def regroup_seconds;  120; end  # this long in the dining room with nothing moving her -> new table
   def link_seconds;      45; end  # TOUCH <name> LINK takes 30
-  def keep_health_pct;   50; end  # a blood transfer must leave her at least this much health
+  def keep_health_pct;   25; end  # a blood transfer must leave her at least this much health
+  def transfer_max_hp;   75; end  # most one TRANSFER <name> moves (gswiki Empathic transfer: grows with level, max 75)
+  def scar_reserve_pct;  25; end  # she cures her own scars only while this much of her mana stays for patients
   def open_mana;          7; end  # under this she shows "low mana" and patients go to eherbs
 
   # The Thrak Inn tables (the map's exits from room 1194: "go <name> table"), quiet ones first.
@@ -246,11 +255,23 @@ module HealTable
     empath_ranks >= spell % 100 + 5 ? 3 : 1
   end
 
-  def scar_cap(group)
+  # Her OWN scar she can cure: the Scar Repair spell is enough (12/17: she had 0 Transference and
+  # ;fcure cured her chest, leg and head scars, while this rule said she couldn't).
+  def own_scar_cap(group)
     spell = groups[group][1]
-    return 0 unless spell_known?(spell) && transference_ranks > 0
+    return 0 unless spell_known?(spell)
 
     empath_ranks >= spell % 100 + 4 ? 3 : 1
+  end
+
+  # A patient's scar she can take: that also needs Mental Lore, Transference.
+  def scar_cap(group)
+    transference_ranks > 0 ? own_scar_cap(group) : 0
+  end
+
+  # Mana she keeps for patients when curing her own scars.
+  def scar_reserve
+    (maxmana.to_i * scar_reserve_pct / 100.0).ceil
   end
 
   # Mana for one CURE step on a wound / scar of this rank, and to cure it all the way down.
@@ -284,11 +305,16 @@ module HealTable
     0
   end
 
-  # Blood (hit points) she would take from a patient right now.
-  def blood_room
+  def health_floor
+    (maxhealth.to_i * keep_health_pct / 100.0).ceil
+  end
+
+  # Blood (hit points) she can take in one visit: what she has above her floor, plus what she can
+  # cure back between transfers (CURE BLOOD: 1 mana per 10 HP, gswiki Heal (1101)) with `mana`.
+  def blood_room(mana = checkmana.to_i)
     return 0 unless spell_known?(1101)
 
-    [checkhealth.to_i - (maxhealth.to_i * keep_health_pct / 100.0).ceil, 0].max
+    [checkhealth.to_i - health_floor, 0].max + [mana.to_i - open_mana, 0].max * 10
   end
 
   # One of the Thrak Inn tables (its "out" is the dining room). Any table used to count, so at a
@@ -531,9 +557,8 @@ module HealTable
     return true if at_table?
     # At another table (Dreaven's, say) or on a Dreavening/invoker trip: leave her be. away_tick
     # claims a table once she's back in the dining room.
-    if moving? || XMLData.room_title.to_s =~ /Table\]/
-      say "not walking her off #{XMLData.room_title.to_s =~ /Table\]/ ? "the #{table_name}" : 'her trip'} -- " \
-          "she'll take a table once she's back in the Thrak Inn dining room."
+    if (why = busy_with)
+      say "not taking a table: #{why}"
       return false
     end
 
@@ -566,6 +591,24 @@ module HealTable
   # Something else is moving her (a walk, a Dreavening or invoker trip, a hunt).
   def moving?
     Script.running?("go2") || Script.running?("bigshot") || $go4dreavening_away || $go4invoker_away ? true : false
+  end
+
+  # What keeps her from taking a table right now, and what to do about it; nil when nothing does.
+  # bigshot comes first: its own go2 may be running too, and it never brings her to the dining
+  # room, so waiting doesn't help (12/16 17:38: "not walking her off her trip" hid that).
+  def busy_with
+    later = "She'll take one after #{regroup_seconds / 60} minutes back in the Thrak Inn dining room (#{dining_room})."
+    if Script.running?("bigshot")
+      "bigshot is running. Stop it (;k bigshot), then restart this (;k healtable, then ;healtable)."
+    elsif $go4dreavening_away
+      "she's on a Dreavening trip. #{later}"
+    elsif $go4invoker_away
+      "she's on an invoker trip. #{later}"
+    elsif Script.running?("go2")
+      "go2 is walking her somewhere. #{later}"
+    elsif XMLData.room_title.to_s =~ /Table\]/
+      "she's sitting at the #{table_name}, which isn't in the Thrak Inn. #{later}"
+    end
   end
 
   def away_tick
@@ -603,7 +646,7 @@ module HealTable
 
       if w.positive?
         return false if w > wound_cap(group) || checkmana.to_i < wound_step(group, w)
-      elsif s > scar_cap(group) || checkmana.to_i < scar_step(group, s)
+      elsif s > own_scar_cap(group) || checkmana.to_i - scar_step(group, s) < scar_reserve
         return false
       end
       send_and_wait("cure #{part_words[part]}", cure_pattern, 8)
@@ -630,18 +673,26 @@ module HealTable
   def heal_myself
     stuck = []
     scars = []
+    later = []
     part_words.each_key do |part|
       next if my_wound(part).zero? && my_scar(part).zero?
       next if cure_part(part)
 
-      (my_wound(part).positive? ? stuck : scars) << part_words[part]
+      if my_wound(part).positive?
+        stuck << part_words[part]
+      elsif my_scar(part) > own_scar_cap(group_of(part))
+        scars << part_words[part]
+      else
+        later << part_words[part]
+      end
     end
     cure_blood_to(70) if percenthealth < 70
-    return if [stuck, scars] == @stuck_said
+    return if [stuck, scars, later] == @stuck_said
 
-    @stuck_said = [stuck, scars]
+    @stuck_said = [stuck, scars, later]
     say "can't cure her own #{stuck.join(', ')} wound yet (skill or mana) -- won't take from those parts until then." unless stuck.empty?
     say "carrying scars she can't cure yet: #{scars.join(', ')} (still taking wounds there unless the game refuses)." unless scars.empty?
+    say "scars she'll cure when her mana is above #{scar_reserve} again: #{later.join(', ')}." unless later.empty?
   end
 
   # ---- patients ------------------------------------------------------------------------------
@@ -671,13 +722,23 @@ module HealTable
       s = s.to_i
       group = group_of(part)
       next if group.nil? || (w.zero? && s.zero?)
-      next if w > wound_cap(group)
-      next if s.positive? && s > scar_cap(group)
+      # A wound goes over on its own: any scar on that part just disappears with it, not onto her
+      # (gswiki Empathic transfer). Until 12/17 a scar she couldn't take ruled out the wound too.
+      # A scar alone needs Mental Lore, Transference (scar_cap).
+      if w.positive?
+        next if w > wound_cap(group)
+
+        cost = wound_cost(group, w)
+      else
+        next if s > scar_cap(group)
+
+        cost = scar_cost(group, s)
+      end
       # A part the game refused because of her own injury there, while that scar is still on her.
       next if @blocked[part] && my_scar(part).positive?
       next unless my_wound(part).zero? || cure_part(part, false)
 
-      items << [part, w, s, wound_cost(group, w) + scar_cost(group, s)]
+      items << [part, w, s, cost]
     end
     order = part_words.keys
     items.sort_by! { |part, w, s, _| [-[w, s].max, order.index(part)] }
@@ -690,9 +751,13 @@ module HealTable
     end
   end
 
-  def blood_for(patient)
+  # Blood to take: all he's missing, or as much as she can (blood_room with the mana the plan
+  # leaves). Before 12/17 it was all or nothing: Brayis at 58/220 got none while she was full.
+  def blood_for(patient, plan = [])
     missing = patient['max_health'].to_i - patient['health'].to_i
-    missing.positive? && missing <= blood_room ? missing : 0
+    return 0 unless missing.positive?
+
+    [missing, blood_room(checkmana.to_i - plan.sum { |item| item[3].to_i })].min
   end
 
   def link_pattern(name)
@@ -818,12 +883,33 @@ module HealTable
     my_wound(part) > w0 || my_scar(part) > s0
   end
 
-  def take_blood(name)
-    h0 = checkhealth.to_i
-    line = send_and_wait("transfer #{name}", transfer_pattern, 8)
-    @linked = nil if line =~ /\AYou must establish an empathic link/
-    wait_secs(4) { checkhealth.to_i < h0 }
-    checkhealth.to_i < h0
+  # Blood, one TRANSFER at a time, curing her own blood in between so no transfer can take her
+  # under health_floor. She can't choose how much one moves: the game takes what he's missing, up
+  # to transfer_max_hp, so that is what each step must leave room for. Stops once she has `want`
+  # (what her mana and health allow). Returns the HP taken.
+  def take_blood(name, want, missing)
+    got = 0
+    10.times do
+      break if got >= want || got >= missing || !present?(name) || !linked?(name)
+
+      step = [missing - got, transfer_max_hp].min
+      cure_blood_to(100) if checkhealth.to_i - step < health_floor
+      break if checkhealth.to_i - step < health_floor
+
+      h0 = checkhealth.to_i
+      line = send_and_wait("transfer #{name}", transfer_pattern, 8)
+      if line =~ /\AYou must establish an empathic link/
+        @linked = nil
+        break
+      end
+      wait_secs(4) { checkhealth.to_i < h0 }
+      taken = h0 - checkhealth.to_i
+      break unless taken.positive?
+
+      got += taken
+      break if line =~ /entirely restored/
+    end
+    got
   end
 
   def finish(name, result, note)
@@ -842,7 +928,7 @@ module HealTable
                                   "(the free-account limit; it frees up as she heals others) -- eherbs this time")
     end
     plan = plan_for(patient)
-    blood = blood_for(patient)
+    blood = blood_for(patient, plan)
     if plan.empty? && blood.zero?
       return finish(name, 'nothing', "nothing she can heal right now (mana #{checkmana}, health #{checkhealth}/#{maxhealth})")
     end
@@ -865,21 +951,29 @@ module HealTable
       end
       if take(name, part)
         done << part_words[part]
+        # Wound only: a scar that leaves is cured between patients (heal_myself), not on the
+        # link's 180 seconds (Scar Repair has 29-39 s of roundtime, 12/17).
         missed << "#{part_words[part]} (still on her)" unless cure_part(part, false)
-        cure_part(part) # the scar curing left, if she can heal it
       else
         missed << part_words[part]
       end
     end
-    if blood.positive? && present?(name) && blood <= blood_room && !linked?(name)
+    if blood.positive? && present?(name) && !linked?(name)
       missed << "blood (link ended)"
-    elsif blood.positive? && present?(name) && blood <= blood_room
-      if take_blood(name)
+    elsif blood.positive? && present?(name)
+      missing = patient['max_health'].to_i - patient['health'].to_i
+      got = take_blood(name, blood, missing)
+      if got >= missing
         done << "blood"
-        cure_blood_to(80)
       else
-        missed << "blood"
+        done << "#{got} blood" if got.positive?
+        why = if !linked?(name) then 'link ended'
+              elsif got >= blood then 'more than she can take now'
+              else 'it stopped going over'
+              end
+        missed << "#{missing - got} blood (#{why})"
       end
+      cure_blood_to(80)
     end
     if @linked
       put "unlink"
@@ -943,9 +1037,9 @@ module HealTable
         "mana #{checkmana}/#{maxmana}; health #{checkhealth}/#{maxhealth}; Empath Base #{empath_ranks}, " \
         "Transference #{transference_ranks}; #{free_account? ? 'free account (links first)' : 'premium'}."
     groups.each_key do |g|
-      say "  #{g}: wounds up to #{wound_cap(g)}, scars up to #{scar_cap(g)}"
+      say "  #{g}: wounds up to #{wound_cap(g)}, scars up to #{scar_cap(g)} (her own: #{own_scar_cap(g)})"
     end
-    say "  blood: takes up to #{blood_room} HP now"
+    say "  blood: takes up to #{blood_room} HP now (#{checkhealth.to_i - health_floor > 0 ? checkhealth.to_i - health_floor : 0} before she cures her own)"
     say "clients: #{clients.join(', ')}"
     if free_account?
       say "heal list (free-account limit: #{heals_per_player} per character in the last #{heal_list_size}), oldest first: " \

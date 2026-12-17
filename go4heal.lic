@@ -13,8 +13,9 @@
     * a healer file (data/<game>/healtable/healer-<Name>.json, rewritten by healtable every 10 s)
       is less than a minute old and says "open" or "busy" -- so a healer who logged out, is
       hunting, is away from her table or is low on mana is skipped;
-    * you have a wound or scar she can cure (her file lists the worst she can cure in each area,
-      and she won't take a body part carrying a scar she can't cure), or you're missing at least
+    * you have a wound or scar she can cure (her file lists the worst she can cure in each area;
+      a scar beside a wound doesn't matter, it goes with the wound and not to her, gswiki
+      Empathic transfer; a scar alone needs one she can take), or you're missing at least
       blood_pct of your health and she's taking that much blood;
     * you're in the same town as her table and at most max_rooms rooms from the room outside it;
     * she isn't full for you: a free-account empath can heal one character at most twice in her
@@ -155,7 +156,8 @@ module Go4Heal
     scars = healer['scars'].to_h
     inj.select do |part, (w, s)|
       area = part_groups[part]
-      w.to_i <= wounds[area].to_i && (s.to_i.zero? || s.to_i <= scars[area].to_i)
+      # A scar beside a wound goes with the wound (12/17); a scar alone needs her scar cap.
+      w.to_i.positive? ? w.to_i <= wounds[area].to_i : s.to_i <= scars[area].to_i
     end.keys
   end
 
