@@ -30,6 +30,15 @@
 #      announced in valuable_loot.log (rule 5) and not STORED since counts too, for up
 #      to DEDUPE_DAYS days (12/15: eloot quit before appraising anything the one rest
 #      Noebbly was over his limit, and the items it had announced stayed put).
+#      They are looked for in the loot container AND eloot's overflow_containers
+#      (eloot.yaml), since eloot moves on to those when the first is full (12/15 13:14:
+#      a 26,435 gold ingot that didn't fit Noebbly's cloak went in his backpack, only the
+#      cloak was searched, and he sat encumbered until it was sold by hand at 13:44).
+#
+#      Gold ingots are the exception: one eloot refused is sold at the gemshop whatever the
+#      price and the silver banked, encumbered or not (Scott 12/15: "Yes, sell them"). An
+#      ingot has nothing to loresing, so the locker would only waste a mantle spot. One the
+#      shop won't take falls through to the rules here like anything else.
 #
 #   3. They go in the mantle, not loose in the trunk: everything fresh from a hunt
 #      is unloresung, so the flagged items are put in "an inky black linen
@@ -79,24 +88,44 @@ module StowTheShiny
 # Never touched even if eloot flagged them.
 KEEP_NAME = /runestaff|\bstaff\b|sheath/i unless defined?(KEEP_NAME)
 
+# Sold at the gemshop even over eloot's limit (rule 2).
+INGOT_NAME = /\bgold ingot\z/i unless defined?(INGOT_NAME)
+
 # Safety cap on how many items one visit moves.
 MAX_ITEMS = 12 unless defined?(MAX_ITEMS)
 
 # Vonaq's limit on what he'll loresing from one mantle.
 MANTLE_LIMIT = 5 unless defined?(MANTLE_LIMIT)
 
-# eloot's own limits for this character (data/GSIV/<char>/eloot.yaml); same
-# defaults eloot uses when the file or key is missing.
-def self.eloot_limits
+# This character's eloot settings (data/GSIV/<char>/eloot.yaml), {} when missing.
+def self.eloot_settings
   path = File.join(DATA_DIR, XMLData.game, Char.name, "eloot.yaml")
   settings = YAML.load_file(path) rescue nil
-  settings = {} unless settings.is_a?(Hash)
+  settings.is_a?(Hash) ? settings : {}
+end
+
+# eloot's own limits; same defaults eloot uses when the file or key is missing.
+def self.eloot_limits
+  settings = eloot_settings
   [(settings[:sell_appraise_gemshop] || 14_999).to_i, (settings[:sell_appraise_pawnshop] || 34_999).to_i]
 end
 
 def self.loot_container
   name = Vars.lootsack.to_s.strip
   name.empty? ? "cloak" : name
+end
+
+# Every container eloot may have put loot in: the loot container, then its overflow ones.
+def self.container_names
+  overflow = eloot_settings[:overflow_containers].to_s.split(",").map(&:strip).reject(&:empty?)
+  ([loot_container] + overflow).uniq
+end
+
+# The worn container a setting names. Last word = noun, earlier ones = adjectives
+# ("cloak", "orange pack", "buck.bag"), so "pack" never matches a backpack.
+def self.find_container(name)
+  words = name.split(/[\s.]+/).map { |w| "\\b#{Regexp.escape(w)}" }
+  Array(GameObj.inv).find { |i| i.name =~ /#{words.join('.*')}\b/i }
 end
 
 # bigshot's own test (`!e`): Char.percent_encumbrance >= the profile's `encumbered`.
@@ -108,16 +137,18 @@ def self.encumbrance_state
   [limit.positive? && limit <= 100 && current >= limit, current, limit]
 end
 
-# Items eloot flagged as too valuable that are still in the loot container.
-# Fresh LOOK IN so the contents (and ids) are current.
 # Item name without its article, lowercased, for comparing against eloot's wording
 # ("some polished vultite half plate" vs the inventory's "polished vultite half plate").
 def self.plain_name(text)
   text.to_s.sub(/\A(?:an?|the|some)\s+/i, '').strip.downcase
 end
 
+# Items eloot flagged as too valuable that are still in the loot container or an overflow
+# one. Fresh LOOK IN each so the contents (and ids) are current. @came_from remembers which
+# container each was in, for store_item to put it back if the locker won't take it.
 def self.flagged_items
   $shiny_debug = nil
+  @came_from = {}
   flagged = ($shiny_quotes || {})
   threshold = eloot_limits.min
   names = flagged.select { |_name, amount| amount == :refused || amount.to_i >= threshold }.keys.map { |n| plain_name(n) }
@@ -129,13 +160,30 @@ def self.flagged_items
                  "announced and not stored: #{remembered.empty? ? 'none' : remembered.join(', ')}"
   return [] if names.empty?
 
-  fput "open my #{loot_container}"
-  fput "look in my #{loot_container}"
-  sleep 0.5
-  box = GameObj.inv.find { |i| i.name =~ /\b#{Regexp.escape(loot_container)}\b/i }
-  held = box ? box.contents.to_a : []
-  $shiny_debug += "); container #{box ? "#{box.name} ##{box.id}" : 'NOT FOUND'} holds #{held.length}: #{held.map(&:name).join(', ')}"
-  held.select { |item| item.name !~ KEEP_NAME && names.include?(plain_name(item.name)) }
+  found = []
+  looked = []
+  container_names.each do |name|
+    box = find_container(name)
+    if box.nil?
+      $shiny_debug += "; #{name} NOT FOUND"
+      next
+    end
+    next if looked.include?(box.id)
+
+    looked << box.id
+    fput "open ##{box.id}"
+    fput "look in ##{box.id}"
+    sleep 0.5
+    held = box.contents.to_a
+    $shiny_debug += "; #{box.name} ##{box.id} holds #{held.length}: #{held.map(&:name).join(', ')}"
+    held.each do |item|
+      next if item.name =~ KEEP_NAME || !names.include?(plain_name(item.name))
+
+      @came_from[item.id] = box.id
+      found << item
+    end
+  end
+  found
 end
 
 # Hands must be free for GET/PUT. A wand goes to the fresh-wand container;
@@ -226,13 +274,13 @@ def self.already_found?(item, quote)
 end
 
 # [[plain name, value], ...] for every FOUND line from the last DEDUPE_DAYS days that no
-# STORED line has closed yet.
+# STORED or SOLD line has closed yet.
 def self.open_found_keys
   return [] unless File.exist?(log_file)
   cutoff = Time.now - DEDUPE_DAYS * 86_400
   open_keys = []
   File.foreach(log_file) do |line|
-    next unless line =~ /\A(\d{4})-(\d\d)-(\d\d) (\d\d):(\d\d)\s+(FOUND|STORED)\s+#\d+\s+(.+?)\s+(?:\((.*)\)|->.*)\s*\z/
+    next unless line =~ /\A(\d{4})-(\d\d)-(\d\d) (\d\d):(\d\d)\s+(FOUND|STORED|SOLD)\s+#\d+\s+(.+?)\s+(?:\((.*)\)|->.*)\s*\z/
     stamp = Time.local($1.to_i, $2.to_i, $3.to_i, $4.to_i, $5.to_i)
     kind, name, detail = $6, $7, $8
     if kind == "FOUND"
@@ -295,6 +343,57 @@ def self.announce_new(items)
   end
 end
 
+def self.holding?(item)
+  [GameObj.right_hand, GameObj.left_hand].compact.any? { |hand| hand.id.to_s == item.id.to_s }
+end
+
+# Walk to the gemshop, sell these ingots at any price, bank the silver, walk back. A big
+# one is paid with a note ("I don't have that much spare silver, so I will have to give you
+# a bank note for it."), which DEPOSIT ALL takes from the hand (12/15 13:44:21).
+# @return [Array] the ingots that were NOT sold
+def self.sell_ingots(ingots)
+  return [] if ingots.empty?
+
+  sold = []
+  silver = 0
+  home = Room.current.id
+  begin
+    clear_hands
+    Script.run("go2", "gemshop --disable-confirm")
+    unless Room.current.tags.to_a.include?("gemshop")
+      echo "stow_the_shiny: didn't end up at the gemshop -- not selling #{ingots.map(&:name).join(', ')}."
+      return ingots
+    end
+    ingots.each do |item|
+      break if checkright && checkleft   # notes from earlier sales; the rest wait for next time
+
+      r = dothistimeout("get ##{item.id}", 4, /You (?:remove|get|pick up|grab)|What were you referring|need a free hand/i)
+      next unless r.to_s =~ /You (?:remove|get|pick up|grab)/i
+
+      r = dothistimeout("sell ##{item.id}", 5, /hands you|bank note for it|not buying|interested|no use for|worthless|not quite my field|What were you referring/i)
+      20.times { holding?(item) ? sleep(0.1) : break }
+      if holding?(item)
+        echo "stow_the_shiny: the gemshop didn't take #{item.name} (#{r.to_s.strip}) -- putting it back."
+        fput "put ##{item.id} in ##{(@came_from || {})[item.id]}"
+        next
+      end
+      sold << item
+      paid = r.to_s[/(?:hands you|note for) ([\d,]+) silver/i, 1].to_s.delete(",").to_i
+      silver += paid
+      log_line("SOLD    ##{item.id}  #{item.name}  -> gemshop, #{commas(paid)} silvers")
+    end
+    unless sold.empty?
+      $shiny_quotes.delete_if { |n, _| n =~ INGOT_NAME } if $shiny_quotes
+      Script.run("go2", "bank --disable-confirm")
+      fput "deposit all"
+      echo "stow_the_shiny: sold #{sold.length} gold ingot(s) over eloot's limit for #{commas(silver)} silvers and banked it."
+    end
+  ensure
+    Script.run("go2", home.to_s) if home && Room.current.id != home
+  end
+  ingots - sold
+end
+
 # Take the mantle out of the trunk and hold it, and count what's already in it.
 # @return [Integer, nil] items already in the mantle, or nil if there's no mantle
 def self.fetch_mantle
@@ -333,8 +432,10 @@ def self.store_item(item, state)
   return :trunk if r.to_s =~ /You put/i
   r = dothistimeout("put ##{item.id} in locker", 4, put_rx)
   return :locker if r.to_s =~ /You put/i
-  # Couldn't place it anywhere -- back into the loot container so it isn't left in a hand.
-  fput "put ##{item.id} in my #{loot_container}"
+  # Couldn't place it anywhere -- back where it came from so it isn't left in a hand (the
+  # loot container may be the full one that sent it to the overflow container).
+  home = (@came_from || {})[item.id]
+  fput "put ##{item.id} in #{home ? "##{home}" : "my #{loot_container}"}"
   nil
 end
 
@@ -395,14 +496,19 @@ if mode == "testhook"
   exit
 end
 
-over, current, limit = encumbrance_state
-items = flagged_items
-announce_new(items) unless mode == "dry"
+ingots, items = flagged_items.partition { |item| item.name =~ INGOT_NAME }
+if mode == "dry"
+  echo "stow_the_shiny (dry run): would sell #{ingots.map(&:name).join(', ')} at the gemshop." unless ingots.empty?
+else
+  items = sell_ingots(ingots) + items
+  announce_new(items)
+end
+over, current, limit = encumbrance_state   # after the ingots are gone
 
 if !over && mode != "force"
   echo "stow_the_shiny: encumbrance #{current}% is under bigshot's #{limit}% limit -- nothing to store."
 elsif items.empty?
-  echo "stow_the_shiny: #{current}% encumbered (limit #{limit}%), but no too-valuable item is in the #{loot_container} -- nothing to store.#{$shiny_debug ? " [#{$shiny_debug}]" : ' (Nothing recorded from eloot this rest and nothing announced and not stored in valuable_loot.log.)'}"
+  echo "stow_the_shiny: #{current}% encumbered (limit #{limit}%), but no too-valuable item is in the #{container_names.join(' / ')} -- nothing to store.#{$shiny_debug ? " [#{$shiny_debug}]" : ' (Nothing recorded from eloot this rest and nothing announced and not stored in valuable_loot.log.)'}"
 elsif mode == "dry"
   echo "stow_the_shiny (dry run): would put #{items.length} item(s) in the mantle (max #{MANTLE_LIMIT}, the rest in the trunk): #{items.map(&:name).join(', ')}"
 else

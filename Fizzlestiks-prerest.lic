@@ -48,7 +48,12 @@ Script.run("stow_the_shiny", "sell")  # eloot sell under the appraisal recorder;
 # bounties read "suppress zombie activity in the Upper Trollfang near Wehnimer's Landing"
 # (Picko/Salvi/Felix logs). "zombie" also matches zombie roltons, crazed zombies and rock
 # troll zombies, but none of those live in Upper Trollfang, so --kill-areas keeps them out.
+# share_bounty (12/16): writes down his task for the followers, whose rest starts after this, so
+# they can keep their bounty slot open for it. Before bounty_chooser as well: a finished task
+# comes off his file there, so the next one counts as new.
+Script.run("share_bounty", "post")
 Script.run("bounty_chooser", "kill zombie --kill-areas=Upper Trollfang")
+Script.run("share_bounty", "chosen")  # "chosen": a follower resting at the same time waits for this
 # Earlier plan, ghoul_master profile (11/12): ghoul masters and tomb wights. Their bounties
 # always read "...in the Graveyard near Wehnimer's Landing", and the guild also hands out
 # moaning spirit / night hound culls there, which he doesn't hunt. Elder and ancient ghoul

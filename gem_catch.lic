@@ -1,0 +1,29 @@
+#gem_catch.lic
+# The follower's half of gem_orders.lic (12/15, Scott: "Yes, hand them over"): runs in the
+# background while this character has an open gem order, and accepts gems for it when the
+# group's looter offers them (;gem_orders give, the last step of Noebbly's rest).
+#
+# Started by Brayis-prep and Hylotic-prep. Quits right away without an open gem order, and
+# later when the order is gone or bigshot has stopped. Everything it checks before accepting
+# (the gem, the giver, the room, the hands) is in GemOrders.catch_offer.
+
+Script.run("gem_orders", "post") unless defined?(GemOrders) && GemOrders.respond_to?(:catch_offer)
+
+state = {}
+idle_checks = 0
+next_check = Time.now + 30
+exit if GemOrders.own_order.nil?
+
+loop do
+  line = get?
+  if line
+    GemOrders.catch_offer(line, state) if line.include?(" offers you ")
+    next
+  end
+  sleep 0.25
+  next if Time.now < next_check
+
+  next_check = Time.now + 30
+  idle_checks = Script.running?("bigshot") ? 0 : idle_checks + 1
+  break if idle_checks >= 2 || GemOrders.own_order.nil?
+end

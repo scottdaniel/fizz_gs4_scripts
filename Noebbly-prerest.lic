@@ -32,6 +32,10 @@ Script.start("eloot_guard") unless Script.running?("eloot_guard")  # unpauses el
 # So this runs BEFORE eloot sell, and before diskwait so the disk is back for eloot.
 Script.run("sell_extras")
 Script.run("diskwait")  # eloot only finds the disk's boxes if the disk is here when the sell starts (10/28)
+# Gems his followers have bounties for stay out of the sale (Scott, 12/15: "If Noebbly finds
+# gems that correspond to the follower's bounties, he should keep them"). Covers unburden's
+# second sale too. See gem_orders.lic.
+Script.run("gem_orders", "hold")
 Script.run("stow_the_shiny", "sell")  # eloot sell under the appraisal recorder; too-valuable refusals go to the locker when encumbered (stow_the_shiny.lic)
 Script.run("unburden")  # a box eloot left in hand -> sell again
 # Bounties (12/14, Scott: "we should be doing bounties for Noebbly as well, his one is
@@ -40,7 +44,24 @@ Script.run("unburden")  # a box eloot left in hand -> sell again
 # Wehnimer's Landing gem order (he loots for the group). Anything else -- like the bone golem
 # heirloom he held that day -- is removed. Lists: data/GSIV/Noebbly/bounty_chooser.yaml.
 # Stands aside while ebounty/fizzbounty runs (his bounty profile).
-Script.run("bounty_chooser")
+# Bounties follow the loaded bigshot profile, the way Fizzleworth-prerest does it. ghoul_master
+# (12/15, Scott: "Hylotic and Noebbly are now going to join Brayis in hunting ghoul masters and
+# tomb wights"): Brayis's list, Graveyard only. Any other profile: the lists in the yaml. The
+# yaml's gem_towns and skip_*_as_tail settings apply either way.
+def self.run_bounty_chooser
+  op = (UserVars.op rescue nil)
+  if op.is_a?(Hash) && op['profile_current'].to_s.strip.downcase == 'ghoul_master'
+    Script.run("bounty_chooser", "kill ghoul master, tomb wight --kill-areas=Graveyard")
+  else
+    Script.run("bounty_chooser")
+  end
+end
+Script.run("share_bounty", "post")   # a finished task comes off his file, so the next one counts as new
+run_bounty_chooser
+# Writes down the task he ended up with, so the followers (whose rest starts after this) can
+# keep their bounty slot open for it (share_bounty.lic, 12/15). "chosen" since 12/16: a follower
+# resting at the same time (bigshot does that when he's wounded) waits for this.
+Script.run("share_bounty", "chosen")
 Script.run("ewaggle")
 
 # Rest with the weapon and shield put away. eloot sell does STORE WEAPON when it starts
@@ -50,5 +71,9 @@ Script.run("ewaggle")
 holding = [GameObj.right_hand, GameObj.left_hand]
 fput "store weapon" if holding.any? { |o| o.type.to_s =~ /weapon/ }
 fput "store shield" if [checkright, checkleft].compact.any? { |n| n =~ /shield|buckler|targe|scutcheon|pavis|aegis/i }
+
+# Last, with his hands free: hand each follower the gems held for its bounty (Scott, 12/15:
+# "Yes, hand them over"). Their own rest, sale included, starts when this script ends.
+Script.run("gem_orders", "give")
 
 end #End of module

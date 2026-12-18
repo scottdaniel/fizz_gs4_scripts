@@ -5,7 +5,7 @@
         game: gemstone
         tags: bounty, adventurer's guild
     requires: Lich > 5.4.0
-     version: 1.13
+     version: 1.14
 
   undead_bounty.lic with the "must be undead" test replaced by an allowed list, and
   with heirloom and rescue-child tasks accepted by AREA.
@@ -44,14 +44,23 @@
     ;bounty_chooser kill undead     (ANY undead kill or dangerous-creature task, plus gem orders)
     ;bounty_chooser gem             (gem orders only; never gives up a task you already hold)
     ;bounty_chooser                 (no arguments: everything from data/GSIV/<char>/bounty_chooser.yaml)
+    ... --no-new                    (with any of the above lists: turn in / clean up, but take no new task)
+    ... --tries=50                  (with any of the above lists: give up after 50 rerolls, not 30)
 
   Everything else is inherited: turning in a completed bounty first, leaving an
   acceptable in-progress bounty alone (and any task that is already mid-way, like a
   found heirloom or a made contact with the child), the zero-boost path (exits cleanly
-  on the taskmaster's cooldown), the 25-reroll cap, and walking back to the room you
+  on the taskmaster's cooldown), the 30-reroll cap (--tries), and walking back to the room you
   started in. See undead_bounty.lic for those details.
 
   changelog:
+    1.14
+      - `--no-new` anywhere on the line: turns in a finished task and removes one that doesn't
+        qualify, as always, but doesn't ask for a new one. Brayis-prerest and Hylotic-prerest add
+        it when share_bounty.lic expects the group leader to add them to his task at the start of
+        the next hunt (12/15, Scott: "Yes, automate it"), which needs an empty bounty slot.
+      - gives up after 30 rerolls instead of 25, or as many as `--tries=50` says (`tries: 50` in
+        the yaml for every run; the command line wins).
     1.13
       - `skip_heirlooms_as_tail: true` in the yaml: while this character's bigshot runs as a tail,
         heirloom tasks are not kept -- the taskmaster's "lost heirloom" offer is removed before
@@ -1034,9 +1043,12 @@ module BountyChooser
   # max rerolls before giving up - guards against an endless loop if the
   # creature name has a typo, or it's a bounty that just can't be assigned
   # (e.g. wrong level range)
-  MAX_ATTEMPTS = 25
+  # 25 until 12/15 (Scott: "let's increase the bounty search limit to 30"); about 18 seconds each.
+  # The default: --tries= on the command line or `tries:` in the yaml changes it.
+  MAX_ATTEMPTS = 30
 
-  def self.run(bounty_type, rules)
+  # no_new (--no-new, 1.14): stop after turning in / cleaning up, with an empty bounty slot.
+  def self.run(bounty_type, rules, no_new: false, tries: MAX_ATTEMPTS)
     # module-level state survives across separate script runs in the same
     # Lich session, so reset it at the start of each run
     @bounty_history = []
@@ -1045,12 +1057,21 @@ module BountyChooser
 
     return if handle_existing_bounty(rules) == :already_matching
 
+    if no_new
+      if refresh_bounty_status&.any?
+        respond "BountyChooser: the task you're holding doesn't qualify, requesting removal..."
+        ask_master_for_removal
+      end
+      respond 'BountyChooser: not asking for a new task (--no-new).'
+      return
+    end
+
     attempt = 0
 
     loop do
       attempt += 1
-      if attempt > MAX_ATTEMPTS
-        respond "BountyChooser: hit the #{MAX_ATTEMPTS}-attempt limit without landing on a match, stopping."
+      if attempt > tries
+        respond "BountyChooser: hit the #{tries}-attempt limit without landing on a match, stopping."
         respond 'BountyChooser: double check the creature names/spelling, or these bounties may not be assignable at your level.'
         return
       end
@@ -1175,6 +1196,8 @@ module BountyChooser
     respond "    ;#{n} deliver         - only hand a rescue child who is in the room to the guard (echild)"
     respond "    ;#{n} deliver stay    - same, but don't walk back to the room you started in afterwards"
     respond "    ;#{n}                 - no arguments: everything comes from data/GSIV/<char>/bounty_chooser.yaml"
+    respond "    add --no-new          - turn in a finished task and remove a wrong one, but don't ask for a new one"
+    respond "    add --tries=50        - give up after 50 rerolls instead of #{BountyChooser::MAX_ATTEMPTS} (about 18 seconds each)"
     respond ''
     respond 'Kill ("suppress X activity") and dangerous-creature bounties are kept when the'
     respond 'creature name CONTAINS any entry of the (comma-separated) creature list, case-'
@@ -1200,6 +1223,7 @@ module BountyChooser
     respond '      - Icemule Trace'
     respond '    skip_gems_as_tail: true  # optional; no gem orders while bigshot runs as ;bigshot tail'
     respond '    skip_heirlooms_as_tail: true  # optional; no heirloom tasks while bigshot runs as ;bigshot tail'
+    respond "    tries: 50             # optional; rerolls before giving up (default #{BountyChooser::MAX_ATTEMPTS}; --tries= wins)"
     respond '    kill_areas:           # optional; leave out to keep a listed creature in any area'
     respond '      - Frozen Battlefield'
     respond ''
@@ -1216,7 +1240,7 @@ module BountyChooser
     respond ''
     respond 'Also: a completed bounty is turned in first (guard, taskmaster, bank); an acceptable'
     respond 'in-progress bounty, or one that is partway done, is left alone; rerolls are capped at'
-    respond "#{BountyChooser::MAX_ATTEMPTS}; and it walks you back to the room you started in when it ends."
+    respond "#{BountyChooser::MAX_ATTEMPTS} (--tries); and it walks you back to the room you started in when it ends."
   end
 end
 
@@ -1252,8 +1276,13 @@ end
 # Allowed creatures and areas: from the command line, else the yaml file.
 #   ;bounty_chooser kill skeletal ice troll, cold guardian --areas=Ice Plains, Icemule Trail
 #   ;bounty_chooser kill darkwoode, greater orc, werebear --kill-areas=Upper Trollfang
-args = script.vars[1..-1].to_a
-args = args.drop(1) if BountyChooser::BOUNTY_TYPES.include?(args.first.to_s.strip.downcase)
+# --tries=50 (or --tries 50) comes off first, wherever it is on the line (1.14).
+line = script.vars[1..-1].to_a.join(' ')
+tries_arg = line.slice!(/(?:\A|\s)--tries(?:=\S*|\s+\d+(?=\s|\z)|(?=\s|\z))/i)
+args = line.split(' ')
+no_new = !args.reject! { |word| word.to_s.strip =~ /\A--no-new\z/i }.nil?   # 1.14
+first = args.first.to_s.strip.downcase
+args = args.drop(1) if BountyChooser::BOUNTY_TYPES.include?(first)
 rest = args.join(' ')
 # Each --flag= runs to the next --flag or the end; the creature list is everything before.
 flag_arg = ->(name) { rest[/(?:\A|\s)--#{name}=(.*?)(?=\s+--[a-z-]+=|\z)/i, 1] }
@@ -1274,11 +1303,17 @@ saved = {} unless saved.is_a?(Hash)
 # The bounty type (the one a Bounty Boost asks the taskmaster for): the first word on the
 # command line if it is one, else `bounty_type:` in the yaml, else kill. Everything can
 # live in the yaml -- run it with no arguments.
-first = script.vars[1].to_s.strip.downcase
 bounty_type = BountyChooser::BOUNTY_TYPES.include?(first) ? first : (saved['bounty_type'] || saved[:bounty_type] || 'kill').to_s.downcase
 unless BountyChooser::BOUNTY_TYPES.include?(bounty_type)
   respond "BountyChooser: unknown bounty type '#{bounty_type}', expected one of: #{BountyChooser::BOUNTY_TYPES.join(', ')}"
   exit
+end
+# How many rerolls before giving up: --tries=, else `tries:` in the yaml, else MAX_ATTEMPTS.
+tries_text = (tries_arg ? tries_arg[/--tries(?:=|\s+)?(.*)/i, 1] : (saved['tries'] || saved[:tries])).to_s.strip
+tries_ok = tries_text.match?(/\A\d+\z/) && tries_text.to_i.positive?
+tries = tries_ok ? tries_text.to_i : BountyChooser::MAX_ATTEMPTS
+if tries_arg && !tries_ok
+  respond "BountyChooser: --tries needs a number like --tries=50 (got '#{tries_text}'), so using #{tries}."
 end
 # Towns whose gem dealer you'll take an order from; empty = any town.
 gem_towns = Array(saved['gem_towns'] || saved[:gem_towns]).map { |c| c.to_s.strip.downcase }.reject(&:empty?)
@@ -1338,4 +1373,5 @@ skip_heirlooms_as_tail = (saved['skip_heirlooms_as_tail'] || saved[:skip_heirloo
 no_heirlooms = skip_heirlooms_as_tail && BountyChooser.bigshot_tail?
 respond 'BountyChooser: no heirloom tasks: bigshot is running as a tail, and the group looter searches the corpses.' if no_heirlooms
 
-BountyChooser.run(bounty_type, BountyChooser::Rules.new(creatures, areas, gem_towns, kill_areas, undead, no_gems, no_heirlooms))
+respond "BountyChooser: giving up after #{tries} tries." unless no_new
+BountyChooser.run(bounty_type, BountyChooser::Rules.new(creatures, areas, gem_towns, kill_areas, undead, no_gems, no_heirlooms), no_new: no_new, tries: tries)

@@ -38,6 +38,11 @@ rescue StandardError => e
 end
 push_graveyard_gate
 
+# The group leader may share his bounty first: he walks everyone to the guild and back, so this
+# waits for him before anything is rubbed or readied (12/15; see share_bounty.lic). Goes
+# straight on when not following someone who shares bounties.
+Script.run("share_bounty", "follow")
+
 # clear hands -- "store weapon" routes the katana to the readied sheath per
 # the in-game STORE config (STORE SET WEAPON SHEATH); "stow all" mops up
 # anything left in the off-hand.
@@ -119,6 +124,11 @@ set_executioner
 # Puts away loot eloot has no room for and unpauses it, so a full cloak can't
 # leave you fighting with your hands full (see eloot_guard.lic).
 Script.start("eloot_guard") unless Script.running?("eloot_guard")
+
+# An open gem order goes in a file the group's looter reads, so he holds those gems back from
+# his sale (12/15; see gem_orders.lic). gem_catch accepts them when he offers them at rest.
+Script.run("gem_orders", "post")
+Script.start("gem_catch") unless Script.running?("gem_catch")
 
 # Rescue-child bounty: when the child finds you mid-hunt, stop and run echild right there
 # instead of hunting on with her in tow (two children died that way 11/07; see child_watch.lic;

@@ -10,6 +10,12 @@
 
 module NoebblyPrep
 
+# Leading the group with a kill / heirloom / rescue task: walk them to the guild and have the
+# taskmaster ADD every follower without a task of its own (Scott, 12/15: "Yes, automate it").
+# First, so the moonstone cube rubbed below doesn't run down on the way. Does nothing when he
+# hunts alone or has no task to share. See share_bounty.lic.
+Script.run("share_bounty", "lead")
+
 # clear hands -- "store weapon" routes the falchion to the sheath, "store shield"
 # wears the shield again; "stow all" mops up anything left in a hand.
 fput "store weapon"

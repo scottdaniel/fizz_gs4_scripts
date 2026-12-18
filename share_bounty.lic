@@ -1,0 +1,505 @@
+#share_bounty.lic
+# Shares the group leader's bounty with the followers: at the start of a hunt the leader walks
+# the group to the Adventurer's Guild and asks the taskmaster to ADD each follower who has no
+# task of its own. Scott, 12/15: "hypothetically, we should be able to ADD Brayis and Hylotic to
+# Noebbly's bounties" ... "Yes, automate it". Not character-specific.
+#
+#   ;share_bounty lead     the leader, first thing in its prep (Noebbly-prep,
+#                          and Fizzlestiks-prep since 12/16)
+#   ;share_bounty follow   a follower, first thing in its prep (Brayis-prep, Hylotic-prep):
+#                          waits for the leader to finish, and notes whether it was added
+#   ;share_bounty post     the leader, before bounty_chooser (the same two's prerests): writes
+#                          down the task he has, if any
+#   ;share_bounty chosen   the leader, right after bounty_chooser: the same, and tells the
+#                          followers he's done choosing. When a leader rests wounded, bigshot
+#                          starts everyone's chores at once (12/16), and then a follower's plan
+#                          waits for this
+#   ;share_bounty plan     a follower, right before bounty_chooser (Brayis-prerest,
+#                          Hylotic-prerest): sets $share_bounty_hold when it should keep its
+#                          slot open for the leader's task instead of taking one of its own
+#                          "plan wait": also when he has nothing to share right now, so this one
+#                          never picks its own (Brayis-prerest on zombies; Scott, 12/16: "he
+#                          should have waited for fizzlestiks to get the zombie bounty and then
+#                          get added")
+#   ;share_bounty          show what every character has on file; changes nothing
+#
+# From gswiki (Adventurer's Guild): "ASK TASKMASTER ABOUT ADD <person>"; lead the group first;
+# up to four people; each from 10 levels below the leader to 5 above. Kill, boss creature,
+# heirloom, rescue and bandit tasks can be shared; gem, skin, herb and escort tasks can't.
+#
+# Game text (Scott's test by hand, 12/15 18:02, all three logs):
+#   >ask task about add hylotic
+#   Rheteger nods to you and says, "Very well, Noebbly.  Hylotic is now part of your task."
+#   (her window) Rheteger turns to you and says, "Noebbly has signed you up to join him on his
+#   task. ..." and then BOUNTY: "You have been tasked to help Noebbly suppress ghoul master
+#   activity in the Graveyard near Wehnimer's Landing.  You need to kill 20 of them to complete
+#   your task."
+# Everyone gets a count of their own (Noebbly 15, Hylotic 20, Brayis 26). The wait for a new task
+# of one's own doesn't matter: Brayis was added 4 minutes after "eligible again in about 60
+# minutes". But a helper can only join ONE GROUP TASK AN HOUR, counted from joining (12/16 17:58,
+# 25 minutes after Brayis was added to Fizzlestiks's last one):
+#   >ask task to add brayis
+#   Rheteger says, "Brayis was already part of a group task not too long ago, and will have to
+#   wait 35 more minutes before he can join another group task."
+# Scott: "this is ok though, I'd rather just keep trying to add him". So he's asked for again at
+# the start of every hunt, and keeps his slot open meanwhile (12/16; before that, two refusals in
+# a row meant 24 hours without asking, and one was enough for him to pick his own again).
+#
+# A helper's task is its own from then on: Scott finished a leftover one alone on another account.
+#
+# Helpers are paid too: 109 bounty points, 1000 exp and 1090 silver each on 12/15, next to 169
+# points and 1690 silver for the leader. Each turns in at the guild during their own rest.
+#
+# Other refusals haven't been seen, so apart from that one the reply isn't trusted: a follower
+# was added if its own BOUNTY says it helps the leader (lib/gemstone/bounty/parser.rb).
+#   - only a follower with NO task is ever added, so a gem order (or any other task) is safe
+#   - a follower keeps its slot open (plan) once an ADD has worked for it -- or, if it was never
+#     asked for, when the last ADD of any other character did. Added by hand counts (notice).
+#   - it's added to the same task only once
+#
+# Each character's Lich is its own program, so they talk through a file each character writes
+# for itself, data/GSIV/<char>/share_bounty.yaml. Bigshot starts everyone's prep in the same
+# second (12/15 17:42:04, all three), which is why both sides wait for each other here.
+
+require 'yaml'
+
+module ShareBounty
+
+def self.shareable_types; %i[cull dangerous heirloom rescue bandit]; end
+def self.levels_below;    10; end
+def self.levels_above;    5; end
+def self.max_helpers;     4; end
+def self.task_max_hours;  6; end     # a leader's task on file older than this isn't planned on
+def self.slack;           60; end    # secs: "this hunt's" prep, give or take a slow start
+def self.follower_wait;   20; end    # leader: for the followers' preps to check in
+def self.leader_wait;     20; end    # follower: for the leader's prep to check in
+def self.added_wait;      15; end    # leader: for a follower to say whether it was added
+def self.join_wait;       10; end    # leader: for followers to join a group that had broken up
+def self.leader_hours;    12; end    # a follower's remembered leader is good for this long
+def self.choose_wait;     900; end   # follower: for the leader to finish choosing a bounty at rest
+def self.done_wait;       180; end   # follower: for the leader to finish the whole walk
+def self.home_wait;       30; end    # follower: to be back in the room it started in
+
+def self.data_root
+  File.join(DATA_DIR, XMLData.game)
+end
+
+def self.path_for(name)
+  File.join(data_root, name, "share_bounty.yaml")
+end
+
+def self.record(name)
+  data = YAML.load_file(path_for(name))
+  data.is_a?(Hash) ? data : {}
+rescue StandardError
+  {}
+end
+
+# Merges into this character's own file. Write and rename, so nobody reads half a file.
+def self.save(side, values)
+  data = record(Char.name)
+  data['character'] = Char.name
+  data[side] = (data[side].is_a?(Hash) ? data[side] : {}).merge(values)
+  temp = "#{path_for(Char.name)}.tmp"
+  File.write(temp, data.to_yaml)
+  File.rename(temp, path_for(Char.name))
+end
+
+def self.say(text)
+  _respond "<pushBold/>[share_bounty] #{text}<popBold/>"
+end
+
+def self.wait_for(seconds)
+  give_up = Time.now + seconds
+  until (found = yield)
+    return found if Time.now >= give_up
+    sleep 0.25
+  end
+  found
+end
+
+def self.hours_since(at)
+  (Time.now.to_i - at.to_i) / 3600.0
+end
+
+# ---- the tasks ---------------------------------------------------------------
+
+# Whose task this one helps with, nil when it's nobody's.
+def self.helping(task)
+  task&.requirements.to_h[:assist]
+end
+
+# This character's own task as the followers need to know it; nil when there's none to share.
+def self.own_task
+  task = Bounty.task
+  return nil unless task && shareable_types.include?(task.type) && helping(task).nil?
+
+  { 'type' => task.type.to_s, 'creature' => task.creature.to_s, 'area' => task.location.to_s,
+    'number' => task.requirements.to_h[:number].to_i }
+end
+
+def self.same_task?(one, other)
+  one && other && %w[type creature area].all? { |k| one[k] == other[k] }
+end
+
+# The leader's task with an 'id', so his next bounty isn't mistaken for this one: two in a row
+# can be the same creature in the same place (12/15: 15 ghoul masters done, and the next ones are
+# usually ghoul masters too). It keeps the id while the count only goes down. Noebbly-prerest
+# posts once before bounty_chooser as well: his finished task counts as none there, so whatever
+# he takes next gets a new id even when its count is lower.
+def self.task_with_id
+  task = own_task
+  return nil unless task
+
+  old = record(Char.name)['leader'].to_h['task'].to_h
+  same = old['id'] && same_task?(old, task) && task['number'] <= old['number'].to_i
+  task.merge('id' => same ? old['id'] : Time.now.to_f)
+end
+
+def self.describe(task)
+  "#{task['number'].to_i.positive? ? "#{task['number']} x " : ''}#{task['creature']} [#{task['type']}] in #{task['area']}"
+end
+
+# ---- the group ---------------------------------------------------------------
+
+# One of Scott's own characters: it has a data folder here.
+def self.ours?(name)
+  !name.to_s.empty? && File.directory?(File.join(data_root, name))
+end
+
+# Same test as bounty_chooser's bigshot_tail?.
+def self.tail?
+  bigshot = Script.running.find { |s| s.name.to_s.downcase == 'bigshot' }
+  return false unless bigshot
+
+  Array(bigshot.vars)[1].to_s =~ /tail|follow|link/i ? true : false
+rescue StandardError
+  false
+end
+
+# The leader this character follows, when it's one of ours that shares bounties.
+#
+# The group is often broken up by the time of the preps: the Lower Trollfang forest splits it on
+# the way to the Graveyard (everyone wanders in alone), and so does a Dreavening visit. bigshot
+# may only rejoin AFTER the preps (12/15 19:41:30 prep, 19:41:43 join), so nobody was added to
+# Noebbly's 17 tomb wights. Alone in a tail, it's the leader this character had last.
+def self.leader_name(anywhere: false)
+  return nil unless tail?
+  return remembered_leader(anywhere: anywhere) if grouped.empty?
+
+  leader = Lich::Gemstone::Group.leader
+  name = leader.respond_to?(:noun) ? leader.noun.to_s : ''
+  return nil unless ours?(name) && record(name)['leader'].is_a?(Hash)
+
+  save('helper', 'leader' => name, 'leader_at' => Time.now.to_i)
+  name
+end
+
+# anywhere: at rest he may be out shopping while this one plans, so he needn't be in the room.
+def self.remembered_leader(anywhere: false)
+  helper = record(Char.name)['helper'].to_h
+  name = helper['leader'].to_s
+  return nil unless ours?(name) && hours_since(helper['leader_at']) < leader_hours && (anywhere || here?(name))
+
+  record(name)['leader'].is_a?(Hash) ? name : nil
+end
+
+# Follower: back into the leader's group when it had broken up. bigshot does the same after the
+# preps, and leaves it alone when it's already done.
+def self.rejoin(leader)
+  return unless here?(leader) && !grouped.include?(leader)
+
+  dothistimeout("join #{leader}", 3, /You are already a member|You join|What were you referring to/)
+end
+
+# Asks the game every time. Lich's own list misses the forest: it still had everyone in the group
+# for whole hunts on 12/15 while they walked separately.
+def self.grouped
+  Lich::Gemstone::Group.check.map { |pc| pc.noun.to_s }
+end
+
+# Leader: the ones in this room that follow him but aren't in his group right now.
+def self.strays
+  Dir[File.join(data_root, "*", "share_bounty.yaml")].map { |path| File.basename(File.dirname(path)) }.select { |name|
+    helper = record(name)['helper'].to_h
+    helper['leader'] == Char.name && hours_since(helper['leader_at']) < leader_hours && here?(name)
+  }
+end
+
+def self.here?(name)
+  Array(GameObj.pcs).any? { |pc| pc.noun.to_s.downcase == name.to_s.downcase }
+end
+
+# ---- who can be added --------------------------------------------------------
+
+def self.level_ok?(leader_level, helper_level)
+  helper_level.to_i.between?(leader_level.to_i - levels_below, leader_level.to_i + levels_above)
+end
+
+# nil when this follower (its file's 'helper' part) can be added to the leader's task, else why
+# not. The leader asks this at the guild, and the follower asks it when planning.
+def self.why_not(helper, leader, task, leader_level)
+  return "level #{helper['level']} is outside the range for a level #{leader_level} leader" unless level_ok?(leader_level, helper['level'])
+
+  added = helper['added']
+  return "already helped with this one" if added.is_a?(Hash) && added['leader'] == leader && same_id?(added['task'], task)
+
+  nil
+end
+
+def self.same_id?(one, other)
+  one && other && one['id'] && one['id'] == other['id']
+end
+
+# ---- the leader's side -------------------------------------------------------
+
+def self.post(chosen: false)
+  task = task_with_id
+  values = { 'task' => task, 'posted' => Time.now.to_i, 'level' => Stats.level }
+  values['chosen'] = Time.now.to_f if chosen
+  save('leader', values)
+  echo "share_bounty: #{task ? "the followers can help with #{describe(task)}" : 'no task to share'}."
+rescue StandardError => e
+  echo "share_bounty: couldn't write down the task (#{e.class}: #{e.message})"
+end
+
+def self.lead
+  started = Time.now.to_f
+  # The followers wait for 'done', so it has to be written whatever happens in between.
+  begin
+    task = task_with_id
+    save('leader', 'task' => task, 'posted' => started, 'level' => Stats.level, 'started' => started, 'asked' => [], 'cooling' => [])
+    share(task, started) if task
+  rescue StandardError => e
+    echo "share_bounty: couldn't share the bounty (#{e.class}: #{e.message})"
+  ensure
+    save('leader', 'done' => Time.now.to_f)
+  end
+rescue StandardError => e
+  echo "share_bounty: couldn't write its file (#{e.class}: #{e.message})"
+end
+
+def self.share(task, started)
+  members = grouped
+  return unless members.empty? || Lich::Gemstone::Group.leader?
+
+  # Only followers whose scripts use this (they have a file) are waited for.
+  names = (members + strays).uniq.select { |name| ours?(name) && record(name)['helper'].is_a?(Hash) }
+  return if names.empty?
+
+  # 'heard' is the check-in already used for an earlier hunt, so it never counts twice.
+  heard = record(Char.name)['leader']['heard'].to_h
+  ready_at = ->(name) { record(name)['helper'].to_h['ready_at'].to_f }
+  ready = ->(name) { ready_at.call(name) >= started - slack && ready_at.call(name) != heard[name] }
+  wait_for(follower_wait) { names.all?(&ready) }
+
+  present = names.select(&ready)
+  save('leader', 'heard' => heard.merge(present.map { |name| [name, ready_at.call(name)] }.to_h))
+  chosen = present.select { |name|
+    helper = record(name)['helper']
+    next false unless helper['free'] && helper['tail']
+
+    reason = why_not(helper, Char.name, task, Stats.level)
+    say "Not asking for #{name}: #{reason}." if reason
+    reason.nil?
+  }.first(max_helpers)
+  return if chosen.empty?
+
+  # The taskmaster only adds people in the leader's group, and only they walk along.
+  wait_for(join_wait) {
+    members = grouped
+    (chosen - members).empty? || (sleep(1) && false)
+  }
+  (chosen - members).each { |name| say "#{name} isn't in the group -- not asking." }
+  chosen &= members
+  return if chosen.empty? || !Lich::Gemstone::Group.leader?
+
+  say "Asking the taskmaster to add #{chosen.join(' and ')} to #{describe(task)}."
+  home = Room.current.id
+  Script.run("go2", "advguild --disable-confirm")
+  waitrt?
+  begin
+    chosen.each { |name| add(name) }
+  ensure
+    Script.run("go2", "#{home} --disable-confirm") if home && Room.current.id != home
+  end
+end
+
+def self.add(name)
+  unless wait_for(10) { here?(name) }
+    say "#{name} isn't at the guild -- skipped."
+    return
+  end
+  asked_at = Time.now.to_i
+  reply = dothistimeout("ask taskmaster about add #{name}", 5, /says, ".*(?:is now part of your task|group task)/)
+  mine = record(Char.name)['leader']
+  wait = reply.to_s[/will have to wait (.+?) before \w+ can join another group task/, 1]
+  # One write, so a follower who sees itself asked for sees this too.
+  save('leader', 'asked' => mine['asked'].to_a + [name], 'cooling' => mine['cooling'].to_a + (wait ? [name] : []))
+  if wait
+    say "#{name} has to wait #{wait} before joining another group task. Trying again next hunt."
+    return
+  end
+  # The follower checks its own BOUNTY and writes down the answer (follow, below).
+  helper = nil
+  answered = wait_for(added_wait) {
+    helper = record(name)['helper'].to_h
+    helper['last_at'].to_i >= asked_at - 1
+  }
+  if !answered
+    say "No answer from #{name} about the shared bounty."
+  elsif helper['last_ok']
+    say "#{name} is now helping with your bounty."
+  else
+    say "The taskmaster didn't add #{name}."
+  end
+end
+
+# ---- a follower's side -------------------------------------------------------
+
+def self.follow
+  mine = Time.now.to_f
+  # :none is "not currently assigned a task"; a text Lich can't read (nil) isn't "free".
+  save('helper', 'ready_at' => mine, 'level' => Stats.level, 'tail' => tail?, 'free' => Bounty.task.type == :none)
+  leader = leader_name
+  return unless leader
+
+  notice(leader)
+  home = Room.current.id
+  side = -> { record(leader)['leader'].to_h }
+  # 'heard' is the leader's check-in already used for an earlier hunt.
+  heard = record(Char.name)['helper']['heard']
+  return unless wait_for(leader_wait) { side.call['started'].to_f >= mine - slack && side.call['started'] != heard }
+
+  started = side.call['started']
+  save('helper', 'heard' => started)
+  rejoin(leader)
+  done = -> { side.call['done'].to_f >= started }
+  asked = -> { Array(side.call['asked']).include?(Char.name) }
+  wait_for(done_wait) { asked.call || done.call }
+  if asked.call
+    if Array(side.call['cooling']).include?(Char.name)
+      save('helper', 'last_at' => Time.now.to_i, 'last_ok' => false)
+      say "Too soon for another group task -- #{leader} tries again next hunt."
+    else
+      note_answer(leader, side.call['task'])
+    end
+  end
+  # The rest of the prep (rubbing, readying the weapon) waits until everyone is back.
+  wait_for(done_wait) { done.call }
+  wait_for(home_wait) { Room.current.id == home }
+rescue StandardError => e
+  echo "share_bounty: #{e.class}: #{e.message} -- going on with the prep."
+end
+
+def self.note_added(leader, task)
+  now = Time.now.to_i
+  save('helper', 'last_at' => now, 'last_ok' => true, 'free' => false, 'helping' => true,
+                 'added' => { 'leader' => leader, 'task' => task, 'at' => now })
+end
+
+# Helping the leader since the last look, but nothing here knows: added by hand (Scott, 12/15
+# 18:02). Only when it's new -- a leftover from his last task isn't help with his next one.
+def self.notice(leader)
+  mine = Bounty.task
+  before = record(Char.name)['helper'].to_h['helping']
+  now = helping(mine).to_s.downcase == leader.downcase
+  save('helper', 'helping' => now)
+  return if before || !now
+
+  task = record(leader)['leader'].to_h['task']
+  return unless task && mine.creature.to_s == task['creature'] && mine.location.to_s == task['area']
+
+  note_added(leader, task) unless same_id?(record(Char.name)['helper'].to_h['added'].to_h['task'], task)
+end
+
+# The leader has just asked for this character: was it added?
+def self.note_answer(leader, task)
+  added = nil
+  2.times do
+    sleep 1
+    fput "bounty"
+    break if (added = wait_for(4) { helping(Bounty.task).to_s.downcase == leader.downcase })
+  end
+  if added
+    note_added(leader, task)
+    say "Helping #{leader} with #{describe(task)}."
+  else
+    save('helper', 'last_at' => Time.now.to_i, 'last_ok' => false)
+    say "Not added to #{leader}'s bounty."
+  end
+end
+
+# Does sharing work? It has for this character before; if it was never asked for, the latest ADD
+# of anyone's decides. A refusal now and then doesn't change that: it's usually the hour's wait.
+def self.proven?
+  own = record(Char.name)['helper'].to_h
+  return true if own['added']
+  return false if own['last_at']
+
+  others = Dir[File.join(data_root, "*", "share_bounty.yaml")].map { |path|
+    record(File.basename(File.dirname(path)))['helper'].to_h
+  }.select { |helper| helper['last_at'] }
+  latest = others.max_by { |helper| helper['last_at'].to_i }
+  !latest.nil? && latest['last_ok'] == true
+end
+
+# The leader's 'started' is his last hunt's prep, so until he has chosen since then he's still
+# busy with this rest. Normally he's long done: followers rest after him.
+def self.wait_for_choice(leader)
+  choosing = -> { (side = record(leader)['leader'].to_h) && side['chosen'].to_f < side['started'].to_f }
+  return unless choosing.call
+
+  say "Waiting for #{leader} to choose a bounty first."
+  wait_for(choose_wait) { !choosing.call }
+end
+
+def self.plan(wait: false)
+  $share_bounty_hold = false
+  save('helper', 'level' => Stats.level)   # so there's a file, and the leader waits for this character
+  leader = leader_name(anywhere: true)
+  return unless leader
+
+  notice(leader)
+  return unless proven?
+
+  wait_for_choice(leader)
+  side = record(leader)['leader']
+  task = side['task']
+  me = record(Char.name)['helper']
+  if task && hours_since(side['posted']) <= task_max_hours && why_not(me, leader, task, side['level']).nil?
+    $share_bounty_hold = true
+    echo "share_bounty: leaving the bounty slot open to help #{leader} with #{describe(task)}."
+  elsif wait && level_ok?(side['level'], me['level'])
+    $share_bounty_hold = true
+    echo "share_bounty: nothing of #{leader}'s to help with right now; leaving the bounty slot open for his next one."
+  end
+rescue StandardError => e
+  $share_bounty_hold = false
+  echo "share_bounty: couldn't plan (#{e.class}: #{e.message})"
+end
+
+def self.show
+  files = Dir[File.join(data_root, "*", "share_bounty.yaml")].sort
+  echo "share_bounty: nothing on file yet." if files.empty?
+  files.each do |path|
+    name = File.basename(File.dirname(path))
+    leader, helper = record(name).values_at('leader', 'helper').map(&:to_h)
+    echo "share_bounty: #{name}'s task to share: #{describe(leader['task'])}" if leader['task']
+    next unless helper['last_at']
+
+    ago = hours_since(helper['last_at'])
+    echo "share_bounty: #{name} was #{helper['last_ok'] ? '' : 'NOT '}added #{format('%.1f', ago)} hours ago"
+  end
+end
+
+end # module
+
+case Script.current.vars[1].to_s.downcase
+when "lead" then ShareBounty.lead
+when "follow" then ShareBounty.follow
+when "post" then ShareBounty.post
+when "chosen" then ShareBounty.post(chosen: true)
+when "plan" then ShareBounty.plan(wait: Script.current.vars[2].to_s.downcase == "wait")
+else ShareBounty.show
+end

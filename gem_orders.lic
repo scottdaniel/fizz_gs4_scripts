@@ -1,0 +1,343 @@
+#gem_orders.lic
+# Keeps gems the group's followers have bounties for out of the looter's eloot sale.
+# Scott, 12/15: "let's keep Brayis gem bounty. If Noebbly finds gems that correspond to the
+# follower's bounties, he should keep them". Not character-specific.
+#
+#   ;gem_orders post    a follower writes down its own gem order, if it has one (Brayis-prep,
+#                       Hylotic-prep: so it's current at the start of every hunt)
+#   ;gem_orders hold    the looter reads the followers' orders and makes eloot skip those gems
+#                       (Noebbly-prerest, right before the sale)
+#   ;gem_orders give    the looter offers the held gems to the followers they're for
+#                       (Noebbly-prerest, its last step); gem_catch.lic accepts them
+#   ;gem_orders held    say which of those gems this character is carrying
+#   ;gem_orders         show every order on file and whether it counts; changes nothing
+#
+# How it works: each character's Lich is its own program, so the orders travel in a file,
+# data/GSIV/<char>/gem_order.yaml. It's rewritten by every post and removed when there's no
+# open gem order. The looter only honors an order when
+#   - it belongs to someone else,
+#   - that character's bigshot was running as a tail (;bigshot tail) when it was posted, and
+#   - it was posted in the last MAX_AGE_HOURS hours (so a follower who logged off with an
+#     order doesn't keep gems out of the sale forever).
+#
+# hold adds the gem names to eloot's in-memory list of names it won't sell
+# (ELoot.data.sell_exclude_regex; eloot.lic keeps it between runs). eloot.yaml and your own
+# sell_exclude list aren't changed, and every hold starts over from that list -- so once an
+# order is finished or dropped, the gems that were held for it sell at the next rest.
+# Every gem of that name is held while the order is open, even more than it needs. The
+# looter's own gem order still comes first: eloot sells for that bounty whatever is excluded.
+#
+# Handing them over (Scott, 12/15: "Yes, hand them over"): with "quiet followers" on and nobody
+# wounded, bigshot starts the followers' resting commands the second the leader's are done
+# (12/15 16:44:11, Noebbly-prerest exited and Hylotic-prerest started). So a gem given as the
+# last step of Noebbly's rest goes to the dealer in that follower's own eloot sale right after,
+# which fills the bounty. When somebody is wounded everyone rests at once, and a gem given
+# after the follower's sale is sold at the next rest instead.
+#   Each follower gets no more gems than its order needs. An offer lasts 30 seconds; after two
+#   that nobody takes, the gem goes back in its container and stays held for the next rest.
+# Game text (Salvi to Healotic, 12/08 11:54:41, and to Hylotic, 22:23:27):
+#   >give healotic
+#   You offer your small statue to Healotic, who has 30 seconds to accept the offer.  Click CANCEL to ...
+#   Salvi offers you a small statue.  Click ACCEPT to accept the offer or DECLINE to decline it. ...
+#   You accept Salvi's offer and are now holding a small statue.
+
+require 'yaml'
+
+module GemOrders
+
+def self.max_age_hours
+  12
+end
+
+def self.data_root
+  File.join(DATA_DIR, XMLData.game)
+end
+
+def self.own_file
+  File.join(data_root, Char.name, "gem_order.yaml")
+end
+
+# Same test as bounty_chooser's bigshot_tail?.
+def self.tail?
+  bigshot = Script.running.find { |s| s.name.to_s.downcase == 'bigshot' }
+  return false unless bigshot
+
+  Array(bigshot.vars)[1].to_s =~ /tail|follow|link/i ? true : false
+rescue StandardError
+  false
+end
+
+# This character's open gem order, nil without one. :gem is an order being filled;
+# :gem_assignment (not yet picked up from the dealer) doesn't name a gem.
+def self.own_order
+  task = Bounty.task
+  return nil unless task && task.type == :gem && !task.gem.to_s.strip.empty?
+
+  { 'character' => Char.name, 'gem' => task.gem.to_s.strip.downcase, 'number' => task.number.to_i,
+    'town' => task.town.to_s, 'tail' => tail?, 'posted' => Time.now.to_i }
+end
+
+def self.post
+  order = own_order
+  if order.nil?
+    File.delete(own_file) if File.exist?(own_file)
+    return
+  end
+  # Write and rename, so the looter never reads half a file.
+  temp = "#{own_file}.tmp"
+  File.write(temp, order.to_yaml)
+  File.rename(temp, own_file)
+  echo "gem_orders: posted #{order['number']} x #{order['gem']}#{order['tail'] ? '' : ' (not a tail right now, so nobody holds them)'}."
+rescue StandardError => e
+  echo "gem_orders: couldn't post the gem order (#{e.class}: #{e.message})"
+end
+
+# Every order on file from the other characters.
+def self.others
+  Dir[File.join(data_root, "*", "gem_order.yaml")].sort.map { |path|
+    order = (YAML.load_file(path) rescue nil)
+    next unless order.is_a?(Hash) && !order['gem'].to_s.strip.empty?
+    next if order['character'].to_s.downcase == Char.name.to_s.downcase
+
+    order
+  }.compact
+end
+
+# nil when the looter should hold gems for this order, else why not.
+def self.why_not(order)
+  age = (Time.now.to_i - order['posted'].to_i) / 3600.0
+  return "wasn't a tail when it was posted" unless order['tail'] == true
+  return "posted #{age.round} hours ago" if age > max_age_hours
+  return "needs 0" unless order['number'].to_i.positive?
+
+  nil
+end
+
+def self.active
+  others.reject { |order| why_not(order) }
+end
+
+# eloot's own matching for a bounty gem is "the item's name contains the bounty's gem name".
+def self.gem_regex(orders)
+  /\b(?:#{orders.map { |o| Regexp.escape(o['gem']) }.uniq.join('|')})\b/i
+end
+
+def self.describe(order)
+  "#{order['gem']} (#{order['character']} needs #{order['number']})"
+end
+
+def self.eloot_ready?
+  defined?(ELoot) && ELoot.respond_to?(:data) && ELoot.data.respond_to?(:sell_exclude_regex=)
+end
+
+def self.hold
+  orders = active
+  # Not loaded yet (first sale since login): nothing to undo, so only load it when needed.
+  Script.run("eloot", "load") if !eloot_ready? && !orders.empty?
+  unless eloot_ready?
+    echo "gem_orders: eloot's settings aren't loaded -- NOT holding #{orders.map { |o| describe(o) }.join(', ')}." unless orders.empty?
+    return
+  end
+
+  ELoot.data.build_compiled_filters   # back to this character's own sell_exclude list
+  return if orders.empty?
+
+  ELoot.data.sell_exclude_regex = Regexp.union(ELoot.data.sell_exclude_regex, gem_regex(orders))
+  echo "gem_orders: not selling #{orders.map { |o| describe(o) }.join(', ')}."
+rescue StandardError => e
+  echo "gem_orders: couldn't hold gems for the followers (#{e.class}: #{e.message})"
+end
+
+def self.say(text)
+  _respond "<pushBold/>[gem_orders] #{text}<popBold/>"
+end
+
+# [[gem, the id of the container it's in], ...] this character carries for an order. eloot's
+# sale has just looked in every container.
+def self.carried(order)
+  (GameObj.containers || {}).flat_map { |box, items|
+    Array(items).select { |i| i.type.to_s =~ /gem/ && i.name =~ gem_regex([order]) }.map { |i| [i, box] }
+  }.uniq { |item, _| item.id }
+end
+
+def self.held
+  active.each do |order|
+    count = carried(order).length
+    say "Holding #{count} x #{order['gem']} for #{order['character']}, who needs #{order['number']}." if count.positive?
+  end
+rescue StandardError => e
+  echo "gem_orders: couldn't count the held gems (#{e.class}: #{e.message})"
+end
+
+# ---- handing them over: the looter's side ------------------------------------
+
+def self.offer_tries
+  2
+end
+
+# How long to wait for a follower to get back to the room (everyone rests at once when
+# somebody is wounded).
+def self.arrival_wait
+  60
+end
+
+def self.holding?(item)
+  [GameObj.right_hand, GameObj.left_hand].compact.any? { |hand| hand.id.to_s == item.id.to_s }
+end
+
+def self.here?(name)
+  Array(GameObj.pcs).any? { |pc| pc.noun.to_s.downcase == name.to_s.downcase }
+end
+
+def self.wait_for(seconds)
+  (seconds * 5).to_i.times do
+    return true if yield
+    sleep 0.2
+  end
+  yield
+end
+
+# GET the gem into the right hand. @return [Boolean]
+def self.take(item, box)
+  2.times do |try|
+    fput "open ##{box}" if try == 1
+    dothistimeout("get ##{item.id}", 4, /You (?:remove|get|pick up|grab)|What were you referring|need a free hand|closed/i)
+    return true if wait_for(2) { GameObj.right_hand && GameObj.right_hand.id.to_s == item.id.to_s }
+    break if holding?(item)
+  end
+  false
+end
+
+# Offers one gem to one follower. Whether it was taken is judged by the hand, not the text.
+# @return [Boolean]
+def self.offer(item, name)
+  offer_tries.times do
+    reply = dothistimeout("give #{name}", 4, /You offer your .+ to #{name}|What were you referring|Give what|isn't here|can't give/i)
+    unless reply.to_s =~ /You offer your/i
+      echo "gem_orders: couldn't offer the #{item.name} to #{name} (#{reply.inspect})."
+      return false
+    end
+    return true if wait_for(33) { !holding?(item) }
+  end
+  false
+end
+
+def self.give
+  given = []
+  active.each do |order|
+    name = order['character']
+    gems = carried(order).reject { |item, _| given.include?(item.id) }
+    next if gems.empty?
+
+    unless wait_for(arrival_wait) { here?(name) }
+      say "Holding #{gems.length} x #{order['gem']} for #{name}, who isn't here."
+      next
+    end
+    gems.first(order['number']).each do |item, box|
+      if checkright
+        echo "gem_orders: right hand isn't empty -- keeping the gems until the next rest."
+        return
+      end
+      unless take(item, box)
+        fput "put ##{item.id} in ##{box}" if holding?(item)
+        echo "gem_orders: couldn't get the #{item.name} out -- keeping it until the next rest."
+        break
+      end
+      if offer(item, name)
+        given << item.id
+        say "Gave #{name} a gem: #{item.name}."
+        sleep 3   # the follower's rest routine starts when this one ends: let it stow the gem first
+      else
+        fput "put ##{item.id} in ##{box}"
+        say "#{name} didn't take the #{item.name} -- keeping it until the next rest."
+        break
+      end
+    end
+  end
+rescue StandardError => e
+  echo "gem_orders: couldn't hand the gems over (#{e.class}: #{e.message})"
+end
+
+# ---- handing them over: the follower's side (gem_catch.lic) ------------------
+
+OFFER = /\A([A-Z][a-z]+) offers you (.+?)\.\s+(?:Click|Enter|Type) ACCEPT to accept/ unless defined?(OFFER)
+
+# One of Scott's own characters: it has a data folder here.
+def self.ours?(name)
+  File.directory?(File.join(data_root, name))
+end
+
+# Only while standing in bigshot's resting room.
+def self.resting?
+  room = (UserVars.op.is_a?(Hash) ? UserVars.op['resting_room_id'] : nil).to_s[/\d+/].to_i
+  room.positive? && Room.current.id == room
+rescue StandardError
+  false
+end
+
+def self.busy?
+  ["#{Char.name}-prep", "#{Char.name}-prerest", "eloot", "go2"].any? { |s| Script.running?(s) }
+end
+
+# An offer line: accept it when it's a gem this character's order needs, from one of ours, at
+# rest. state counts what was taken for the order as it stands now.
+# @return [Boolean] taken?
+def self.catch_offer(line, state)
+  m = line.to_s.match(OFFER)
+  return false unless m
+
+  giver, offered = m[1], m[2]
+  order = own_order
+  return false unless order && offered =~ gem_regex([order]) && ours?(giver)
+
+  signature = [order['gem'], order['number']]
+  state.replace(order: signature, got: 0) unless state[:order] == signature
+  return false if state[:got] >= order['number']
+  # The offer stands for 30 seconds, so there's time to finish something short first.
+  return false unless wait_for(20) { resting? && !busy? }
+
+  # Hands are full from the hunt (hammer and shield, or the two-handed maul). The rest
+  # routine puts them away anyway, and the prep readies them again.
+  if checkright || checkleft
+    fput "store all"
+    wait_for(2) { !(checkright || checkleft) }
+  end
+  if checkright && checkleft
+    echo "gem_orders: both hands are full -- can't take the #{offered} from #{giver}."
+    return false
+  end
+  fput "accept"
+  gem = nil
+  wait_for(4) { gem = [GameObj.right_hand, GameObj.left_hand].compact.find { |h| h.name =~ gem_regex([order]) } }
+  if gem.nil?
+    echo "gem_orders: didn't get the #{offered} from #{giver}."
+    return false
+  end
+  fput "stow ##{gem.id}"
+  fput "put ##{gem.id} in my #{Vars.lootsack.to_s.strip.empty? ? 'cloak' : Vars.lootsack}" unless wait_for(2) { !holding?(gem) }
+  state[:got] += 1
+  say "Got #{offered} from #{giver} for the gem bounty."
+  true
+rescue StandardError => e
+  echo "gem_orders: couldn't take the offer (#{e.class}: #{e.message})"
+  false
+end
+
+def self.show
+  orders = others
+  echo "gem_orders: no other character has a gem order on file." if orders.empty?
+  orders.each do |order|
+    reason = why_not(order)
+    echo "gem_orders: #{describe(order)} -- #{reason ? "not held: #{reason}" : 'held'}"
+  end
+end
+
+end # module
+
+case Script.current.vars[1].to_s.downcase
+when "post" then GemOrders.post
+when "hold" then GemOrders.hold
+when "give" then GemOrders.give
+when "held" then GemOrders.held
+else GemOrders.show
+end

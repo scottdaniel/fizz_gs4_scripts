@@ -28,8 +28,31 @@ Script.run("unburden")  # a box eloot left in hand -> sell again
 # the Graveyard, an heirloom or rescue child whose attacker is one of them there, or a
 # Wehnimer's Landing gem order. Lists: data/GSIV/Brayis/bounty_chooser.yaml. Before this,
 # nothing here ran bounties and a finished gem order sat for two days.
-Script.run("bounty_chooser")
+# Once the taskmaster has added followers to the leader's task before, and he has one now, this
+# only turns in and cleans up (--no-new): a follower needs an empty slot to be added at the
+# start of the next hunt (share_bounty.lic, 12/15).
+# The list follows the loaded bigshot profile, as in Noebbly's and Hylotic's. zombies_landing
+# (12/16, Scott: he'll be hunting zombies with Fizzlestiks): the same search Fizzlestiks-prerest
+# runs. Those bounties read "suppress zombie activity in the Upper Trollfang near Wehnimer's
+# Landing"; the area keeps out other things called zombie. Any other profile: the yaml's lists.
+# The yaml's gem_towns and skip_*_as_tail settings apply either way.
+# On zombies he never takes his own while he follows someone who shares (12/16, Scott: "brayis
+# shouldn't have gotten his own bounty in the first place, he should have waited for fizzlestiks
+# to get the zombie bounty and then get added") -- that's "plan wait". Hunting alone, he does.
+def self.run_bounty_chooser
+  op = (UserVars.op rescue nil)
+  zombies = op.is_a?(Hash) && op['profile_current'].to_s.strip.downcase == 'zombies_landing'
+  Script.run("share_bounty", zombies ? "plan wait" : "plan")   # sets $share_bounty_hold
+  no_new = $share_bounty_hold ? " --no-new" : ""
+  if zombies
+    Script.run("bounty_chooser", "kill zombie --kill-areas=Upper Trollfang#{no_new}")
+  else
+    Script.run("bounty_chooser", no_new.strip)
+  end
+end
+run_bounty_chooser
 Script.run("buyitems")
 #Script.run("timequit")
+fput "store weapon"
 
 end #End of module

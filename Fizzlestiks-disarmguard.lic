@@ -118,7 +118,7 @@ def self.handle_disarm(room)
   case result
   when :recovered
     say("Recovered it. Re-readying and resuming the hunt.")
-    Script.run("Fizzlestiks-prep")
+    Script.run("Fizzlestiks-prep", "recovered")  # "recovered": no bounty sharing out here (12/16)
     resume_bigshot
   when :hurt
     say("Health under #{RETREAT_PERCENT}% -- stopped searching. Retreating to rest; weapon is in room #{room_id} (UserVars.last_disarm_room).")

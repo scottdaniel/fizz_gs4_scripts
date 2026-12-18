@@ -17,6 +17,15 @@ if Script.running?("playsongs")
   wait_while { Script.running?("playsongs") }
 end
 
+# Leading the group with a zombie (or other kill / heirloom / rescue) task: walk them to the
+# guild and have the taskmaster ADD every follower without a task of its own (12/16, Scott:
+# "Yes, share them" -- Brayis hunts zombies with him). After the drum is put away and before
+# anything is rubbed, so nothing runs down on the way. Does nothing when he hunts alone or has
+# no task to share. See share_bounty.lic.
+# Not when Fizzlestiks-disarmguard re-runs this in the field, right after it got his weapon
+# back ("recovered"): he'd stand there up to 20 seconds waiting for followers to check in.
+Script.run("share_bounty", "lead") unless Script.current.vars[1].to_s == "recovered"
+
 # clear hands -- "store weapon" routes the mace to the readied sheath per the
 # in-game STORE config; "stow all" mops up anything left in the off-hand.
 fput "store weapon"
