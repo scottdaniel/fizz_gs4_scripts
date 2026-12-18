@@ -3,8 +3,8 @@
         name: pickocycle
         game: gemstone
         tags: alchemy, guild, bigshot, hunting, afk, reim, fletching
-    requires: Lich > 5.14.2, bigshot, fizzarts, go2 (reimshot for `reim`, fizzfletch for waits)
-     version: 0.2
+    requires: Lich > 5.14.2, bigshot, fizzarts, go2 (reimshot, fizzfletch for waits)
+     version: 0.3
         note: Written with assistance from Claude (Anthropic).
 
   Picko's ;fizzcycle (Scott, 12/13): alternates guild work with single bigshot hunts, so the guild's
@@ -45,14 +45,14 @@
   bigshot runs in a row never get to hunting. fizzarts exiting for any other reason (an error,
   nothing left to train) puts guild work off 30 minutes; after 3 in a row it only hunts.
 
-  REIM (`;pickocycle reim`). The hunting half is a trip into the Village of Reim instead of the loaded
+  REIM (the default since 0.3, 12/15; `;pickocycle noreim` turns it off; `reim` is still accepted). The hunting half is a trip into the Village of Reim instead of the loaded
   bigshot profile: `;reimshot once`, which does the inn rest's last chores, the spell-up, the bounty
   board, the climb in, one `;bigshot single` hunt on the reimshot profile and the walk back to the
   Thirsty Penguin. The guild half is the same ;fizzarts alternate, at the guild ;fizzarts setup names.
   The inn is home while Reim is what's being hunted, with the reimshot profile's rest-till numbers.
     * The two-hour quest clock runs the whole time, guild visits included: a hunt only goes in while a
       quest has 8 minutes or more left, or a new one can start. A new quest takes the free daily entry;
-      an ORB CHARGE (real money) only with `orb` (`;pickocycle reim orb`), and then only while a Gift
+      an ORB CHARGE (real money) only with `orb` (`;pickocycle orb`), and then only while a Gift
       of Lumnis or Fash'lo'nae's Tutelage is running.
     * When Reim can't be hunted, the hunting half is the loaded bigshot profile; Reim is asked about
       again every 15 minutes (every 10 while it's on).
@@ -63,9 +63,10 @@
   you are (no logout, no Discord). Past times mean tomorrow's.
 
   Usage:  ;pickocycle
-          ;pickocycle reim
-          ;pickocycle reim orb          (an orb charge for a new quest when the free entry is used)
-          ;pickocycle reim until 20:30
+          ;pickocycle                   (Reim hunts; the loaded profile when Reim can't be hunted)
+          ;pickocycle orb               (an orb charge for a new quest when the free entry is used)
+          ;pickocycle until 20:30
+          ;pickocycle noreim            (only the loaded bigshot profile, never Reim)
           ;pickocycle nofletch          (no ;fizzfletch during waits)
   Stop:   pickocycle finish   (typed while it runs: stop once what's going on has ended)
           ;kill pickocycle    (at once; a fizzarts or bigshot already running carries on by itself)
@@ -156,7 +157,7 @@ module PickoCycle
     @kind_until = until_time
   end
 
-  # Without `reim` it's always the loaded profile. With it, reimshot is asked every few minutes.
+  # With `noreim` it's always the loaded profile. Otherwise reimshot is asked every few minutes.
   def self.hunt_kind
     return @kind = :bigshot unless @reim
     return @kind if @kind && Time.now < @kind_until
@@ -638,7 +639,7 @@ module PickoCycle
     @fletch_full = false
     @next_fletch = Time.at(0)
     @args = Script.current.vars[1..].to_a.join(" ").downcase
-    @reim = @args =~ /\breim\b/ ? true : false
+    @reim = @args =~ /\bnoreim\b/ ? false : true # Reim is the default (12/15); `reim` is still accepted
     @orb = @args =~ /\borb\b/ ? true : false
     @fletch = @args =~ /\bnofletch\b/ ? false : true
     @stop_at = parse_stop_time(@args)

@@ -1,0 +1,895 @@
+=begin
+      author: Fizzleworth
+        name: groupcycle
+        game: gemstone
+        tags: bigshot, group, hunting, afk, fletching
+    requires: Lich > 5.14.2, bigshot, go2 (fizzfletch for the leader's waits)
+     version: 0.1
+        note: Written with assistance from Claude (Anthropic).
+
+  ;fizzcycle for a bigshot GROUP (Scott, 12/18: "can we setup a fizzcycle for Fizzlestiks, my bard?
+  let's call it groupcycle since Brayis will be hunting with him in zombie land ... there are no guild
+  skills for Fizzlestiks, it'll just be fletching while he rests"). Run it on BOTH characters: the
+  leader's copy decides everything, the follower's copy does what the leader's asks.
+
+    ;groupcycle      on Fizzlestiks = ;groupcycle lead Brayis
+    ;groupcycle      on Brayis      = ;groupcycle follow Fizzlestiks
+
+  THE LEADER (Fizzlestiks):
+    1. Waits in the resting room until he AND every follower are rested by their own loaded bigshot
+       profiles (mind, mana, spirit, stamina, wounds and encumbrance, as bigshot's own rest checks
+       them). The waits are spent on ;fizzfletch (`nofletch` turns it off).
+    2. Then: GROUP OPEN, the followers JOIN, and ;bigshot head <n> single: one group hunt and the rest
+       chores after it, for everyone. bigshot decides when the group comes home, as always: anyone
+       fried, wounded, encumbered and so on rests the whole group.
+    3. When the hunt is over he DISBANDS the group, so his own walks (fizzfletch's trips for wood, a
+       go4invoker or go4dreavening trip) don't drag a follower along. Back to 1.
+    It hunts whichever profile his bigshot has loaded (zombies_landing); each follower's own profile
+    says what that follower does in the hunt (prep, attack, prerest), as with ;bigshot tail by hand.
+
+  THE FOLLOWER (Brayis): waits in the leader's resting room. When the leader calls (his file says
+  "rally" with this name in it) and this character is rested and in the room, it JOINs him and starts
+  ;bigshot tail. The leader's single hunt ends that tail too (bigshot's SINGLE_STOP), after its rest
+  chores. No bigshot runs on it between hunts: an idle tail would be forced home by go4dreavening and
+  never go. It does no fletching.
+
+  HOW THEY TALK: each writes data/GSIV/<name>/groupcycle.yaml every few seconds (what it's doing and,
+  for a follower, whether it's rested and if not what for); the other reads it. Same idea as
+  share_bounty.lic: each character's Lich is its own program.
+
+  WHEN A FOLLOWER ISN'T THERE (unattended scripts carry on rather than stop):
+    * not rested yet, on a Dreavening, busy: the leader waits, up to 45 minutes from when he's ready;
+    * its ;groupcycle isn't running (no file, no news for 90 seconds, or killed): up to 5 minutes;
+    * it stopped on purpose (`groupcycle finish` on it): not waited for at all.
+  Past that the leader hunts without it this time (;bigshot single when nobody is left) and says so,
+  on Discord too through deadexit, once. A follower that comes back joins the next hunt. A call
+  nobody answers (JOIN within 60 seconds, or bigshot still rallying after 2 minutes) twice in a row
+  also means one hunt alone.
+
+  go4invoker and go4dreavening, as in ;fizzcycle: before a visit or a Dreavening the leader's
+  go4invoker/go4dreavening will go to, nothing new starts from 15 minutes before; nothing moves you
+  while either is on its trip. A follower on a trip is "away" and waited for. go4invoker,
+  go4dreavening and deadexit know this script by name (12/18): their "bigshot only" mode after
+  `;afk resume` goes between hunts too, and deadexit's death watch covers the waits. Copies of them
+  started before that need a restart.
+
+  A wait takes you to the resting room once. Walk off during it and nothing moves you or starts
+  until you're back. Music: no songs during the waits (12/18: fletching took their place).
+  Fizzlestiks-prerest doesn't start its drum while this runs, fizzfletch stops any ;playsongs before
+  it fletches, and nothing here starts one again. The prep's hunting tambourine is unchanged.
+
+  It stops, saying why (and sending it to Discord through deadexit), if you die, it can't walk to the
+  resting room, bigshot ends anywhere else (you killed it, or something went wrong), or 3 bigshot
+  runs in a row never get to hunting. When the leader stops this way, or by `finish` or `until`, the
+  followers' copies stop too once their part is over. A leader's copy that is killed (;kill) leaves
+  them waiting for a new one.
+
+  UNTIL (leader: `;groupcycle until 20:30`, or `8:30pm`). From 6 minutes before that time nothing new
+  starts: a running hunt is sent home, and then this stops where you are (no logout, no Discord).
+
+  Usage:  ;groupcycle                      (the character's usual part, above)
+          ;groupcycle lead Brayis [Name]   (lead these followers)
+          ;groupcycle follow Fizzlestiks   (follow this leader)
+          ;groupcycle until 20:30          (leader)
+          ;groupcycle nofletch             (leader: no ;fizzfletch during waits)
+  Stop:   groupcycle finish   (typed while it runs: stop once what's going on has ended)
+          ;kill groupcycle    (at once; a bigshot already running carries on by itself)
+=end
+
+require 'yaml'
+
+module GroupCycle
+  # Tunables are METHODS so an edit applies on the next start (constants survive in Lich).
+  def self.default_parties;           { "Fizzlestiks" => %w[Brayis] }; end # leader => followers
+  def self.invoker_hold_seconds;      15 * 60; end # start nothing this close to an invoker visit
+  def self.dreavening_hold_seconds;   15 * 60; end # the same for a Dreavening go4dreavening will go to
+  def self.dreavening_fletch_seconds; 16 * 60; end # fizzfletch leaves this close to one itself
+  def self.retry_seconds;             30 * 60; end
+  def self.max_fletch_failures;       3; end
+  def self.max_empty_hunts;           3; end
+  def self.fletch_pause_seconds;      5 * 60; end  # after a fizzfletch that left almost at once
+  def self.fletch_lead_seconds;       3 * 60; end  # none this close to an invoker visit
+  def self.stop_lead_seconds;         6 * 60; end  # `until`: nothing new starts this close to the time
+  def self.stale_seconds;             90; end      # a file not rewritten for this long: its script isn't running
+  def self.write_every;               10; end      # rewrite our file at least this often
+  def self.absent_wait_seconds;       5 * 60; end  # leader: for a follower whose groupcycle isn't running
+  def self.follower_patience_seconds; 45 * 60; end # leader: for a follower who is there but not ready
+  def self.join_wait_seconds;         60; end      # leader: for the followers to JOIN after the call
+  def self.rally_limit_seconds;       2 * 60; end  # leader: bigshot still not under way after this long
+  def self.max_rally_failures;        2; end       # leader: then one hunt alone
+  def self.rally_fresh_seconds;       90; end      # follower: a call older than this is ignored
+  def self.orphan_seconds;            60; end      # follower: a tail this long after the leader's hunt is over
+
+  def self.say(msg)
+    echo "[groupcycle] #{msg}"
+  end
+
+  # The same state is only announced once.
+  def self.say_once(key, msg)
+    return if @said == key
+    @said = key
+    say(msg)
+  end
+
+  def self.leading?
+    @role == :lead
+  end
+
+  # A stop: the reason goes to Discord (deadexit), and the leader's followers stop too.
+  def self.stop(why)
+    $deadexit_notice = "groupcycle stopped: #{why}"
+    say "stopping: #{why}"
+    publish_end(why)
+    exit
+  end
+
+  # A stop that was asked for (`finish`, `until`): no Discord.
+  def self.quit(why)
+    publish_end(why)
+    exit
+  end
+
+  def self.publish_end(why)
+    @ended = true
+    if leading?
+      publish({ "state" => "finished", "why" => why.to_s, "finished_at" => Time.now.to_i }, force: true)
+    else
+      publish({ "state" => "stopped", "why" => why.to_s, "ready" => false }, force: true)
+    end
+  rescue StandardError
+    nil
+  end
+
+  # --- the files ------------------------------------------------------------------
+
+  def self.path_for(name)
+    File.join(DATA_DIR, XMLData.game, name, "groupcycle.yaml")
+  end
+
+  def self.record(name)
+    data = YAML.load_file(path_for(name))
+    data.is_a?(Hash) ? data : {}
+  rescue StandardError
+    {}
+  end
+
+  def self.fresh?(rec)
+    Time.now.to_i - rec["at"].to_i <= stale_seconds
+  end
+
+  # This character's own file: rewritten when something in it changes, and every write_every seconds
+  # anyway so the other side can tell it's still running. Write and rename, so nobody reads half a file.
+  def self.publish(values = {}, force: false)
+    @published ||= {}
+    wanted = @published.merge(values)
+    return if !force && wanted == @published && Time.now - (@written_at || Time.at(0)) < write_every
+    @published = wanted
+    @written_at = Time.now
+    path = path_for(Char.name)
+    temp = "#{path}.tmp"
+    File.write(temp, wanted.merge("at" => Time.now.to_i).to_yaml)
+    File.rename(temp, path)
+  rescue StandardError => e
+    say "!! couldn't write #{path_for(Char.name)} (#{e.class})" unless @write_failed
+    @write_failed = true
+  end
+
+  # --- the loaded bigshot profile -----------------------------------------------------------
+
+  def self.op
+    UserVars.op.is_a?(Hash) ? UserVars.op : {}
+  end
+
+  def self.setting(name)
+    op[name].to_s.strip
+  end
+
+  def self.number(name, fallback)
+    setting(name) =~ /\A\d+\z/ ? setting(name).to_i : fallback
+  end
+
+  # The leader's resting room is everyone's: bigshot walks the group there. A follower takes it from
+  # the leader's file, or its own profile's until there is one.
+  def self.resting_room
+    if !leading? && @leader
+      home = record(@leader)["home"].to_i
+      return home if home > 0
+    end
+    number("resting_room_id", 0)
+  end
+
+  def self.room_id
+    Room.current&.id.to_i
+  end
+
+  # Scripts the profile runs: `script X` in a commands setting, or the names in resting_scripts.
+  def self.profile_scripts(*keys)
+    keys.flat_map do |key|
+      setting(key).split(",").filter_map do |entry|
+        entry = entry.strip
+        next nil if entry.empty?
+        key.end_with?("_scripts") ? entry.split(/\s+/).first : entry[/\Ascript\s+(\S+)/i, 1]
+      end
+    end
+  end
+
+  # Field experience as EXP shows it, which is what bigshot rests by (the mind bar reads high).
+  def self.field_percent
+    max = XMLData.max_field_exp.to_i
+    max > 0 ? XMLData.field_exp.to_i * 100.0 / max : percentmind
+  end
+
+  def self.wounded?
+    code = setting("wounded_eval")
+    return false if code.empty?
+    eval(code) ? true : false
+  rescue StandardError, SyntaxError
+    false
+  end
+
+  # What bigshot's own rest would still be waiting for ([key, words]), or nil: its ready_to_hunt?
+  # checks, in its order, with this character's loaded profile.
+  def self.waiting_for
+    return [:wounded, "wounds to be tended"] if wounded?
+    encumbered = number("encumbered", 101)
+    return [:encumbered, "encumbrance under #{encumbered}% (now #{Char.percent_encumbrance}%)"] if Char.percent_encumbrance >= encumbered
+    rest_scripts = profile_scripts("resting_scripts").select { |s| Script.running?(s) }
+    return [:chores, "#{rest_scripts.join(', ')} to finish"] unless rest_scripts.empty?
+    mind = number("rest_till_exp", 100)
+    return [:mind, "mind to drop to #{mind}% (now #{field_percent.ceil}%)"] if field_percent > mind
+    mana = number("rest_till_mana", 0)
+    return [:mana, "mana to reach #{mana}% (now #{Char.percent_mana}%)"] if Char.percent_mana < mana
+    spirit = number("rest_till_spirit", 0)
+    return [:spirit, "spirit to reach #{spirit} (now #{Char.spirit})"] if Char.spirit < spirit
+    stamina = number("rest_till_percentstamina", 0)
+    return [:stamina, "stamina to reach #{stamina}% (now #{Char.percent_stamina}%)"] if Char.percent_stamina < stamina
+    nil
+  end
+
+  # --- go4invoker / go4dreavening -----------------------------------------------------------
+
+  def self.invoker_due_within?(seconds)
+    return false unless Script.running?("go4invoker") && $go4invoker_next_visit
+    $go4invoker_next_visit - Time.now.to_i <= seconds
+  end
+
+  # go4invoker or go4dreavening is walking you somewhere and back: start nothing and move nothing.
+  def self.trip_away?
+    !!($go4invoker_away || $go4dreavening_away)
+  end
+
+  def self.dreavening_due_within?(seconds)
+    return false unless Script.running?("go4dreavening") && $go4dreavening_covers && $go4dreavening_start
+    $go4dreavening_start - Time.now <= seconds
+  end
+
+  # Why nothing new should start right now, or nil.
+  def self.spellup_due
+    return "go4invoker" if invoker_due_within?(invoker_hold_seconds)
+    return "go4dreavening" if dreavening_due_within?(dreavening_hold_seconds)
+    nil
+  end
+
+  # --- until -----------------------------------------------------------------------------
+
+  # "until 20:30", "until 8:30pm", "until 8pm": a Time, or nil. A time that has passed today is tomorrow's.
+  def self.parse_stop_time(text)
+    m = text.match(/\buntil\s+(\d{1,2})(?::(\d\d))?\s*([ap])?m?\b/i)
+    return nil unless m
+    return nil unless m[2] || m[3]
+    hour = m[1].to_i
+    minute = m[2].to_i
+    hour = hour % 12 + (m[3].downcase == "p" ? 12 : 0) if m[3]
+    return nil if hour > 23 || minute > 59
+    now = Time.now
+    at = Time.local(now.year, now.month, now.day, hour, minute)
+    at += 24 * 60 * 60 if at <= now
+    at
+  end
+
+  def self.stop_clock
+    @stop_at.strftime("%H:%M")
+  end
+
+  def self.winding_down?
+    !!@stop_at && Time.now >= @stop_at - stop_lead_seconds
+  end
+
+  def self.time_up
+    say "it's #{Time.now.strftime('%H:%M')}: stopping, as you asked (until #{stop_clock})."
+    quit("until #{stop_clock}")
+  end
+
+  # --- moving about ---------------------------------------------------------------------
+
+  def self.go_home
+    home = resting_room
+    unless room_id == home
+      Script.run("go2", home.to_s)
+      stop("couldn't walk to the resting room #{home} (in #{room_id}).") unless room_id == home
+    end
+    @homed = true
+  end
+
+  # Waiting at home: run <Name>-rest if there is one, once per stay (as fizzcycle does).
+  def self.rest_ready
+    return if @rest_ready
+    @rest_ready = true
+    name = "#{Char.name}-rest"
+    return unless Script.exists?(name)
+    Script.run(name)
+  end
+
+  # You were brought home for a wait and have left since (nothing of ours moved you: @homed is
+  # cleared before anything that does).
+  def self.wandered_off?
+    @homed && room_id != resting_room
+  end
+
+  def self.here?(name)
+    Array(GameObj.pcs).any? { |pc| pc.noun.to_s.casecmp?(name.to_s) }
+  end
+
+  def self.run_to_end(name, arg)
+    Script.start(name, arg)
+    deadline = Time.now + 10
+    sleep 0.1 until Script.running?(name) || Time.now > deadline
+    while Script.running?(name)
+      yield
+      sleep 1
+    end
+  end
+
+  # --- the game group -------------------------------------------------------------------------
+
+  def self.group_nouns
+    Array(Lich::Gemstone::Group.check).map { |pc| pc.noun.to_s }
+  rescue StandardError
+    []
+  end
+
+  def self.disband
+    dothistimeout("disband group", 3, /You disband your group|You have no group to disband|You are not (?:leading|in a group)|But you/)
+  end
+
+  def self.open_group
+    dothistimeout("group open", 3, /Your group status|group is (?:now )?open|You are (?:already )?(?:open|now)/i)
+  end
+
+  # --- fizzfletch: something for the leader's hands during a wait -------------------------------
+
+  def self.fletch_mind
+    value = UserVars.fizzfletch_mind.to_s.strip
+    value =~ /\A\d+\z/ ? value.to_i : 100
+  end
+
+  def self.fletch_due?
+    return false unless @fletch && @fletch_failures < max_fletch_failures && Time.now >= @next_fletch
+    return false if @fletch_full || winding_down? || invoker_due_within?(fletch_lead_seconds)
+    return false if dreavening_due_within?(dreavening_fletch_seconds)
+    return false unless Script.exists?("fizzfletch") && !Script.running?("fizzfletch")
+    fletch_mind >= 100 || field_percent < fletch_mind - 5
+  end
+
+  # Why a running fizzfletch should put its things away now, or nil. It watches your mind, the
+  # trip scripts and hostiles itself.
+  def self.fletch_over
+    return "you're dead" if checkdead
+    return "you asked to finish" if @finish
+    return "it's nearly #{stop_clock}" if winding_down?
+    return "a trip is starting" if trip_away?
+    return nil if spellup_due # holding for a spell-up anyway
+    waiting = group_waiting
+    return "the group is ready" unless waiting
+    # what's being waited for changes while fletching (your mind, then a follower's): said as it does
+    say_once(waiting[0], "resting: waiting for #{waiting[1]}.")
+    nil
+  end
+
+  def self.fletch
+    $fizzfletch_wrap_up = false
+    $fizzfletch_result = nil
+    $fizzfletch_stranded = false
+    started = Time.now
+    run_to_end("fizzfletch", "cycle") do
+      publish
+      next if $fizzfletch_wrap_up
+      why = fletch_over
+      next unless why
+      $fizzfletch_wrap_up = true
+      say "#{why}: fizzfletch stops after this shaft."
+    end
+    @rest_ready = false # it may have put a runestaff away: rest_ready readies it again
+    @homed = false if $fizzfletch_stranded # killed on its shop trip: we walk you back
+    @next_fletch = Time.now + 60
+    case $fizzfletch_result
+    when :mind then @fletch_full = true
+    when :wrap, :left, :unsafe, :busy, :hands_full
+      @next_fletch = Time.now + fletch_pause_seconds if Time.now - started < 60
+    when :mastered
+      @fletch = false
+      say "Fletching is mastered: no more of it."
+    else
+      @fletch_failures += 1
+      @next_fletch = Time.now + retry_seconds
+      if @fletch_failures < max_fletch_failures
+        say "fizzfletch couldn't carry on (#{@fletch_failures} of #{max_fletch_failures}): trying again in #{retry_seconds / 60} minutes."
+      else
+        say "fizzfletch failed #{@fletch_failures} times: no more fletching this run."
+      end
+    end
+  end
+
+  # --- finish ----------------------------------------------------------------------------
+
+  def self.finish_hook; "groupcycle_finish"; end
+
+  # "groupcycle finish", with or without the semicolon. The hook swallows the line.
+  def self.watch_for_finish
+    UpstreamHook.remove(finish_hook)
+    UpstreamHook.add(finish_hook, proc { |line|
+      if line =~ /\A(?:<c>)?;?groupc\w*\s+finish\b/i
+        @finish = true
+        respond "[groupcycle] finishing: what's going on is allowed to end, then to the resting room and stop."
+        nil
+      else
+        line
+      end
+    })
+  end
+
+  # Nothing is running any more: to the resting room (unless you've gone off on an errand) and stop.
+  def self.finish_up(why = "as you asked")
+    if wandered_off?
+      say "finished, #{why}. You've left the resting room, so you stay where you are."
+    else
+      go_home
+      rest_ready
+      say "finished, #{why}: you're in the resting room."
+    end
+    quit(why == "as you asked" ? "finished" : why)
+  end
+
+  # === THE LEADER ============================================================================
+
+  # What a follower's file says, as [kind, words]: :ready, :waiting (there, not rested: waited for up
+  # to follower_patience_seconds), :absent (its groupcycle isn't running: up to absent_wait_seconds)
+  # or :stopped (on purpose: not waited for).
+  # The words are said after "<name>: ".
+  def self.follower_status(name)
+    rec = record(name)
+    return [:absent, "no ;groupcycle has run there"] if rec.empty?
+    return [:absent, "following #{rec['leader']}"] unless rec["leader"].to_s.casecmp?(Char.name)
+    return [:stopped, "its ;groupcycle stopped (#{rec['why']})"] if rec["state"] == "stopped" # stays so, however old
+    return [:absent, "its ;groupcycle isn't running"] if !fresh?(rec) || rec["state"] == "killed"
+    return [:waiting, "away on a trip"] if rec["state"] == "away"
+    return [:waiting, "a bigshot of its own is running"] if rec["state"] == "busy"
+    return [:waiting, "its last hunt is still ending"] if rec["state"] == "tail"
+    return [:waiting, rec["wait"] || "not ready"] unless rec["ready"] == true
+    return [:waiting, "not in this room"] unless here?(name)
+    [:ready, nil]
+  end
+
+  # What the group is waiting for ([key, words]) or nil, in which case @party is who hunts this time.
+  # Followers past their wait are left out of this hunt (said once, and on Discord once).
+  def self.group_waiting
+    own = waiting_for
+    if own
+      @ready_since = nil
+      return own
+    end
+    @ready_since ||= Time.now
+    waited = Time.now - @ready_since
+    party = []
+    @followers.each do |name|
+      kind, words = follower_status(name)
+      if kind == :ready && !(@solo_next)
+        party << name
+        next
+      end
+      limit = case kind
+              when :ready then 0 # a rally nobody answered twice: one hunt alone
+              when :stopped then 0
+              when :absent then absent_wait_seconds
+              else follower_patience_seconds
+              end
+      if waited < limit
+        alone = (@ready_since + limit).strftime("%H:%M")
+        # keyed by the reason without its numbers: a new reason is said, a mind going down isn't
+        return [:"#{name}_#{kind}_#{words.to_s.gsub(/\d+/, '')}", "#{name}: #{words} (or hunting without #{name} from #{alone})"]
+      end
+      leave_out(name, words || "#{max_rally_failures} calls in a row went unanswered")
+    end
+    @party = party
+    nil
+  end
+
+  def self.leave_out(name, why)
+    return if @left_out[name]
+    @left_out[name] = true
+    say "hunting without #{name} this time: #{why}."
+    $deadexit_notice = "groupcycle: #{Char.name} is hunting without #{name} (#{why})."
+  end
+
+  # Called; the followers JOIN when they see it. True once every one of them is in the group.
+  def self.gather(party)
+    open_group
+    @rally_at = Time.now.to_f
+    publish({ "state" => "rally", "rally_at" => @rally_at, "party" => party, "home" => resting_room }, force: true)
+    say "calling #{party.join(' and ')} to the group."
+    give_up = Time.now + join_wait_seconds
+    loop do
+      publish
+      missing = party - group_nouns
+      return true if missing.empty?
+      if Time.now > give_up
+        say "#{missing.join(' and ')} didn't join within #{join_wait_seconds} seconds."
+        return false
+      end
+      sleep 4
+    end
+  end
+
+  # The hunt got going: bigshot has a status, its prep has started, or it has walked you off.
+  def self.hunt_started?
+    return true if ($bigshot_status && $bigshot_status != :boundary_building) || room_id != resting_room
+    profile_scripts("hunting_prep_commands").any? { |s| Script.running?(s) }
+  end
+
+  def self.watch_hunt(group)
+    publish
+    @hunt_started ||= hunt_started?
+    if $bigshot_status == :hunting
+      @hunt_since ||= Time.now
+      if winding_down? && !@hunt_called
+        @hunt_called = true
+        say "it's nearly #{stop_clock}: sending bigshot home."
+        $rest_reason = "it's nearly #{stop_clock}." if $rest_reason.to_s.strip.empty?
+        $bigshot_should_rest = true
+      end
+    end
+    return unless group && !@hunt_started && Time.now - @hunt_begun > rally_limit_seconds
+    return if @rally_killed
+    @rally_killed = true
+    say "bigshot is still waiting for the group after #{rally_limit_seconds / 60} minutes: stopping it."
+    Script.kill("bigshot")
+  end
+
+  def self.lead_hunt
+    @rest_ready = false
+    @hunt_since = nil
+    @hunt_called = false
+    @hunt_started = false
+    @rally_killed = false
+    party = @party.to_a
+    @solo_next = false
+    @ready_since = nil
+    @homed = false
+    if party.empty?
+      disband
+      publish({ "state" => "hunting", "party" => [], "rally_at" => nil, "home" => resting_room }, force: true)
+      say "hunting alone: ;bigshot single (profile #{setting('profile_current')})."
+      @hunt_begun = Time.now
+      run_to_end("bigshot", "single") { watch_hunt(false) }
+    else
+      unless gather(party)
+        publish({ "state" => "resting", "party" => [] }, force: true)
+        disband # whoever did join
+        return rally_failed
+      end
+      publish({ "state" => "hunting" }, force: true)
+      say "hunting with #{party.join(' and ')}: ;bigshot head #{party.size} single (profile #{setting('profile_current')})."
+      @hunt_begun = Time.now
+      run_to_end("bigshot", "head #{party.size} single") { watch_hunt(true) }
+    end
+    publish({ "state" => "resting", "party" => [] }, force: true)
+    sleep 1 while trip_away?
+    stop("you're dead.") if checkdead
+    unless room_id == resting_room
+      stop("bigshot ended in room #{room_id}, not the resting room #{resting_room}, so it looks like it was stopped.")
+    end
+    disband unless party.empty? # so your walks between hunts don't drag them along
+    if !party.empty? && !@hunt_started
+      return rally_failed
+    end
+    @rally_failures = 0
+    party.each { |name| @left_out.delete(name) }
+    @empty_hunts = @hunt_since ? 0 : @empty_hunts + 1
+    stop("#{@empty_hunts} bigshot runs in a row never got to hunting.") if @empty_hunts >= max_empty_hunts
+  end
+
+  def self.rally_failed
+    @rally_failures += 1
+    @ready_since = nil
+    if @rally_failures >= max_rally_failures
+      @rally_failures = 0
+      @solo_next = true
+      say "#{max_rally_failures} calls in a row went unanswered: the next hunt goes without them."
+    else
+      say "the group didn't come together (#{@rally_failures} of #{max_rally_failures}): trying again."
+    end
+    sleep 5
+  end
+
+  # One decision: hold for a trip, rest (and fletch), or hunt.
+  def self.lead_step
+    stop("you're dead.") if checkdead
+    publish({ "state" => "resting" })
+    return time_up if winding_down?
+    if trip_away?
+      publish({ "state" => "trip" })
+      @ready_since = nil # the followers' waits start again after it
+      sleep 5
+      return
+    end
+    return finish_up if @finish
+    if Script.running?("bigshot")
+      say_once(:own_bigshot, "a bigshot that isn't mine is running: waiting for it to end.")
+      sleep 5
+      return
+    end
+    if wandered_off?
+      say_once(:away, "you've left the resting room: nothing more until you're back (;go2 #{resting_room}).")
+      sleep 5
+      return
+    end
+    if (trip = spellup_due)
+      @ready_since = nil # the followers' waits start again after it
+      go_home
+      rest_ready
+      say_once(trip, "waiting in the resting room for #{trip}.")
+      return fletch if fletch_due?
+      sleep 5
+      return
+    end
+
+    waiting = group_waiting
+    if waiting
+      go_home
+      rest_ready
+      say_once(waiting[0], "resting: waiting for #{waiting[1]}.")
+      return fletch if fletch_due?
+      sleep 5
+    else
+      go_home
+      return if @finish || trip_away? || spellup_due # typed, or it came due, on the walk
+      @said = nil
+      lead_hunt
+      @fletch_full = false
+    end
+  end
+
+  # === THE FOLLOWER ==========================================================================
+
+  def self.leader_record
+    rec = record(@leader)
+    fresh?(rec) ? rec : {}
+  end
+
+  def self.our_tail?
+    s = Script.running.find { |x| x.name.to_s.casecmp?("bigshot") }
+    s ? (Array(s.vars)[1].to_s =~ /tail|follow|link/i ? true : false) : nil
+  end
+
+  # This character's rest chores: while any runs, a tail isn't idle.
+  def self.chores_running?
+    names = profile_scripts("resting_commands", "hunting_prep_commands", "resting_scripts") + %w[go2 eloot eherbs share_bounty bounty_chooser]
+    names.uniq.any? { |s| Script.running?(s) }
+  end
+
+  # Ready for the next call ([key, words] if not).
+  def self.follower_waiting
+    return [:home, "not in the resting room #{resting_room}"] unless room_id == resting_room
+    return [:chores, "rest chores still running"] if chores_running?
+    return [:dreavening, "a Dreavening is due"] if dreavening_due_within?(dreavening_hold_seconds)
+    waiting_for
+  end
+
+  def self.publish_follower(state, extra = {})
+    waiting = state == "waiting" ? follower_waiting : nil
+    publish({ "state" => state, "leader" => @leader, "role" => "follow", "room" => room_id,
+              "profile" => setting("profile_current"), "ready" => state == "waiting" && waiting.nil?,
+              "wait" => waiting ? waiting[1] : nil }.merge(extra))
+  end
+
+  # The leader's call, if it's for this character and new.
+  def self.call_for_me
+    rec = leader_record
+    return nil unless %w[rally hunting].include?(rec["state"]) && Array(rec["party"]).include?(Char.name)
+    at = rec["rally_at"].to_f
+    return nil if at <= 0 || at == @last_rally || Time.now.to_f - at > rally_fresh_seconds
+    at
+  end
+
+  def self.answer(rally_at)
+    if (waiting = follower_waiting)
+      say_once(:"call_#{waiting[0]}", "#{@leader} is calling, but you're not ready: #{waiting[1]}.")
+      return
+    end
+    unless here?(@leader)
+      say_once(:call_away, "#{@leader} is calling, but isn't in this room.")
+      return
+    end
+    @last_rally = rally_at
+    @said = nil
+    say "#{@leader} is calling: joining the group and starting ;bigshot tail."
+    dothistimeout("join #{@leader}", 3, /You join|already a member|What were you referring|group status is closed|You can't|isn't/i)
+    @homed = false # bigshot walks you from here
+    @rest_ready = false
+    @tail_begun = Time.now
+    @orphan_since = nil
+    Script.start("bigshot", "tail")
+    publish_follower("tail", "rally_at" => rally_at)
+  end
+
+  # A tail still running when the leader's hunt is over (his bigshot was killed or crashed): stopped
+  # once it has had a minute and none of its chores are running, then home.
+  def self.watch_tail
+    rec = leader_record
+    with_us = %w[rally hunting].include?(rec["state"]) && rec["rally_at"].to_f == @last_rally
+    if with_us
+      @orphan_since = nil
+      return
+    end
+    @orphan_since ||= Time.now
+    return if Time.now - @orphan_since < orphan_seconds || chores_running?
+    say "#{@leader}'s hunt is over but your tail is still running: stopping it."
+    Script.kill("bigshot")
+    @orphan_since = nil
+  end
+
+  def self.follow_step
+    stop("you're dead.") if checkdead
+    case our_tail?
+    when true
+      publish_follower("tail")
+      watch_tail
+      sleep 1
+      return
+    when false
+      publish_follower("busy")
+      say_once(:own_bigshot, "a bigshot that isn't a tail is running: waiting for it to end.")
+      sleep 5
+      return
+    end
+    if trip_away?
+      publish_follower("away")
+      sleep 2
+      return
+    end
+    publish_follower("waiting")
+    return finish_up if @finish
+    lead = record(@leader)
+    if lead["state"] == "finished" && lead["finished_at"].to_i >= @started_at.to_i
+      return finish_up("as #{@leader}'s ;groupcycle has stopped")
+    end
+    if wandered_off?
+      say_once(:away, "you've left the resting room: nothing more until you're back (;go2 #{resting_room}).")
+      sleep 5
+      return
+    end
+    go_home
+    rest_ready
+    if (rally_at = call_for_me)
+      answer(rally_at)
+      return
+    end
+    unless fresh?(lead)
+      say_once(:no_leader, "waiting for #{@leader}'s ;groupcycle to start.")
+    else
+      @said = nil if @said == :no_leader
+    end
+    sleep 1
+  end
+
+  # --- start ------------------------------------------------------------------------------
+
+  def self.parse_role
+    words = @args.split
+    if (i = words.index("lead"))
+      names = words[(i + 1)..].to_a.take_while { |w| w =~ /\A[a-z]+\z/ && !%w[until nofletch].include?(w) }
+      return [:lead, names.map(&:capitalize), nil]
+    end
+    if (i = words.index("follow"))
+      return [:follow, [], words[i + 1].to_s.capitalize]
+    end
+    if (followers = default_parties[Char.name])
+      return [:lead, followers, nil]
+    end
+    leader = default_parties.find { |_, list| list.include?(Char.name) }&.first
+    return [:follow, [], leader] if leader
+    [nil, [], nil]
+  end
+
+  def self.start_problem
+    return "who leads or follows? ;groupcycle lead <follower> or ;groupcycle follow <leader>." unless @role
+    return "bigshot's loaded profile has no resting room." if number("resting_room_id", 0).zero?
+    missing = %w[bigshot go2].reject { |name| Script.exists?(name) }
+    return "can't find #{missing.join(', ')}." unless missing.empty?
+    busy = %w[bigshot fizzcycle pickocycle salvicycle reimshot fizzfletch].select { |name| Script.running?(name) }
+    return "#{busy.join(' and ')} already running: stop it first, then start ;groupcycle." unless busy.empty?
+    if leading?
+      return "lead whom? ;groupcycle lead <follower>." if @followers.empty?
+      return "you can't follow yourself." if @followers.any? { |n| n.casecmp?(Char.name) }
+      return "`until` needs a time like 20:30 or 8:30pm (you said: #{@args.strip})." if @args =~ /\buntil\b/ && !@stop_at
+    else
+      return "follow whom? ;groupcycle follow <leader>." if @leader.to_s.empty?
+      return "you can't follow yourself." if @leader.casecmp?(Char.name)
+      return "no data folder for #{@leader} (#{File.dirname(path_for(@leader))})." unless File.directory?(File.dirname(path_for(@leader)))
+    end
+    nil
+  end
+
+  def self.run
+    # module state survives between runs (Lich re-opens the module)
+    @said = nil
+    @homed = false
+    @rest_ready = false
+    @finish = false
+    @ended = false
+    @published = {}
+    @written_at = nil
+    @write_failed = false
+    @empty_hunts = 0
+    @rally_failures = 0
+    @solo_next = false
+    @ready_since = nil
+    @left_out = {}
+    @party = []
+    @rally_at = nil
+    @hunt_since = nil
+    @hunt_started = false
+    @hunt_called = false
+    @hunt_begun = Time.now
+    @rally_killed = false
+    @fletch_failures = 0
+    @fletch_full = false
+    @next_fletch = Time.at(0)
+    @last_rally = nil
+    @orphan_since = nil
+    @tail_begun = nil
+    @started_at = Time.now
+    @args = Script.current.vars[1..].to_a.join(" ").downcase
+    @role, @followers, @leader = parse_role
+    @fletch = @args =~ /\bnofletch\b/ ? false : true
+    @stop_at = parse_stop_time(@args)
+    @live = false
+    problem = start_problem
+    return say(problem) if problem
+
+    @live = true
+    watch_for_finish
+    if leading?
+      disband # nobody is dragged along by the walks before the first call
+      publish({ "role" => "lead", "state" => "resting", "followers" => @followers, "home" => resting_room,
+                "profile" => setting("profile_current"), "party" => [] }, force: true)
+      say "leading #{@followers.join(' and ')}: ;bigshot head single hunts (profile #{setting('profile_current')}, resting room #{resting_room}). " \
+          "Waits are #{@fletch && Script.exists?('fizzfletch') ? 'spent on ;fizzfletch' : 'just waits'}. Start ;groupcycle on #{@followers.join(' and ')} too. " \
+          "Type `groupcycle finish` to stop after what's running (;kill groupcycle: at once)."
+      say "stopping at #{stop_clock}#{@stop_at.day == Time.now.day ? '' : ' tomorrow'}: nothing new starts from #{(@stop_at - stop_lead_seconds).strftime('%H:%M')}." if @stop_at
+      if Script.running?("go4invoker") && !$go4invoker_next_visit
+        say "!! this go4invoker can't tell me when its visits are: ;kill go4invoker, then ;go4invoker."
+      end
+      loop { lead_step }
+    else
+      say "following #{@leader}: ;bigshot tail when #{@leader}'s ;groupcycle calls. Type `groupcycle finish` to stop after what's running."
+      lead = record(@leader)
+      if !lead["profile"].to_s.empty? && lead["profile"] != setting("profile_current")
+        say "!! #{@leader} hunts the #{lead['profile']} profile; yours is #{setting('profile_current')}. Your tail uses your own profile's prep, attack and prerest."
+      end
+      loop { follow_step }
+    end
+  end
+
+  def self.on_exit
+    $fizzfletch_wrap_up = true if Script.running?("fizzfletch") # it puts its things away and stops
+    UpstreamHook.remove(finish_hook)
+    return if @ended || !@live
+    @ended = true
+    publish({ "state" => "killed" }, force: true)
+  end
+end
+
+before_dying { GroupCycle.on_exit }
+
+GroupCycle.run

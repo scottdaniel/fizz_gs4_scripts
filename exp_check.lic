@@ -9,6 +9,7 @@
     4) Fash'lo'nae's Tutelage ends (and when the next Lumnis cycle begins)
     5) the character levels up (with the stats that went up)
     6) the session ends (disconnect or logout)
+    7) a GameMaster or host arrives to answer your assist or referral (so you can get back to the game)
   Every message starts with the character's name, so one webhook can serve all
   of your characters.
 
@@ -30,6 +31,9 @@
   exp_check check right away and take the game at its word.
   Level-ups are announced within seconds too, from the game's "You are now
   level N!" line and the stat table that follows it.
+  So is a staff arrival, from the game's "*** Host Name is here to answer your assist. ***"
+  (or "*** GameMaster Name is here to answer your referral. ***") line. It only works while
+  exp_check is running on that character: start it before you go AFK (;autostart add exp_check).
 
   The session-ended message can't come from Lich (it dies with the connection,
   and often the network is down too), so exp_check starts a tiny separate
@@ -54,6 +58,8 @@ module ExpCheck
   FASH_END      = 'The feeling of heightened understanding departs'
   LEVEL_UP      = /^\s*You are now level (\d+)!/                # anchored: ">think You are now level 69!" isn't one
   STAT_GAIN     = /\((\w{3})\)\s*:\s*(\d+)\s+\+(\d+)\s+\.\.\.\s+-?\d+(?:\s+\+(\d+))?/   # "Constitution (CON) :  85   +1  ...     27    +1" (last +1 = bonus gain, often blank)
+  STAFF_ARRIVES = /\A\s*\*\*\*\s+(\w+)\s+([\w'-]+)\s+is here to answer your (\w+)\.\s+\*\*\*/   # anchored: a player saying it isn't staff
+  STAFF_REPEAT  = 120   # seconds: the same arrival isn't announced twice inside this
   MULT          = { 'doubled' => 2, 'tripled' => 3, 'quadrupled' => 4, 'quintupled' => 5 }
 
   EVENTS = {   # settings key => checkbox label
@@ -62,6 +68,7 @@ module ExpCheck
     'lumnis_end'   => "Lumnis ends (and Fash'lo'nae starts)",
     'fash_end'     => "Fash'lo'nae ends",
     'level_up'     => 'The character levels up',
+    'staff'        => 'A GameMaster or host arrives to answer your assist or referral',
     'disconnect'   => 'The session ends (disconnect or logout)'
   }
 
@@ -194,6 +201,23 @@ module ExpCheck
     notify('level_up', "Reached level #{level}! #{gains.empty? ? 'No stat increases this level.' : "Stats up: #{gains.join(', ')}."}")
   end
 
+  # ---- staff arrivals ----
+
+  # Called by the downstream hook on every line. "*** Host Sirilida is here to answer your assist. ***"
+  # and "*** GameMaster Kaonashi is here to answer your referral. ***" (seen in the logs 6/21-7/6).
+  def self.watch_staff(line)
+    text = line.gsub(/<[^>]*>/, '')
+    @events << [:staff, $1, $2, $3] if text =~ STAFF_ARRIVES
+  end
+
+  def self.staff_arrived(role, name, what)
+    key = [role, name, what]
+    now = Time.now
+    return if @staff_seen && @staff_seen[key] && now - @staff_seen[key] < STAFF_REPEAT
+    (@staff_seen ||= {})[key] = now
+    notify('staff', "#{role} #{name} is here to answer your #{what}! Get back to the game and talk to them (#{now.strftime('%-I:%M %p')}).")
+  end
+
   # ---- session-ended notice (separate process, see the header) ----
 
   WATCHER = <<~'RUBY'
@@ -268,17 +292,22 @@ module ExpCheck
   def self.run
     echo 'no webhook set yet -- run ;exp_check setup' if settings['webhook_url'].to_s.strip.empty?
     @events = Queue.new
+    @staff_seen = {}
     DownstreamHook.add('exp_check', proc { |line|
       @events << :fash_start if line.include?(FASH_START)
       @events << :fash_end if line.include?(FASH_END)
       watch_level(line)
+      watch_staff(line)
       line
     }, persist: false)
     phase = event = nil
     last  = Time.at(0)
     loop do
-      if event.is_a?(Array)   # [:level_up, level, gains]
-        level_up(*event.drop(1))
+      if event.is_a?(Array)   # [:level_up, level, gains] or [:staff, role, name, what]
+        case event.first
+        when :level_up then level_up(*event.drop(1))
+        when :staff    then staff_arrived(*event.drop(1))
+        end
         event = nil
       end
       if event || Time.now - last >= POLL

@@ -524,9 +524,10 @@ module Go4Dreavening
 
   # ;fizzcycle and ;pickocycle are as unattended as their hunts, and bigshot is only part of what they run
   # (go4invoker treats them the same way), so a ;go4dreavening bigshot watcher goes during their guild
-  # visits and rests too.
+  # visits and rests too. ;groupcycle (12/18) runs bigshot only during its hunts, on the leader and the
+  # follower alike, so the same goes for its waits between them.
   def unattended_cycle?
-    %w[fizzcycle pickocycle salvicycle].any? { |n| Script.running?(n) }
+    %w[fizzcycle pickocycle salvicycle groupcycle].any? { |n| Script.running?(n) }
   end
 
   def solo_tick

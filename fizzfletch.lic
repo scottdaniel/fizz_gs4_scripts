@@ -27,7 +27,8 @@
 #Settings (;vars set name=value), all optional:
 #  fizzfletch_mind   stop at this % of your maximum field exp, as EXP shows it. 100, the default since
 #                    12/14, means your mind never stops it.
-#  (Salvi's defaults, 12/14: handaxe, dagger, backpack, cloak)
+#  (Salvi's defaults, 12/14: handaxe, dagger, backpack, cloak; Fizzlestiks's, 12/18: handaxe,
+#   dagger, backpack, backpack)
 #  fizzfletch_axe    iron axe
 #  fizzfletch_knife  skinning dagger
 #  fizzfletch_sack   sack   (wood and shafts; the axe too if it can't tell where it came from)
@@ -51,7 +52,13 @@ module FizzFletch
   def self.mind_cutoff; setting("mind", "100").to_i; end
   # [axe, dagger, wood container, dagger container] where ;vars doesn't say otherwise
   def self.tools
-    Char.name == "Salvi" ? ["handaxe", "dagger", "backpack", "cloak"] : ["iron axe", "skinning dagger", "sack", "kit"]
+    case Char.name
+    when "Salvi" then ["handaxe", "dagger", "backpack", "cloak"]
+    # 12/18 09:49: handaxe bought, put in the velvet cloak; the dagger (eloot's skinning dagger) lives
+    # in the deerskin backpack. Each goes back where it came from; wood and shafts go in the backpack.
+    when "Fizzlestiks" then ["handaxe", "dagger", "backpack", "backpack"]
+    else ["iron axe", "skinning dagger", "sack", "kit"]
+    end
   end
   def self.axe;   setting("axe", tools[0]); end
   def self.knife; setting("knife", tools[1]); end

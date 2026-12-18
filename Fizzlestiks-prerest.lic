@@ -62,6 +62,16 @@ Script.run("share_bounty", "chosen")  # "chosen": a follower resting at the same
 # Earlier plan, darkwood profile: darkwoodes, greater orcs and werebears in Upper Trollfang
 # (greater orcs and werebears also get bounties in Cairnfang and the foothills of Zeltoph).
 #Script.run("bounty_chooser", "kill darkwoode, greater orc, werebear --kill-areas=Upper Trollfang")
+# Minor Elemental from level 26 (12/18). ewaggle casts only what's on its list, and its `add`
+# turns down a spell you don't know yet, so each of these goes on the list at the first rest
+# after you learn it: Elemental Defense I/II/III, Elemental Targeting, Elemental Barrier.
+# Left off: 419 Mass Elemental Defense (a group cast) and the utility spells (403, 404, 402).
+ewaggle_file = File.join(DATA_DIR, XMLData.game, Char.name, 'ewaggle.yaml')
+ewaggle_listed = ((YAML.load_file(ewaggle_file, permitted_classes: [Symbol]) rescue nil) || {})[:cast_list].to_a.map { |e| e.to_s[/^\d+/].to_i }
+[401, 406, 414, 425, 430].each { |n|
+  next unless Spell[n].known? && !ewaggle_listed.include?(n)
+  Script.run("ewaggle", "add #{n}")  # one at a time: its add only splits a list on "(" forms
+}
 Script.run("ewaggle")
 
 # Music whether or not you're AFK: he's a bard, so unlike the other characters'
@@ -71,6 +81,8 @@ Script.run("ewaggle")
 # resumes (which also stows the drum, see playsongs.lic's before_dying) and
 # starts the tambourine for the hunt. The drum is two-handed; playsongs' own
 # "requires two hands" retry handles the right hand if anything is in it.
-Script.start("playsongs", "drum") unless Script.running?("playsongs")
+# Not while ;groupcycle runs (12/18): it fletches through the rest instead, and no
+# songs while he fletches (fizzfletch would only put the drum away again).
+Script.start("playsongs", "drum") unless Script.running?("playsongs") || Script.running?("groupcycle")
 
 end #End of module

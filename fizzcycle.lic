@@ -4,8 +4,12 @@
         game: gemstone
         tags: alchemy, guild, bigshot, hunting, afk
     requires: Lich > 5.14.2, bigshot, fizzarts, go2 (and fizzfuse, if mdemon_refresh runs)
-     version: 0.11
+     version: 0.12
         note: Written with assistance from Claude (Anthropic).
+
+  0.12 (12/15, Scott): Reim is the default: `;fizzcycle` alone hunts the Village of Reim, as `;fizzcycle reim`
+  did (that word still works). `;fizzcycle noreim` hunts only the loaded bigshot profile, as before 0.5. An
+  orb charge is still opt-in: `;fizzcycle orb`.
 
   0.11 (12/13, Scott): waits are spent fletching. While it waits (for mind, mana or spirit, or for
   go4invoker) it runs ;fizzfletch, which cuts and throws away arrow shafts for the Fletching artisan skill,
@@ -71,7 +75,7 @@
   bigshot runs in a row never get to hunting. fizzarts exiting for any other reason (an error,
   nothing left to train) puts guild work off 30 minutes; after 3 in a row it only hunts.
 
-  REIM (`;fizzcycle reim`, 0.5). The hunting half is a trip into the Village of Reim instead of the loaded
+  REIM (the default since 0.12; `;fizzcycle noreim` turns it off; `reim` is still accepted; 0.5). The hunting half is a trip into the Village of Reim instead of the loaded
   bigshot profile: `;reimshot once`, which does the inn rest's last chores, the spell-up, the bounty board,
   the climb in, one `;bigshot single` hunt on the reimshot profile and the walk back to the Thirsty Penguin.
   The guild half is the same ;fizzarts alternate, at the guild ;fizzarts setup names (Home Guild: Icemule Trace
@@ -79,23 +83,23 @@
   Reim is what's being hunted, and the reimshot profile's own rest-till numbers (50% mind, full mana).
     * The two-hour quest clock runs the whole time, guild visits included: a hunt only goes in while a quest
       is running with 8 minutes or more left, or a new one can start. A new quest takes the free daily entry;
-      an ORB CHARGE (real money) only if you start it with `orb` (`;fizzcycle reim orb`), and then only while
+      an ORB CHARGE (real money) only if you start it with `orb` (`;fizzcycle orb`), and then only while
       a Gift of Lumnis or Fash'lo'nae's Tutelage is running, and not when the free entry is due back within 45 minutes (it waits
       for it) or the `until` time is under an hour away.
     * When Reim can't be hunted (the quest is over and the free entry used, under 8 minutes left, or REIM
-      INFO doesn't answer) the hunting half is the LOADED BIGSHOT PROFILE, as without `reim`, with its own
+      INFO doesn't answer) the hunting half is the LOADED BIGSHOT PROFILE, as with `noreim`, with its own
       resting room; Reim is asked about again every 15 minutes (every 10 while it's on), or a minute after
       reimshot says the free entry or the quest end is due, if that is sooner.
     * Needs reimshot 0.4 and its prep, prerest and attack scripts. Don't run ;reimshot or ;fizzreim yourself.
 
-  UNTIL (`;fizzcycle until 20:30`, or `8:30pm`; with or without `reim`, 0.5). From 6 minutes before that time
+  UNTIL (`;fizzcycle until 20:30`, or `8:30pm`; 0.5). From 6 minutes before that time
   nothing new starts: a running fizzarts stops at its next turn-in, a running hunt is sent home when it is
   hunting, and then this script stops where you are (no logout, no Discord). Past times mean tomorrow's.
 
-  Usage:  ;fizzcycle
-          ;fizzcycle reim
-          ;fizzcycle reim orb          (an orb charge for a new quest when the free entry is used, Lumnis or Tutelage only)
-          ;fizzcycle reim until 20:30
+  Usage:  ;fizzcycle                   (Reim hunts; the loaded profile when Reim can't be hunted)
+          ;fizzcycle orb               (an orb charge for a new quest when the free entry is used, Lumnis or Tutelage only)
+          ;fizzcycle until 20:30
+          ;fizzcycle noreim            (only the loaded bigshot profile, never Reim)
           ;fizzcycle nofletch          (no ;fizzfletch during waits)
   Stop:   fizzcycle finish   (typed while it runs: stop once what's going on has ended, see 0.9)
           ;kill fizzcycle    (at once; a fizzarts or bigshot already running carries on by itself)
@@ -184,7 +188,7 @@ module FizzCycle
     @kind_until = until_time
   end
 
-  # Without `reim` it's always the loaded profile. With it, reimshot is asked every few minutes.
+  # With `noreim` it's always the loaded profile. Otherwise reimshot is asked every few minutes.
   def self.hunt_kind
     return @kind = :bigshot unless @reim
     return @kind if @kind && Time.now < @kind_until
@@ -681,7 +685,7 @@ module FizzCycle
     @fletch_full = false
     @next_fletch = Time.at(0)
     @args = Script.current.vars[1..].to_a.join(" ").downcase
-    @reim = @args =~ /\breim\b/ ? true : false
+    @reim = @args =~ /\bnoreim\b/ ? false : true # Reim is the default (12/15); `reim` is still accepted
     @orb = @args =~ /\borb\b/ ? true : false
     @fletch = @args =~ /\bnofletch\b/ ? false : true
     @stop_at = parse_stop_time(@args)

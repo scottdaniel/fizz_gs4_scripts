@@ -3,8 +3,8 @@
         name: salvicycle
         game: gemstone
         tags: alchemy, guild, bigshot, hunting, afk, reim, fletching
-    requires: Lich > 5.14.2, bigshot, fizzarts, go2 (reimshot for `reim`, fizzfletch for waits)
-     version: 0.1
+    requires: Lich > 5.14.2, bigshot, fizzarts, go2 (reimshot, fizzfletch for waits)
+     version: 0.2
         note: Written with assistance from Claude (Anthropic).
 
   Salvi's ;pickocycle (Scott, 12/14): alternates Cleric Guild work with single bigshot hunts, so the
@@ -48,7 +48,7 @@
   bigshot runs in a row never get to hunting. fizzarts exiting for any other reason (an error,
   nothing left to train) puts guild work off 30 minutes; after 3 in a row it only hunts.
 
-  REIM (`;salvicycle reim`). The hunting half is a trip into the Village of Reim instead of the loaded
+  REIM (the default since 0.2, 12/15; `;salvicycle noreim` turns it off; `reim` is still accepted). The hunting half is a trip into the Village of Reim instead of the loaded
   bigshot profile: `;reimshot once`, which does the inn rest's last chores, the spell-up, the bounty
   board, the climb in, one `;bigshot single` hunt on the reimshot profile and the walk back to the
   Raging Thrak Inn in the Landing. The guild half is the same ;fizzarts alternate, at the guild
@@ -56,7 +56,7 @@
   profile's rest-till numbers.
     * The two-hour quest clock runs the whole time, guild visits included: a hunt only goes in while a
       quest has 8 minutes or more left, or a new one can start. A new quest takes the free daily entry;
-      an ORB CHARGE (real money) only with `orb` (`;salvicycle reim orb`), and then only while a Gift
+      an ORB CHARGE (real money) only with `orb` (`;salvicycle orb`), and then only while a Gift
       of Lumnis or Fash'lo'nae's Tutelage is running.
     * When Reim can't be hunted, the hunting half is the loaded bigshot profile; Reim is asked about
       again every 15 minutes (every 10 while it's on).
@@ -67,11 +67,12 @@
   you are (no logout, no Discord). Past times mean tomorrow's.
 
   Usage:  ;salvicycle
-          ;salvicycle reim
-          ;salvicycle reim orb          (an orb charge for a new quest when the free entry is used)
-          ;salvicycle reim until 20:30
+          ;salvicycle                   (Reim hunts; the loaded profile when Reim can't be hunted)
+          ;salvicycle orb               (an orb charge for a new quest when the free entry is used)
+          ;salvicycle until 20:30
+          ;salvicycle noreim            (only the loaded bigshot profile, never Reim)
           ;salvicycle nofletch          (no ;fizzfletch during waits)
-          ;salvicycle reim nocap        (don't stop for the weekly cap)
+          ;salvicycle nocap             (don't stop for the weekly cap)
   Stop:   salvicycle finish   (typed while it runs: stop once what's going on has ended)
           ;kill salvicycle    (at once; a fizzarts or bigshot already running carries on by itself)
 =end
@@ -161,7 +162,7 @@ module SalviCycle
     @kind_until = until_time
   end
 
-  # Without `reim` it's always the loaded profile. With it, reimshot is asked every few minutes.
+  # With `noreim` it's always the loaded profile. Otherwise reimshot is asked every few minutes.
   def self.hunt_kind
     return @kind = :bigshot unless @reim
     return @kind if @kind && Time.now < @kind_until
@@ -643,7 +644,7 @@ module SalviCycle
     @fletch_full = false
     @next_fletch = Time.at(0)
     @args = Script.current.vars[1..].to_a.join(" ").downcase
-    @reim = @args =~ /\breim\b/ ? true : false
+    @reim = @args =~ /\bnoreim\b/ ? false : true # Reim is the default (12/15); `reim` is still accepted
     @orb = @args =~ /\borb\b/ ? true : false
     @fletch = @args =~ /\bnofletch\b/ ? false : true
     @nocap = @args =~ /\bnocap\b/ ? true : false
