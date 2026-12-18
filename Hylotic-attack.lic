@@ -1,127 +1,158 @@
 # Hylotic-attack.lic
-# Ported 12/08 from Healotic's script: Healotic (he, Empath, F2P) was re-rolled as Hylotic (she/her).
-# Where the comments below tell Healotic's history, "he" is Healotic.
-# Bigshot custom attack routine for Hylotic (Empath; Healotic used a steel mace and target shield).
-# Drop it into a bigshot hunting-commands list as a single command, replacing
-# "attack (xx)":
+# Bigshot custom attack routine for Hylotic (she/her; Empath, free account). Drop it into a
+# bigshot hunting-commands list as a single command:
 #
 #   script Hylotic-attack
 #
-# bigshot pauses itself, runs this once against the target it already has locked, then
-# resumes to loot / wander / retarget -- so this does exactly ONE swing per call and
-# returns; bigshot re-invokes it every pass while the target is still up. Same shape as
-# Eepo-attack.lic.
+# bigshot runs this once against the target it already has locked, then goes on to loot /
+# wander / retarget -- so this does ONE thing per call and returns; bigshot calls it again every
+# pass while the target is still up.
+#
+# Since 12/17 she is a pure spellcaster. Scott respecced her to the gswiki "Balanced
+# Spellcaster" plan (Beginner's_guide_to_playing_an_empath) with a well-balanced villswood
+# runestaff as her READY weapon (no shield) and said: "she no longer swings a sword. instead she
+# used bone shatter (1106) and empathic assault (1110) (both benefit from casting in stance
+# offensive)". She set INCANT SET CHANNEL for both spells that evening (18:09-18:10), so every
+# INCANT channels: 3 s of hard roundtime plus 3 s of cast roundtime, and better crits.
+# (Before 12/17 she swung a sword after the cast; the older versions are in git up to 830efd8.)
+#
+# Later on 12/17, after her first hunt this way (18:33: 32 Bone Shatters, 20 landed, 9 warded
+# off; rested at 31 mana), Scott: "since she exclusively hunts undead, empathic assault is a
+# waste of mana. instead we will do fire spirit (111)" and "remove the saving 30 mana for
+# healing, just go til' out of mana, she can heal back in town". He retrained for it (Spiritual
+# Lore, Summoning 11 for more splash) and set INCANT SET CHANNEL 111 (18:44). Then: "oh oops,
+# forgot we need minor spirit" / "ok, just bone shatter for now" -- Fire Spirit needs 11 Minor
+# Spiritual ranks and she has 3. So the fire_spirit knob was off: Bone Shatter only, and a
+# creature without bones was left to the group.
+#
+# 12/18: she trained Minor Spiritual to 11 (10:08), learned 111 (SPELLS, 10:20) and set INCANT
+# SET CHANNEL 111 again (10:21). Scott: "Hylotic now has fire spirit! we should cast this when
+# there are groups of enemies. it's just like major fire with Picko where it benefits from
+# stanc offensive." So Fire Spirit is on, and goes first whenever fire_spirit_group or more
+# live creatures are in the room (the explosion splashes the others); a lone target gets Bone
+# Shatter. The "Fire Spirit at a knocked-down target" rule (fire_spirit_when_down, from the
+# Empathic Assault days) is off: groups are what Fire Spirit is for.
+#
+# Also 12/18, Scott: "we should also have symbol of mana in there since she has it now" (she
+# learned it at Voln step 13 on 12/15; step 16 now). See step 4 below.
 #
 # Each pass:
-#   1. Health first. Under heal_below percent, one CURE BLOOD (Heal, 1101: 1 mana per
-#      10 HP restored, per GSWiki) if she has the mana. One per pass: each cure is 10 s
-#      of roundtime, so a second one would mean ~20 s of not swinging while a rat bites
-#      (Scott, 12/08: "one per pass"). Still low next pass -> another cure then.
-#   2. Still under bail_below percent (no mana left, or a hindrance): don't swing --
-#      ask bigshot to rest (reason "Low health"), the way the disarm check does.
-#   3. stance offensive (a cure forces it down to guarded), for everything below.
-#   4. A target she hasn't opened on yet: one CMAN FEINT (see "Feint opener" below).
-#   5. A werebear or greater orc, with mana to spare: one INCANT 1106 (Bone Shatter)
-#      (see "Bone Shatter" below). It leaves only cast roundtime, so the swing still follows.
-#   6. One ATTACK.
+#   1. Runestaff. The spells don't need it, but a dirge can sing it into the shadows (see
+#      Hylotic-disarmguard.lic). Empty right hand: GIRD (at most every 30 s). Still empty: with
+#      the guard running she keeps casting while it and ecleanse go after the staff; without
+#      the guard she asks bigshot to rest ("Disarmed") rather than leave it behind.
+#   2. Health. Under bail_below percent: ask bigshot to rest ("Low health"). No healing in the
+#      field since 12/17 (Scott: "get rid fo the cure blood, she's buff enough now to be able
+#      to make it back home"); she heals in town. Until then one CURE BLOOD (1101) a pass
+#      under 80%, the 12/08 answer to two giant rats killing Healotic (the character she was
+#      re-rolled from) in the same second.
+#   3. One spell, in offensive stance:
+#      - Bone Shatter (1106, 6 mana) at anything with bones. The guide: "For many empaths, Bone
+#        Shatter will be the main attack spell for most of their careers." Warding (CS vs TD),
+#        impact crits; nothing happens to a creature without bones ("...dissipates harmlessly,
+#        finding no bones within to break.").
+#      - Fire Spirit (111, 11 mana; Minor Spiritual; with the fire_spirit knob on, since 12/18)
+#        when fire_spirit_group (2) or more live creatures are in the room, and at anything
+#        without bones. A bolt (AS vs DS; she has 2x Spell Aiming) with fire crits, and the
+#        explosion can splash other creatures in the room: gswiki Fire_Spirit_(111) says up to
+#        8 by default, more with Summoning lore (her 11 ranks: up to 5 more). Cast with no
+#        target it goes up as a flare, and indoors "it will rebound on you" -- INCANT only does
+#        that for spells on the INCANT OPEN list, so never INCANT SET OPEN 111.
+#      Both while live mana covers the spell (mana_reserve 0 since 12/17: she goes until she's
+#      out). No spell that fits (a boneless target while Fire Spirit is off or not learned):
+#      say so and leave it to bigshot / the group.
+#   4. Short of mana for the best spell for this target: SYMBOL OF MANA first (50 mana at once,
+#      Voln favor; gswiki Symbol_of_Mana). The pass ends there and the next one casts. Only
+#      while it's off cooldown -- used again inside its 5-minute cooldown it costs a DEED, so
+#      besides Lich's cooldown list this script won't send it within 5 minutes of its own last
+#      one. "...unable to call forth enough power" (too little favor; no cooldown starts, so a
+#      bare cooldown check would re-send it every pass -- Picko did that 707 times on 10/20):
+#      left alone for symbol_retry_secs. bigshot's own use_wracking setting doesn't help here
+#      -- it only fires for spells bigshot casts itself.
+#      Without the symbol: in a group with only 6-10 mana left, Bone Shatter instead; nothing
+#      she can afford: ask bigshot to rest ("out of mana."). Her profiles' rest_till_mana (90
+#      since 12/17) keeps the next hunt waiting until it's back.
 #
-# Feint opener (12/13, Scott: "I just switched out cman disarm for cman feint, so we can use
-# cman feint as an opening move for everything"). That morning she unlearned both ranks of
-# Disarm Weapon and learned Feint to 2/5 (10:39:31-10:39:46). It replaces the 12/11
-# disarm-first step: every new target gets one feint, then the cast and swing follow in the
-# same pass, while the target is still off balance. Feint is a Setup (9 stamina, 3 s; Lich's
-# CMan data): "<foe> buys the ruse" lands it and drops the target's stance. Only when
-# Lich's CMan.available? says so (known, stamina, not overexerted); CMan.use waits out
-# roundtime and sends "cman feint #id". One try per target (by id, in $hylotic_feinted),
-# landed or not. Same calls as Fizzlestiks-attack, which has run them live since 10/30.
+# Text, verified in her logs unless noted:
+#   Bone Shatter, channeled (12/17 17:29:40): "You channel at a ghoul master." / "CS: +95 - TD:
+#   +29 + CvA: 0 + d100: +27 == +93" / "Warded off!" / "Cast Roundtime 3 Seconds." /
+#   "Roundtime: 3 sec."   A cast sent a moment early (17:29:47): "...wait 1 seconds." -- it
+#   waits that out and sends it once more.
+#   Fire Spirit (gswiki sample, not yet in her logs): "You hurl a roaring ball of fire at a
+#   giant marmot!" / "AS: +237 vs DS: +84 with AvD: +57 + d100 roll: +16 = +226" / "... and hit
+#   for 94 points of damage!" / "The roaring ball of fire strikes a giant marmot, blossoming
+#   into a much larger sphere of flame upon impact." / "... 70 points of damage!"
+#   "You can't think clearly enough to prepare a spell" (a wound): asks bigshot to rest
+#   ("wounded.") -- she has nothing else to fight with.
+#   Symbol of Mana (Picko's logs, 12/14 10:55:07): "You call upon a special blessing from
+#   Koar." / "You feel a surge of mana flow through you." -- no roundtime. Too little favor
+#   (her own logs, symbol of courage, 12/11-12/13): "You strain to perform the symbol of
+#   courage but you are unable to call forth enough power."
 #
-# Bone Shatter (12/13, Scott: "let's throw in bone shatter (1106) to the mix, keeping a
-# reserve mana pool of 30 for healing spells. i think it will only be good for werebears and
-# greater orcs because darkwoods are non-corporeal"). For her darkwood profile (Upper
-# Trollfang). gswiki Bone_Shatter_(1106): a warding attack with impact crits, "will only work on
-# targets that have bones"; a target without any gives "...dissipates harmlessly, finding no
-# bones within to break." Below level 35 the target's TD gets -1 per level she's under 35.
-# A plain cast shows "Cast Roundtime 3 Seconds." (the wiki's sample), and the 3 s of HARD
-# roundtime is only for the channeled version, which needs an empty hand -- she has the
-# hammer and shield, so it's INCANT (at her current target) and then the swing. Cast in
-# stance offensive (Scott, 12/13: "1106 benefits from being in stance offensive").
-# Cost 6 (effect-list.xml; Spell[1106].mana_cost) -- cast only while checkmana >= 6 +
-# mana_reserve (30), re-read right before the incant, so she never overextends and always
-# keeps 30 for CURE BLOOD. Max mana was 84 on 12/13, so a full pool is ~8 casts before she's
-# down to plain swings. Only at bone_shatter_foes; a creature that turns out to have no
-# bones is struck off for the session ($hylotic_boneless). A wound that blocks casting
-# ("can't think clearly enough to prepare a spell") stops the casts for a minute.
-# She knew 1106 (SPELLS, 12/08-12/13) but had never cast it: NOT YET SEEN LIVE.
-#
-# (12/11-12/13 this step was CMAN DISARM at anything that might hold a weapon; she unlearned
-# Disarm Weapon on 12/13. That version is in git, commit a9fd4c7 and before.)
-#
-# Why: on 12/08 at 00:33:32 two giant rats bit Healotic in the same second, 16 and 26
-# damage, and he died. bigshot's wounded check (70%) only runs between attacks, and
-# his whole health bar is under about 60 (he was above 70% when those bites landed).
-# Two bites in the same second can't be cured between, but starting every swing near
-# full health leaves room to survive them. Healotic knew 1101 (Empath 2 ranks); until Hylotic
-# does (Spell[1101].known?), the cure is skipped and only the rest-at-50% check works.
-#
-# CURE BLOOD, verified from Scott's manual cast for Hylotic, 12/08 15:09:25 (mid-fight):
-#   You focus your thoughts while chanting the mystical phrase for Heal...
-#   Your spell is ready. / You concentrate. / You feel a little better.
-#   Roundtime: 10 sec. / Cast Roundtime 3 Seconds. / (Forcing stance down to guarded)
-# So each cure costs 10 seconds of not swinging. collect stops at the Roundtime line,
-# every cure is judged by Char.health / Char.percent_health (never by its text), and
-# curing stops as soon as one doesn't raise her health. The swing below puts her back
-# in offensive stance.
-#
-# Disarm: nothing in the RIGHT hand (the shield is in the left) means the mace is gone.
-# Tries GIRD once; if that fails too, asks bigshot to rest instead of punching -- Brayis
-# died doing that, and Healotic had no Brawling. Since 12/11 ecleanse (recover_disarmed) and
-# Hylotic-disarmguard.lic go after a weapon a dirge sang into the shadows (RECOVER ITEM):
-# while the guard runs this only refuses to fight, and with bigshot paused (one of them at
-# work) it doesn't even GIRD.
-#
-# Free account: she can't hunt carrying 5,000+ silver (every attack refused, no
-# roundtime). A persistent hook notes that refusal and the next pass asks bigshot to
-# rest; Hylotic-prerest banks the coins. Same as Htrow-attack.lic.
-#
-# Written 12/08 from Healotic's 12/07-12/08 logs. Ran live for Healotic 12/08 (73 passes,
-# 34 rats, never under 80% health, so no cure was cast).
+# Free account: she can't hunt carrying 5,000+ silver (every attack refused). A persistent
+# hook notes that refusal and the next pass asks bigshot to rest; Hylotic-prerest banks it.
 
 module HyloticAttack
 
   # --- knobs (methods, so an edit applies on the next pass without a relog) -----------
 
-  # Cure blood before swinging when health is under this percent.
-  def self.heal_below
-    80
-  end
-
-  # Under this percent after trying to cure: rest instead of swinging.
+  # Under this percent: rest instead of fighting.
   def self.bail_below
     50
   end
 
-  # Mana kept back for healing: Bone Shatter only while she'd still have this much after it.
+  # Mana kept back: a spell is cast only while she'd still have this much after it. 0 since
+  # 12/17 (Scott: "just go til' out of mana, she can heal back in town"); was 30.
   def self.mana_reserve
-    30
+    0
   end
 
-  # Bone Shatter (1106) only at creatures whose name contains one of these. Darkwoodes are
-  # left out (Scott, 12/13).
-  def self.bone_shatter_foes
-    ["werebear", "greater orc"]
+  # Never Bone Shatter at creatures whose name contains one of these, bones or not (empty: none).
+  def self.no_bone_shatter
+    []
+  end
+
+  # Fire Spirit (111) at all? On since 12/18, when she learned it (off 12/17: "ok, just bone
+  # shatter for now").
+  def self.fire_spirit
+    true
+  end
+
+  # Fire Spirit first when at least this many live creatures are in the room (12/18, Scott:
+  # "we should cast this when there are groups of enemies").
+  def self.fire_spirit_group
+    2
+  end
+
+  # Fire Spirit instead of Bone Shatter at a lone target that's knocked down. Off since 12/18:
+  # Fire Spirit is for groups.
+  def self.fire_spirit_when_down
+    false
+  end
+
+  # Symbol of Mana when she's short of mana for the best spell (12/18).
+  def self.symbol_of_mana
+    true
+  end
+
+  # After "unable to call forth enough power" (too little favor): seconds before trying again.
+  def self.symbol_retry_secs
+    180
   end
 
   # --- patterns -------------------------------------------------------------------------
+  # (Guarded constants live on in her Lich session between runs: never change one in place,
+  # add a new name instead.)
 
   WAIT_REFUSAL = /^\s*\.\.\.wait (\d+) sec|^Wait (\d+) sec/i unless defined?(WAIT_REFUSAL)
-  # The end of one cure's reply: its roundtime, a hindrance, or a refusal.
-  CURE_DONE = /Roundtime|\[Spell Hindrance|^\s*\.\.\.wait|^Wait \d+ sec|nothing to heal/i unless defined?(CURE_DONE)
   SILVER_CAP_MSG = /account is free, you cannot hunt while carrying/i unless defined?(SILVER_CAP_MSG)
-  # INCANT 1106: the end of its reply (cast roundtime, a hindrance, or a refusal), and what
-  # it can say that changes what she does next.
+  # The end of one INCANT's reply (cast roundtime, a hindrance, or a refusal).
   CAST_DONE = /Roundtime|\[Spell Hindrance|^\s*\.\.\.wait|^Wait \d+ sec|can't think clearly enough|What were you referring to|Could not find|don't have a spell/i unless defined?(CAST_DONE)
   CANT_CAST_WOUNDED = /can't think clearly enough to prepare a spell/i unless defined?(CANT_CAST_WOUNDED)
   NO_BONES = /finding no bones within to break/i unless defined?(NO_BONES)
+  SYMBOL_DONE = /surge of mana|unable to call forth enough power/i unless defined?(SYMBOL_DONE)
+  SYMBOL_OK = /surge of mana|special blessing from Koar/i unless defined?(SYMBOL_OK)
+  SYMBOL_NO_FAVOR = /unable to call forth enough power/i unless defined?(SYMBOL_NO_FAVOR)
 
   # --- target ---------------------------------------------------------------------------
 
@@ -139,11 +170,22 @@ module HyloticAttack
     live.find { |t| t.id.to_i == XMLData.current_target_id.to_i } || live.first
   end
 
-  # --- healing --------------------------------------------------------------------------
+  # Off its feet (prone, sitting or kneeling). Same test as Felix-attack: the live creature
+  # statuses (Creature[id]) when Lich has them, since GameObj#status shows only one status at a
+  # time; else the status text.
+  def self.foe_down?(foe)
+    creature = (defined?(Creature) ? Creature[foe.id] : nil) rescue nil
+    return %w[prone sitting kneeling].any? { |s| creature.has_status?(s) } if creature
+    !!(foe.status.to_s =~ /prone|lying|sitting|kneeling/)
+  rescue StandardError
+    false
+  end
+
+  # --- reading replies --------------------------------------------------------------------
 
   # Sends cmd and returns every line through its roundtime (or a refusal). clear first,
-  # so lines left over from the last swing can't end this read early.
-  def self.collect(cmd, timeout = 4, done = CURE_DONE)
+  # so lines left over from the last pass can't end this read early.
+  def self.collect(cmd, timeout = 4, done = CAST_DONE)
     lines = []
     clear
     put cmd
@@ -161,115 +203,183 @@ module HyloticAttack
     lines.join("\n")
   end
 
-  # One CURE BLOOD. @return [Boolean] true if her health went up
-  def self.cure_blood
-    return false unless Spell[1101].known?
-    return false if Char.mana < 1
-    waitrt?
-    waitcastrt?
-    before = Char.health
-    reply = collect("cure blood")
-    if (m = reply.match(WAIT_REFUSAL))
-      secs = (m[1] || m[2]).to_i
-      sleep([secs, 5].min) if secs.positive?
-      waitrt?
-      waitcastrt?
-      return false if Char.mana < 1
-      collect("cure blood")
-    end
-    pause 0.3
-    waitcastrt?
-    waitrt?
-    Char.health > before
-  end
+  # --- resting --------------------------------------------------------------------------
 
-  # One cure per pass (10 s roundtime each); the next pass cures again if still low.
-  def self.heal_up
-    cure_blood if Char.percent_health < heal_below
-  end
-
-  def self.rest_for_health
-    echo "########## health #{Char.percent_health}% and no cure left -- not swinging ##########"
+  def self.ask_to_rest(reason, why)
+    echo "########## #{why} ##########"
     echo "## asking bigshot to rest"
     $bigshot_should_rest = true
-    $rest_reason = "Low health"
+    $rest_reason = reason
   end
 
-  # --- feint opener: one CMAN FEINT at each new target ----------------------------------
+  # --- spells -----------------------------------------------------------------------------
 
-  # Targets she has already opened on, by id (last 40 kept).
-  def self.feinted
-    $hylotic_feinted = [] unless $hylotic_feinted.is_a?(Array)
-    $hylotic_feinted.shift while $hylotic_feinted.size > 40
-    $hylotic_feinted
-  end
+  BONE_SHATTER = 1106 unless defined?(BONE_SHATTER)
+  FIRE_SPIRIT = 111 unless defined?(FIRE_SPIRIT)
 
-  # One CMAN FEINT at foe if she hasn't opened on it yet. CMan.use waits out roundtime,
-  # sends "cman feint #id" and returns the "You feint ..." line (nil if not sent). The
-  # caller goes on to cast and swing this same pass.
-  def self.feint_opener(foe)
-    return if feinted.include?(foe.id.to_s)
-    return unless CMan.available?("feint", target: foe)
-
-    feinted << foe.id.to_s
-    CMan.use("feint", foe)
-    waitrt?
-  end
-
-  # --- Bone Shatter (1106) at werebears and greater orcs --------------------------------
-
-  def self.bone_shatter_cost
-    cost = Spell[1106].mana_cost.to_i
-    cost.positive? ? cost : 6
+  # Lich's spell data (effect-list.xml): 1106 costs 6, 111 costs 11.
+  def self.spell_cost(num)
+    cost = Spell[num].mana_cost.to_i
+    cost.positive? ? cost : (num == BONE_SHATTER ? 6 : 11)
   rescue StandardError
-    6
+    num == BONE_SHATTER ? 6 : 11
   end
 
-  def self.want_bone_shatter?(foe)
+  # Known, and live mana covers it with mana_reserve still left after.
+  def self.affordable?(num)
+    Spell[num].known? && checkmana >= spell_cost(num) + mana_reserve
+  end
+
+  # Lich's creature data: false only when it says the creature has none.
+  def self.bones?(foe)
+    Lich::Gemstone::CreatureTemplate[foe.name.to_s]&.has_bones? != false
+  rescue StandardError
+    true
+  end
+
+  # Bone Shatter can touch it: not on the never list, not boneless by Lich's data, and not
+  # struck off this session after a "no bones" reply.
+  def self.bony?(foe)
     name = foe.name.to_s.downcase
-    return false unless bone_shatter_foes.any? { |n| name.include?(n) }
+    return false if no_bone_shatter.any? { |n| name.include?(n) }
+    return false unless bones?(foe)
 
     $hylotic_boneless = [] unless $hylotic_boneless.is_a?(Array)
-    return false if $hylotic_boneless.include?(name)
-    return false if $hylotic_cast_blocked_until && Time.now < $hylotic_cast_blocked_until
-    return false unless Spell[1106].known?
-
-    checkmana >= bone_shatter_cost + mana_reserve
+    !$hylotic_boneless.include?(name)
   end
 
-  # One INCANT 1106 at her current target (run TARGETs foe first). Cast roundtime only, so
-  # the caller still swings this pass.
-  def self.bone_shatter(foe)
-    return unless want_bone_shatter?(foe)
+  # Live creatures in the room: the game's target list (Lich already leaves out the dead,
+  # animated weapons and tentacles).
+  def self.live_creatures
+    Array(GameObj.targets).count { |t| t.status.to_s !~ /dead|gone/ }
+  rescue StandardError
+    1
+  end
 
+  # The spells that suit this target and that she knows, best first.
+  def self.spell_order(foe)
+    order =
+      if !bony?(foe)
+        [FIRE_SPIRIT]
+      elsif live_creatures >= fire_spirit_group
+        [FIRE_SPIRIT, BONE_SHATTER]
+      elsif fire_spirit_when_down && foe_down?(foe)
+        [FIRE_SPIRIT, BONE_SHATTER]
+      else
+        [BONE_SHATTER, FIRE_SPIRIT]
+      end
+    order.select { |num| (num != FIRE_SPIRIT || fire_spirit) && Spell[num].known? }
+  end
+
+  # No spell fits (a boneless target, Fire Spirit off or not learned): say so now and then,
+  # and pause a moment so bigshot doesn't call this again in a tight loop.
+  def self.no_spell_for(foe)
+    if $hylotic_no_spell_said.nil? || Time.now - $hylotic_no_spell_said > 60
+      $hylotic_no_spell_said = Time.now
+      why = fire_spirit ? "Fire Spirit (111) isn't learned" : "Fire Spirit is switched off"
+      echo "## nothing to cast at #{foe.name}: it has no bones, and #{why} -- leaving it"
+    end
+    pause 1
+  end
+
+  # One INCANT at her current target (run TARGETs foe first), in offensive stance. A
+  # "...wait N seconds" (sent a moment before the roundtime ended) is waited out and sent once
+  # more.
+  def self.cast(num, foe)
     waitrt?
     waitcastrt?
     return if target_dead?(foe)
 
     fput "release" if checkprep.to_s != "None"
-    # Live mana right before the incant: casting short overextends her.
-    return if checkmana < bone_shatter_cost + mana_reserve
+    reply = ""
+    2.times do
+      # Live mana right before the incant: casting short overextends her.
+      return unless affordable?(num)
 
-    fput "stance offensive" if Char.stance.to_s !~ /offensive/i
-    reply = collect("incant 1106", 5, CAST_DONE)
+      fput "stance offensive" if Char.stance.to_s !~ /offensive/i
+      reply = collect("incant #{num}", 6, CAST_DONE)
+      m = reply.match(WAIT_REFUSAL)
+      break unless m
+
+      secs = (m[1] || m[2]).to_i
+      sleep([secs, 5].min + 0.2)
+      waitrt?
+      waitcastrt?
+      return if target_dead?(foe)
+    end
+
     if reply =~ NO_BONES
       $hylotic_boneless << foe.name.to_s.downcase
-      echo "bone shatter: #{foe.name} has no bones -- no more casts at those this session"
+      echo "bone shatter: #{foe.name} has no bones -- Fire Spirit at those from now on"
     elsif reply =~ CANT_CAST_WOUNDED
-      $hylotic_cast_blocked_until = Time.now + 60
-      echo "bone shatter: a wound keeps her from casting -- just swinging for a minute"
+      ask_to_rest("wounded.", "a wound keeps her from casting")
     end
     pause 0.2
     waitrt?
   end
 
-  # --- disarm ---------------------------------------------------------------------------
+  # --- Symbol of Mana -----------------------------------------------------------------------
 
-  def self.handle_disarmed
-    echo "########## NO WEAPON IN RIGHT HAND -- not fighting bare-fisted ##########"
-    echo "## asking bigshot to rest"
-    $bigshot_should_rest = true
-    $rest_reason = "Disarmed"
+  SYMBOL_OF_MANA = 9813 unless defined?(SYMBOL_OF_MANA)
+  SYMBOL_COOLDOWN = 300 unless defined?(SYMBOL_COOLDOWN) # 5 minutes (gswiki)
+
+  # Known, switched on, off cooldown by Lich's list AND by this script's own clock (a use
+  # inside the cooldown costs a deed), and not backing off after a no-favor refusal.
+  def self.symbol_ready?
+    return false unless symbol_of_mana && Spell[SYMBOL_OF_MANA].known?
+    return false if Effects::Cooldowns.active?("Symbol of Mana")
+    return false if Time.now.to_f - $hylotic_symbol_used_at.to_f < SYMBOL_COOLDOWN
+    Time.now.to_f >= $hylotic_symbol_retry_at.to_f
+  rescue StandardError
+    false
+  end
+
+  # @return [Boolean] true when the mana came
+  def self.use_symbol_of_mana
+    waitrt?
+    waitcastrt?
+    reply = collect("symbol of mana", 3, SYMBOL_DONE)
+    if reply =~ SYMBOL_OK
+      $hylotic_symbol_used_at = Time.now.to_f
+      return true
+    end
+
+    $hylotic_symbol_retry_at = Time.now.to_f + symbol_retry_secs
+    first = reply.lines.first.to_s.strip
+    why = if reply =~ SYMBOL_NO_FAVOR then "not enough Voln favor"
+          elsif first.empty? then "no reply"
+          else "a reply I don't know (#{first})"
+          end
+    echo "Symbol of Mana: #{why} -- not trying again for #{symbol_retry_secs / 60} minutes"
+    false
+  end
+
+  # --- runestaff ----------------------------------------------------------------------------
+
+  # @return [Boolean] false when this pass should stop (the guard is searching, or bigshot was
+  #   asked to rest)
+  def self.staff_ok?
+    return true unless checkright.nil?
+
+    guard = Script.running?("Hylotic-disarmguard")
+    return false if guard && Script.paused?("bigshot") # the guard is searching: keep out of its way
+
+    if $hylotic_gird_at.nil? || Time.now - $hylotic_gird_at > 30
+      $hylotic_gird_at = Time.now
+      fput "gird"
+      pause 0.5
+      return true unless checkright.nil?
+    end
+
+    unless guard
+      ask_to_rest("Disarmed", "no runestaff in hand and no Hylotic-disarmguard to find it")
+      return false
+    end
+    if $hylotic_staffless_said.nil? || Time.now - $hylotic_staffless_said > 60
+      $hylotic_staffless_said = Time.now
+      echo "## no runestaff in hand -- Hylotic-disarmguard is going after it; casting without it meanwhile"
+    end
+    true
   end
 
   # --- free-account silver cap -----------------------------------------------------------
@@ -292,11 +402,8 @@ module HyloticAttack
   end
 
   def self.rest_for_silver_cap
-    echo "########## carrying 5,000+ silver -- a free account can't hunt with that ##########"
-    echo "## asking bigshot to rest; Hylotic-prerest banks it"
     $hylotic_silver_capped_at = nil
-    $bigshot_should_rest = true
-    $rest_reason = "Carrying 5,000+ silver"
+    ask_to_rest("Carrying 5,000+ silver", "carrying 5,000+ silver -- a free account can't hunt with that; Hylotic-prerest banks it")
   end
 
   # --- main -----------------------------------------------------------------------------
@@ -318,55 +425,35 @@ module HyloticAttack
       return
     end
 
-    if checkright.nil?
-      guard = Script.running?("Hylotic-disarmguard")
-      return if guard && Script.paused?("bigshot") # the guard is searching: keep out of its way
-      fput "gird"
-      pause 0.5
-      if checkright.nil?
-        if guard
-          echo "########## NO WEAPON IN RIGHT HAND -- Hylotic-disarmguard is going after it ##########"
-        else
-          handle_disarmed
-        end
-        return
-      end
-    end
+    return unless staff_ok?
 
-    # A crash while curing should cost one pass's heal, not the swing -- otherwise
-    # bigshot re-runs a crashing script in a tight loop (Felix, 10/27).
-    begin
-      heal_up if Char.percent_health < heal_below
-    rescue StandardError => e
-      echo "Hylotic-attack: cure failed (#{e.class}: #{e.message})"
-    end
     if Char.percent_health < bail_below
-      rest_for_health
+      ask_to_rest("Low health", "health #{Char.percent_health}% -- not fighting; heading home to heal")
       return
     end
     return if target_dead?(foe)
 
-    # Offensive for the feint, the cast and the swing (a cure leaves her in guarded).
-    fput "stance offensive" if Char.stance.to_s !~ /offensive/i
+    order = spell_order(foe)
+    if order.empty?
+      no_spell_for(foe)
+      return
+    end
+    # Short of the best spell's mana: Symbol of Mana, and the next pass casts with the new mana
+    # (it shows up in checkmana a moment after the reply).
+    return if !affordable?(order.first) && symbol_ready? && use_symbol_of_mana
+
+    num = order.find { |n| affordable?(n) }
+    if num.nil?
+      cheapest = order.map { |n| spell_cost(n) }.min
+      ask_to_rest("out of mana.", "#{checkmana} mana, #{cheapest + mana_reserve} needed -- out of mana")
+      return
+    end
 
     begin
-      feint_opener(foe)
+      cast(num, foe)
     rescue StandardError => e
-      echo "Hylotic-attack: feint failed (#{e.class}: #{e.message})"
+      echo "Hylotic-attack: cast failed (#{e.class}: #{e.message})"
     end
-    return if target_dead?(foe)
-
-    begin
-      bone_shatter(foe)
-    rescue StandardError => e
-      echo "Hylotic-attack: bone shatter failed (#{e.class}: #{e.message})"
-    end
-    return if target_dead?(foe)
-
-    waitrt?
-    fput "stance offensive" if Char.stance.to_s !~ /offensive/i
-    fput "attack"
-    waitrt?
 
     rest_for_silver_cap if silver_capped?
   end

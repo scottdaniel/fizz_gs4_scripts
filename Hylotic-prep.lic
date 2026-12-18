@@ -3,7 +3,7 @@
 #Where the comments below tell Healotic's history, "he" is Healotic.
 #Empath version of Brayis-prep.lic (Hylotic, free account). Replaces the giant_rat
 #profile's "gird" hunting prep: clear hands, rub the small statue and the two crystals,
-#then gird. No healing here: fcure (ecure before 12/13) and eherbs in Hylotic-prerest do that.
+#then gird. No healing here: fcure in Hylotic-prerest does that (eherbs too until 12/17).
 #
 #GIRD readies whatever her READY LIST holds. Since 12/08 22:47: weapon = a fine ora bastard
 #sword (put in sheath), shield = a thick ora buckler (Healotic's were a dark purple steel mace
@@ -14,11 +14,19 @@
 #Since 12/11: an orase-hafted vultite war hammer (same sheath) and a polished fireleaf shield
 #(same shoulder); GRIP ONE on the hammer just says "This is not a switchable one/two-handed
 #weapon." (12/11 09:40:25).
+#Since 12/17 she is a pure spellcaster (see Hylotic-attack.lic): READY weapon = a
+#well-balanced villswood runestaff (put in sheath), no shield (Scott cleared it, 17:54), so
+#GIRD readies just the staff, and the GRIP ONE that went with the buckler is gone.
 
 module HyloticPrep
 
-# clear hands -- "store all" sheathes the sword and slings the buckler; "stow all"
-# mops up anything else left in a hand.
+# The group leader may share his bounty first: he walks everyone to the guild and back, so this
+# waits for him before anything is rubbed or readied (12/15; see share_bounty.lic). Goes
+# straight on when not following someone who shares bounties.
+Script.run("share_bounty", "follow")
+
+# clear hands -- "store all" sheathes the runestaff; "stow all" mops up anything else left
+# in a hand.
 fput "store all"
 fput "stow all"
 
@@ -44,10 +52,10 @@ end
 
 fput "gird"
 
-# Nothing in the right hand after GIRD: the sword is really gone (disarmed and never
-# recovered, or the READY weapon setting points at something that isn't there). Don't
-# let bigshot walk back out unarmed -- stop it here, in town, the same way
-# Brayis-prep.lic does. This runs before any travel (bigshot's hunting_prep_commands
+# Nothing in the right hand after GIRD: the runestaff is really gone (disarmed and never
+# recovered, or the READY weapon setting points at something that isn't there). Her spells
+# don't need it, but it's lying somewhere -- stop bigshot here, in town, the same way
+# Brayis-prep.lic does, rather than hunt on without it. This runs before any travel (bigshot's hunting_prep_commands
 # happen at the start of pre_hunt).
 pause 0.5
 if checkright.nil?
@@ -57,15 +65,14 @@ if checkright.nil?
   exit
 end
 
-# The bastard sword can be held either way; GRIP ONE puts the weapon in the right hand in a
-# one-handed grip, to go with the buckler (GRIP HELP, 12/08). Already one-handed it just
-# says "You are already gripping the ora bastard sword with one hand." After the empty-hand
-# check above, like Brayis-prep's grip two.
-fput "grip one"
-
 # Puts away loot eloot has no room for and unpauses it, so a full cloak can't
 # leave you fighting with your hands full (see eloot_guard.lic).
 Script.start("eloot_guard") unless Script.running?("eloot_guard")
+
+# An open gem order goes in a file the group's looter reads, so he holds those gems back from
+# his sale (12/15; see gem_orders.lic). gem_catch accepts them when he offers them at rest.
+Script.run("gem_orders", "post")
+Script.start("gem_catch") unless Script.running?("gem_catch")
 
 # Rescue-child bounty: when the child finds you mid-hunt, stop and run echild right there
 # instead of hunting on with her in tow (two children died that way 11/07; see child_watch.lic;

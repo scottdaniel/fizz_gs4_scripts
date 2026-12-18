@@ -3,7 +3,9 @@
 #something knocks her weapon out of her hand mid-hunt, stop fighting, search the room for it,
 #and only then carry on -- instead of hunting on with it lying in the shadows.
 #Started by Hylotic-prep.lic and left running for the rest of the session.
-#Her weapon since 12/11: an orase-hafted vultite war hammer (sheath) with a polished fireleaf
+#Since 12/17 her weapon is a well-balanced villswood runestaff (sheath), no shield: her spells
+#don't need it, so Hylotic-attack keeps casting while this goes after it. GRIP ONE is gone
+#with the buckler. Before that, 12/11: an orase-hafted vultite war hammer (sheath) with a polished fireleaf
 #shield (shoulder). GIRD / STORE ALL work for both as they did for the sword and buckler, and
 #GRIP ONE only says "This is not a switchable one/two-handed weapon." (12/11 09:40).
 #
@@ -161,7 +163,6 @@ def self.ready_again
   clear_hands
   fput "gird"
   pause 0.5
-  fput "grip one" if checkright
   !checkright.nil?
 end
 
@@ -183,7 +184,6 @@ def self.handle_disarm(room, prior_line = nil)
   fput "gird"
   pause 0.5
   if weapon_in_hand?(noun) && checkright
-    fput "grip one"
     say("The #{noun || 'weapon'} was in the sheath -- GIRD has it back in hand.")
     resume_bigshot
     return

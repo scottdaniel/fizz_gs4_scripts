@@ -7,32 +7,12 @@
 #Htrow-prerest.lic.
 #
 #Left out on purpose: timequit (no quit schedule). Since 12/10 she heals herself
-#between hunts (ecure, fcure since 12/13) and eherbs pays only for what she can't cure yet.
+#between hunts (ecure, fcure since 12/13). No eherbs since 12/17 (Scott: "switch out eherbs
+#with fcure since she can now fully cure herself when in town"; "she can cure all her wounds").
 
 module HyloticPrerest
 
-CURE_LIMIT = 600 unless defined?(CURE_LIMIT) # seconds fcure may take before eherbs takes over
-
-# Runs fcure (since 12/13; ecure before) and stops it if it runs past CURE_LIMIT. fcure is
-# ecure for a free account: it skips what she can't cure yet instead of retrying it, so the
-# head/nerve-scar hang this used to watch for (ecure 2.0.4, 12/10) can't happen.
-def self.hylotic_cure
-  return unless Script.start("fcure")
-
-  started = Time.now
-  sleep 0.5 while Script.running?("fcure") && Time.now - started <= CURE_LIMIT
-  return unless Script.running?("fcure")
-
-  Script.kill("fcure")
-  give_up = Time.now + 5
-  sleep 0.2 while Script.running?("fcure") && Time.now < give_up
-  echo "stopped fcure (#{CURE_LIMIT / 60} minutes) -- eherbs heals the rest."
-  waitrt?
-  waitcastrt?
-end
-
-# The profile's old resting command: mace to the sheath, shield over the shoulder,
-# hands free for eherbs (verified 12/08 11:47:02).
+# The profile's old resting command: the runestaff to the sheath, hands free.
 fput "store all"
 
 # First, get off any unmapped room (go2 "current room not found"): see unlost.lic.
@@ -44,15 +24,11 @@ exit if $unlost_failed
 # walk below can lose her (bounty_chooser deliver; does nothing without a child in the room).
 Script.run("bounty_chooser", "deliver")
 
-# Her own healing first, then eherbs for what she can't heal yet (12/10, Scott: "she can
-# probably just use ecure now that she's level 9, run eherbs after for any scars that she
-# can't take care of"). fcure since 12/13: it cures only what her Empath Base ranks allow
-# (wounds: minor from each spell, worse 5 ranks later; scars from Scar Repair 1111-1114, worse
-# 4 ranks later) and says what it leaves, so eherbs buys herbs only for that. fcure keeps its
-# own settings (;fcure --list), all 0 = cure everything she can; her old ;ecure settings left
-# scars alone. Stopped after 10 minutes either way, and eherbs heals whatever is left.
-hylotic_cure
-Script.run("eherbs")
+# She heals herself: fcure (ecure for a free account, since 12/13) cures her wounds and scars
+# and brings her health back with CURE BLOOD, waiting for mana when she comes home empty.
+# Since 12/17 that's all of it: eherbs is gone (see the top), and the 10-minute limit that
+# handed over to eherbs went with it. fcure keeps its own settings (;fcure --list).
+Script.run("fcure")
 Script.start("eloot_guard") unless Script.running?("eloot_guard")  # unpauses eloot when its containers are full
 Script.run("sell_extras")  # rub items over the limits in data/GSIV/<char>/sell_extras.yaml go to the pawnshop first, so they can't fill the cloak and block eloot (Noebbly 12/15)
 Script.run("diskwait")  # eloot only finds the disk's boxes if the disk is here when the sell starts (10/28); "Healotic disk" followed him 12/07
@@ -64,7 +40,24 @@ Script.run("unburden")  # a box eloot left in hand -> sell again
 # profile -- heirloom and rescue-child tasks whose attacker is one
 # of them there, and gem orders from Wehnimer's Landing only. The lists are in
 # data/GSIV/Hylotic/bounty_chooser.yaml. Before the banking below, so turn-in silver is banked.
-Script.run("bounty_chooser")
+# Bounties follow the loaded bigshot profile, the way Fizzleworth-prerest does it. ghoul_master
+# (12/15, Scott: "Hylotic and Noebbly are now going to join Brayis in hunting ghoul masters and
+# tomb wights"): Brayis's list, Graveyard only. Any other profile: the lists in the yaml. The
+# yaml's gem_towns and skip_*_as_tail settings apply either way.
+# Once the taskmaster has added followers to the leader's task before, and he has one now, this
+# only turns in and cleans up (--no-new): a follower needs an empty slot to be added at the
+# start of the next hunt (share_bounty.lic, 12/15).
+def self.run_bounty_chooser
+  Script.run("share_bounty", "plan")   # sets $share_bounty_hold
+  no_new = $share_bounty_hold ? " --no-new" : ""
+  op = (UserVars.op rescue nil)
+  if op.is_a?(Hash) && op['profile_current'].to_s.strip.downcase == 'ghoul_master'
+    Script.run("bounty_chooser", "kill ghoul master, tomb wight --kill-areas=Graveyard#{no_new}")
+  else
+    Script.run("bounty_chooser", no_new.strip)
+  end
+end
+run_bounty_chooser
 
 # Restocks the rub items Hylotic-prep uses, buying only what she's short of
 # (buyitems counts what she carries). Her list, ported from Healotic's (set 12/08 12:18):
@@ -76,7 +69,7 @@ Script.run("buyitems")
 # A free account can't hunt carrying 5,000+ silver: every attack is refused with
 # "[Because your account is free, you cannot hunt while carrying 5000 silvers or
 # more. ...]" (Htrowelzzif, 10/30, after eherbs withdrew 8,000 for herbs and kept the
-# change). eloot sell banks what it sells for, but not eherbs' change, so bank
+# change). eloot sell banks what it sells for, but not every coin she picks up, so bank
 # whatever is still on hand and come back. (F2P bank accounts cap at 100,000; Healotic had
 # 78,221 on 12/08.)
 if Lich::Util.silver_count > 0
