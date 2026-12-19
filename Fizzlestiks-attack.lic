@@ -68,14 +68,18 @@
 # Singing Sword Song (1025, 12/18, Scott: "he can now `tell weapon to attack` and
 # it will randomly attack things in the room. let's add it to the attack routine").
 # song-manager keeps the song up and picks the weapon (a morning star since 12/18
-# 17:35); this only points it at the fight. Before the action, while the animated
-# weapon is in the room: TELL WEAPON TO ATTACK on each new target, and again if
-# SWORD_RETELL seconds have passed since the last tell (whether it picks a new
-# creature after a kill on its own isn't known yet). No target is named: the
-# wiki says it then attacks a random creature in the room, and a named target
-# could be a player. It costs no roundtime (12/18 17:35:59), but it can't be
-# sent during roundtime ("...wait 10 seconds", 17:45:23), so it goes after the
-# waitrt. The sword's attacks are its own: they don't change the rhythm above.
+# 17:35). The star's AS follows HIS stance: 209 when he was offensive, 115-117
+# when defensive (12/18 18:07-18:14, 8 of 9 hits against 1 of 6), and bigshot and
+# eloot put him in defensive for every walk and loot. So (Scott, 12/18: "when I go
+# stance offensive, issue a `tell weapon attack` and then do my own `attack`")
+# whenever this script switches him to offensive, TELL WEAPON TO ATTACK goes right
+# after the stance, then this call's own action (feint, dizzy, pummel or swing).
+# Only this script ever sends "stance offensive" (1524 times 12/17-12/18, bigshot
+# never), so that is each time a fight starts or resumes after looting or walking.
+# No target is named: the wiki says it then attacks a random creature in the room,
+# and a named target could be a player. It costs no roundtime (12/18 17:35:59) but
+# can't be sent during roundtime ("...wait 10 seconds", 17:45:23); it comes after
+# the waitrt here. The sword's attacks don't change the rhythm above.
 #
 # Deliberately does NOT switch back to stance defensive -- bigshot's own
 # hunting/wander stance settings take over once this returns.
@@ -216,32 +220,11 @@ def try_feint(foe, m)
   true
 end
 
-# Seconds before the sword is told again on the same target (the morning star
-# swings about every 5 s, the wiki). A method, so an edit applies next call.
-def sword_retell_secs; 20; end
-
 # The 21 weapon shapes the wiki lists for 1025, as the game names them in the room
-# ("an animated morning star (hovering)", "an animated broadsword", 12/18).
+# ("an animated morning star (hovering)", "an animated broadsword", 12/18). Used
+# to keep the fallback target pick off the sword.
 def singing_sword_name
   /\Aanimated (?:broadsword|handaxe|falchion|longsword|cudgel|club|morning star|mace|halberd|jeddart-axe|two-?handed sword|war mattock|troll-claw|sai|katar|short bow|composite bow|long bow|light crossbow|heavy crossbow|quoit|discus|dart)\z/i
-end
-
-# Lich has no type for the summoned weapon, so look for it by name in both lists
-# (an empty GameObj list is nil, hence Array()).
-def singing_sword_here?
-  (Array(GameObj.npcs) + Array(GameObj.loot)).any? { |o| o.name.to_s =~ singing_sword_name }
-end
-
-# Point the singing sword at the fight: on a new target, and again every
-# sword_retell_secs. Nothing when it isn't in the room (it can fall behind on a
-# walk: "Falling behind, your morning star refuses to follow."; it glides in again).
-def tell_singing_sword(m)
-  return unless singing_sword_here?
-  last = $fizzlestiks_sword_told
-  return if m[:sword_told] && last && Time.now - last < sword_retell_secs
-
-  fput "tell weapon to attack"
-  m[:sword_told] = $fizzlestiks_sword_told = Time.now
 end
 
 # --- main ----------------------------------------------------------------
@@ -268,14 +251,16 @@ if checkright.nil?
   exit
 end
 
-fput "stance offensive" if stance != "offensive"
+# Going offensive: the singing sword swings with his stance, so point it at the
+# fight now, then this call's own action below.
+if stance != "offensive"
+  fput "stance offensive"
+  fput "tell weapon to attack"
+end
 
 last_id, swings = $fizzlestiks_attack_rhythm
 swings = nil unless last_id == foe.id # new target: open with a feint
 m = marks_for(foe)
-
-# The singing sword joins in (no roundtime), then this call's own action.
-tell_singing_sword(m)
 
 # 1. Feint: opens each new target, then after every five plain swings.
 if (swings.nil? || swings >= 5) && try_feint(foe, m)

@@ -18,8 +18,9 @@
 #If you hold the runestaff it is put away first and taken out again after (<Name>-rest).
 #
 #Rank ups ("That was a little easier.  Perhaps you are growing more skillful?", 12/13) are written to
-#<data>/fizzfletch_ranks.log. Every 5th rank (5, 10, 15 ...) and mastery also go to ;exp_check's Discord
-#webhook (Scott, 12/14: every rank was spammy).
+#<data>/fizzfletch_ranks.log and shown in your game window. Only the milestones (every 100th rank: 100,
+#200 ... 400) and mastery also go to ;exp_check's Discord webhook (Scott: every rank was spammy 12/14,
+#every 5th still too many 12/18).
 #
 #It stops by itself for: your mind, a go4invoker or go4dreavening trip that is due, a demon that
 #wants rubbing, something hostile, or you leaving the room.
@@ -34,7 +35,7 @@
 #  fizzfletch_sack   sack   (wood and shafts; the axe too if it can't tell where it came from)
 #  fizzfletch_kit    kit    (the same for the dagger)
 #  fizzfletch_limbs  limbs of wood bought per trip (3; fewer if you'd become encumbered)
-#  fizzfletch_discord  off = don't send rank ups to Discord (they're still logged)
+#  fizzfletch_discord  off = don't send the milestones to Discord (every rank is still logged)
 
 require 'json'
 require 'net/http'
@@ -66,7 +67,7 @@ module FizzFletch
   def self.kit;   setting("kit", tools[3]); end
   def self.limbs; setting("limbs", "3").to_i; end
   def self.master_ranks;            500; end
-  def self.discord_every;           5;   end
+  def self.discord_every;           100; end
   def self.silver_needed;           2000; end
   def self.max_trash_moves;         10; end
   def self.invoker_lead_seconds;    3 * 60; end
