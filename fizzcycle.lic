@@ -4,8 +4,17 @@
         game: gemstone
         tags: alchemy, guild, bigshot, hunting, afk
     requires: Lich > 5.14.2, bigshot, fizzarts, go2 (and fizzfuse, if mdemon_refresh runs)
-     version: 0.12
+     version: 0.13
         note: Written with assistance from Claude (Anthropic).
+
+  0.13 (12/19, Scott): protective spells are checked before every hunt, once the waits and any fletching are
+  over and you are in the resting room. On 12/18 09:26 every one of them ran out together while ;fizzfletch cut
+  shafts, and the next hunt would have started bare. The ones counted are the defensive spells (Lich's own
+  type) you know, from your ewaggle cast list (data/GSIV/<Name>/ewaggle.yaml). With fewer than half of them
+  up it sends MANA SPELLUP (free, a few uses a day; the MANA command says how many are left) and looks again.
+  If that was no use or the day's uses are gone, it runs ;ewaggle once, as the prerest does, and goes back to
+  resting if that cost mana. If they still aren't up it stops, saying so (and Discord, through deadexit),
+  rather than hunt without them.
 
   0.12 (12/15, Scott): Reim is the default: `;fizzcycle` alone hunts the Village of Reim, as `;fizzcycle reim`
   did (that word still works). `;fizzcycle noreim` hunts only the loaded bigshot profile, as before 0.5. An
@@ -104,6 +113,8 @@
   Stop:   fizzcycle finish   (typed while it runs: stop once what's going on has ended, see 0.9)
           ;kill fizzcycle    (at once; a fizzarts or bigshot already running carries on by itself)
 =end
+
+require 'yaml'
 
 module FizzCycle
   # Tunables are METHODS so an edit applies on the next start (constants survive in Lich).
@@ -578,6 +589,94 @@ module FizzCycle
     end
   end
 
+  # --- protective spells -------------------------------------------------------------
+  # Long waits, fletching above all, outlast the spell-up from the last rest (12/18 09:26: every protective
+  # spell ran out within half a minute of the others). Before a hunt, with you in the resting room, they're
+  # counted and put back.
+
+  # The defensive spells (Lich's type for them) you know that ewaggle keeps up for you: its cast list.
+  def self.protective_spells
+    file = File.join(DATA_DIR, XMLData.game.to_s, Char.name, "ewaggle.yaml")
+    cfg = (YAML.safe_load(File.read(file), permitted_classes: [Symbol]) rescue nil)
+    list = cfg.is_a?(Hash) ? Array(cfg[:cast_list]) : []
+    list.map { |entry| entry.to_s[/\A\s*(\d+)/, 1] }.compact.map { |num| Spell[num.to_i] }
+        .compact.select { |spell| spell.type.to_s == "defense" && spell.known? }.uniq
+  end
+
+  # [up, of how many]
+  def self.protection
+    spells = protective_spells
+    [spells.count(&:active?), spells.size]
+  end
+
+  # Fewer than half up. (Nothing to count, no ewaggle list, is "not low": it can't tell.)
+  def self.protection_low?
+    up, all = protection
+    all.positive? && up * 2 < all
+  end
+
+  # MANA SPELLUP uses left today, or nil when MANA doesn't say. 10/19: "You have used the MANA SPELLUP
+  # ability 0 out of 5 times for today."
+  def self.spellup_uses_left
+    answer = dothistimeout("mana", 5, /You have used the MANA SPELLUP ability \d+ out of \d+ times/i).to_s
+    answer =~ /ability (\d+) out of (\d+) times/i ? $2.to_i - $1.to_i : nil
+  end
+
+  # true if MANA SPELLUP cast. Verified answer (11/24 and 12/18 logs): "With your advanced understanding of
+  # spiritual and elemental mana, you transcend the normal limitations of magic and release upon yourself a
+  # flurry of abjurations...", then "Cast Roundtime 3 Seconds."; in roundtime it says "Wait 3 sec." or
+  # "...wait 16 seconds." What it says when the day's uses are gone has never been seen: anything else is
+  # echoed and counts as "didn't".
+  def self.mana_spellup
+    4.times do
+      waitrt?
+      waitcastrt?
+      answer = dothistimeout("mana spellup", 6, /flurry of abjurations|transcend the normal limitations|\bwait \d+ sec|no more|none left|unable|cannot|can't|not able|already|used all/i).to_s
+      next if answer =~ /\bwait \d+ sec/i
+      if answer =~ /flurry of abjurations|transcend the normal limitations/i
+        sleep 1
+        waitcastrt?
+        return true
+      end
+      say "MANA SPELLUP did nothing (#{answer.strip.empty? ? 'no answer in 6 s' : answer.strip[0, 120].inspect})."
+      return false
+    end
+    false
+  end
+
+  # Cast spells show in Lich's list a moment later.
+  def self.settle_protection
+    8.times do
+      return unless protection_low?
+      sleep 1
+    end
+  end
+
+  # Called with you at home, last thing before a hunt starts. :ok = go on and hunt. :again = ewaggle was
+  # needed and cost mana: look at the waits again first. Stops (and says why) if they can't be put back.
+  def self.protect
+    up, all = protection
+    return :ok unless all.positive? && up * 2 < all
+    say "only #{up} of your #{all} protective spells are up: casting them before the hunt."
+    left = spellup_uses_left
+    if left == 0
+      say "no MANA SPELLUP uses left today."
+    elsif mana_spellup
+      settle_protection
+      up, all = protection
+      return :ok unless protection_low?
+      say "MANA SPELLUP cast, but only #{up} of #{all} show as up."
+    end
+    if Script.exists?("ewaggle")
+      say "running ;ewaggle."
+      Script.run("ewaggle")
+      settle_protection
+      up, all = protection
+      return :again unless protection_low?
+    end
+    stop("couldn't get your protective spells up (#{up} of #{all}): not hunting without them.")
+  end
+
   # --- main -----------------------------------------------------------------------
 
   # One decision: hold for the invoker, do guild work, rest, or hunt.
@@ -636,6 +735,11 @@ module FizzCycle
     else
       go_home
       return if @finish || trip_away? || invoker_due_within?(invoker_hold_seconds) # typed, or it came due, on the walk
+      if protect == :again # ewaggle cost mana: back round to the waits
+        @said = nil
+        return
+      end
+      return if @finish || trip_away? || invoker_due_within?(invoker_hold_seconds) # the same, during the casting
       @said = nil
       hunt
       @hunt_next = false
