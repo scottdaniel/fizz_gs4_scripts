@@ -1,0 +1,232 @@
+#level20-check.lic
+#Watches for the level-20 SKILLS CONFIRM prompt, which stops all exp until it's answered, so an
+#overnight hunt doesn't sit for hours absorbing nothing. (Was level20_exiter.lic until 12/18.)
+#
+#   ;level20-check        log out at the prompt (the default; as level20_exiter always did) --
+#                         you use any stat reallocates and SKILLS CONFIRM yourself later
+#   ;level20-check pass   answer it instead: SKILLS CONFIRM twice, and keep hunting
+#
+#Leave it running; it's harmless after level 20.
+#
+#What it waits for (Davu 11/12, verbatim):
+#  Please enter SKILLS CONFIRM to acknowledge that your fast migration period will
+#  end at level 20.  You will not earn any additional experience until you have
+#  completed the confirmation.
+#It comes about 1,000 exp before level 20 (Davu 469,020, Fizzlestiks 469,009), then about once a
+#minute until it's answered. Davu first got it at 04:39:55, resting in town, and sat there until he
+#was logged in at 11:12 -- six and a half hours of no exp.
+#
+#--- default: log out ---
+# 1. bigshot is told to rest ($bigshot_should_rest, like the attack scripts do), so a hunt in
+#    progress walks home the usual way.
+# 2. Once you're in town (the town of bigshot's resting room) and none of the rest chores are
+#    running (prep/prerest, eloot, eherbs, go2, the bounty scripts...), it stops bigshot and
+#    quits. Through deadexit when that's running, so the exp_check webhook gets "Game quit due to
+#    the level 20 SKILLS CONFIRM prompt"; otherwise it quits itself.
+# 3. Still not out 20 minutes after the prompt (never got home, a chore hung)? It quits wherever
+#    you are.
+# With afk_now off (you're at the keyboard) it only tells you, once, and keeps watching in case
+# you turn afk_now back on.
+#
+#--- pass (12/18, Scott: "the argument `pass` to do the skills confirm", for Hylotic so she keeps
+#    hunting) ---
+# The confirm takes two tries, as Davu's (11/13 15:44:58-15:45:16) and Fizzlestiks's (11/20
+# 16:08:21-16:08:24) did by hand:
+#   >skills confirm
+#   Once you reach level 20, your fast migration period will come to an end.  You will no longer
+#   be able to reallocate your stats and your skills will no longer migrate at an accelerated
+#   rate.  Please make sure to use any remaining stat reallocates and set your SKILLS to your
+#   desired values before reaching level 20.  By entering SKILLS CONFIRM within the next 30
+#   seconds you are affirming that your stats and skills are set to your desired values.
+#   >skills confirm
+#   Thank you for the confirmation. You will now absorb experience at the normal rate.
+# So it sends SKILLS CONFIRM, and the second one a second after the first reply. bigshot isn't
+# touched: the hunt goes on. On "Thank you for the confirmation" it says so (and posts it to
+# Discord through deadexit's notice line when deadexit runs) and exits.
+# Didn't take (another reply, or none in 10 s)? It tries again when the prompt next shows up,
+# about a minute later. After PASS_TRIES failed rounds it gives up and does the default instead
+# (rest, then log out), so a stuck confirm can't cost a night of exp either.
+# Whatever afk_now says: asking for pass is the go-ahead.
+# What it can't undo: after the confirm the character reaches level 20 about 1,000 exp later,
+# and with it the free stat reallocations end.
+
+module Level20Check
+
+PROMPT     = /Please enter SKILLS CONFIRM to acknowledge/ unless defined?(PROMPT)
+HOOK_NAME  = "level20-check" unless defined?(HOOK_NAME)
+TOWN_WAIT  = 20 * 60 unless defined?(TOWN_WAIT) # seconds from the prompt until it quits anyway
+REASON     = "the level 20 SKILLS CONFIRM prompt (no exp until you confirm)" unless defined?(REASON)
+PASS_FIRST = /Once you reach level 20, your fast migration period/ unless defined?(PASS_FIRST)
+PASS_DONE  = /Thank you for the confirmation/ unless defined?(PASS_DONE)
+PASS_TRIES = 3 unless defined?(PASS_TRIES)
+
+# Rest chores the quit shouldn't cut off half-way.
+def self.chore_pattern
+  /\A(?:.+-prerest|.+-prep|eloot|eherbs|ecure|fcure|go2|bounty_chooser|undead_bounty|ewaggle|diskwait|unburden|stow_the_shiny|buyitems)\z/i
+end
+
+def self.say(msg)
+  # Lich::Messaging.msg goes through _respond (echo would HTML-escape the bold tags).
+  Lich::Messaging.msg("bold", "[level20-check] #{msg}")
+end
+
+# `pass` (or --pass) anywhere on the command line.
+def self.pass_mode?
+  Script.current.vars[1..].to_a.any? { |arg| arg.to_s.strip =~ /\A-*pass\z/i }
+end
+
+# afk_now defaults ON (unset counts as on), same as deadexit.
+def self.afk_now?
+  value = UserVars.afk_now
+  return true if value.nil?
+  return value if value == true || value == false
+
+  value.to_s !~ /\A\s*(?:0|false|off|no)\s*\z/i
+end
+
+# Same test as tackle-bot.lic / bard-bot.lic: in the town bigshot rests in.
+def self.in_town?
+  resting_room_id = (defined?(UserVars) && UserVars.op.is_a?(Hash)) ? UserVars.op["resting_room_id"].to_s.strip : ""
+  return false if resting_room_id.empty?
+  resting_room = Room.list[resting_room_id.to_i]
+  return false unless resting_room
+  # The map names one town several ways (Landing's Town Square Central 228 is "the town of
+  # Wehnimer's Landing", Kilron's pawnshop "Wehnimer's Landing"), so drop that prefix before comparing.
+  town = ->(loc) { loc.to_s.strip.sub(/\Athe (?:town|city|village|free port) of /i, "").downcase }
+  town.(Room.current.location) == town.(resting_room.location)
+rescue StandardError
+  false
+end
+
+def self.chore_running
+  Script.running.map { |s| s.name.to_s.split("/").last }.find { |n| n =~ chore_pattern }
+end
+
+# Never returns: the quit ends Lich, and it's retried until the connection drops.
+def self.quit_now(why)
+  Script.kill("bigshot") if Script.running?("bigshot")
+  if Script.running?("deadexit")
+    say "#{why} -- asking deadexit to quit (it posts to Discord)."
+    $deadexit_request = REASON
+    sleep 30
+    say "deadexit hasn't quit yet -- quitting myself."
+  else
+    say "#{why} -- quitting."
+  end
+  loop do
+    fput "quit"
+    sleep 30
+  end
+end
+
+# SKILLS CONFIRM twice. @return [String, nil] nil once the game thanks you for the confirmation,
+#   else what went wrong
+def self.pass_once
+  answer = Regexp.union(PASS_FIRST, PASS_DONE)
+  last = nil
+  2.times do
+    waitrt?
+    waitcastrt?
+    last = dothistimeout("skills confirm", 10, answer).to_s
+    return nil if last =~ PASS_DONE
+    return "no reply I know to SKILLS CONFIRM" unless last =~ PASS_FIRST
+
+    sleep 1 # the first reply explains; the second SKILLS CONFIRM (inside 30 s) confirms
+  end
+  "the second SKILLS CONFIRM only explained again"
+end
+
+def self.tell_discord(text)
+  $deadexit_notice = text if Script.running?("deadexit")
+end
+
+# --- default: rest, then log out ---------------------------------------------------------------
+
+def self.exit_step(seen, state)
+  if !afk_now?
+    unless state[:told_keyboard]
+      say "SKILLS CONFIRM is waiting and you get no exp until you do it. Not quitting: afk_now is off."
+      state[:told_keyboard] = true
+    end
+    return
+  end
+
+  unless state[:sent_home]
+    $bigshot_should_rest = true
+    $rest_reason = "SKILLS CONFIRM"
+    say "the SKILLS CONFIRM prompt is up (no more exp until you confirm). Heading home to log out."
+    state[:sent_home] = true
+  end
+  if Time.now - seen > TOWN_WAIT
+    quit_now("still in the game #{TOWN_WAIT / 60} minutes after the prompt#{in_town? ? '' : ', and not back in town'}")
+  elsif !in_town?
+    nil # bigshot is bringing you home
+  elsif (chore = chore_running)
+    say "back in town; waiting for #{chore} to finish before quitting." unless state[:waiting_on] == chore
+    state[:waiting_on] = chore
+  else
+    quit_now("in town with nothing running")
+  end
+end
+
+# --- pass: SKILLS CONFIRM twice, keep hunting ------------------------------------------------
+
+# @return [Boolean] true when it's done (confirmed) and the script can end
+def self.pass_step(state)
+  state[:rounds] += 1
+  problem = pass_once
+  if problem.nil?
+    say "SKILLS CONFIRM done: the game says you'll absorb exp at the normal rate again. The hunt goes on."
+    tell_discord("#{Char.name} answered the level 20 SKILLS CONFIRM prompt; back to normal exp, still hunting.")
+    return true
+  end
+
+  if state[:rounds] >= PASS_TRIES
+    say "SKILLS CONFIRM didn't take #{PASS_TRIES} times (#{problem}) -- giving up on it and logging out instead."
+    tell_discord("#{Char.name}: SKILLS CONFIRM didn't take #{PASS_TRIES} times (#{problem}); logging out instead.")
+    state[:gave_up] = true
+    $level20_check_prompt_at = Time.now # the 20-minute clock starts now
+  else
+    say "SKILLS CONFIRM didn't take (#{problem}); trying again when the prompt comes back."
+    $level20_check_prompt_at = nil
+  end
+  false
+end
+
+# --- main ------------------------------------------------------------------------------------
+
+def self.run
+  pass = pass_mode?
+  $level20_check_prompt_at = nil
+  DownstreamHook.remove(HOOK_NAME) rescue nil
+  DownstreamHook.remove("level20_exiter") rescue nil # the old name's hook, if one was left behind
+  DownstreamHook.add(HOOK_NAME, proc { |line|
+    # Tags stripped first: the game can wrap a command like SKILLS CONFIRM in a link tag.
+    $level20_check_prompt_at ||= Time.now if line.to_s.gsub(/<[^>]+>/, "") =~ PROMPT
+    line
+  })
+  before_dying { DownstreamHook.remove(HOOK_NAME) rescue nil }
+
+  if pass
+    say "watching for the level 20 SKILLS CONFIRM prompt; when it comes it'll be answered (SKILLS CONFIRM twice) and the hunt goes on."
+  else
+    say "watching for the level 20 SKILLS CONFIRM prompt; when it comes you'll be logged out at the next quiet moment in town. (;level20-check pass answers it instead.)"
+  end
+
+  state = { told_keyboard: false, sent_home: false, waiting_on: nil, rounds: 0, gave_up: false }
+  loop do
+    seen = $level20_check_prompt_at
+    if seen
+      if pass && !state[:gave_up]
+        break if pass_step(state)
+      else
+        exit_step(seen, state)
+      end
+    end
+    sleep 2
+  end
+end
+
+end #End of module
+
+Level20Check.run unless defined?(LEVEL20_CHECK_NO_RUN)
