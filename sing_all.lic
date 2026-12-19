@@ -4,8 +4,8 @@
         name: sing_all
         game: gemstone
         tags: bard, loresing, loresong, recall, unlock
-    requires: loresing.lic
-     version: 1.1.1
+    requires: loresing.lic (1.0.1, the copy in custom/, for a ball and chain)
+     version: 1.1.2
         note: Written with assistance from Claude (Anthropic).
 
   Runs ;loresing all <item> on everything in a container until RECALL says each item's
@@ -41,12 +41,17 @@
 
   1.1.0: carries on at the failed verse instead of starting ;loresing all over.
   1.1.1: a container taken from the right hand goes back to the right hand at the end.
+  1.1.2: a ball and chain (or Hammer of Kai, lapis lazuli) is sung to as
+         "loresing ::ball vultite ball and chain ...": a noun of several words needs the item's
+         full name with ::. loresing.lic 1.0.1 in custom/ does the same for the four verses.
 
   Game text this relies on, all from Fizzlestiks' logs unless noted:
     failed verse  "As you sing, you feel that the X has more to share, but your song simply
                    wasn't powerful enough to glean more."  (no roundtime)
     wrong noun    "As you sing, you feel a faint stirring in your X that fades, as if your
                    song had somehow failed to resonate with it properly."
+                  (a ball and chain gets it for "loresing ball, ..."; it answers
+                   "loresing ::ball vultite ball and chain; what value do you hold?", 12/18)
     no mana       "Your song is weak, and without sufficient power to affect the X."
                   (gswiki Loresinging; not in the logs. Harmless, but the verse is wasted.)
     not a failure "Your music surrounds the X, but it simply resonates with what you
@@ -64,7 +69,7 @@
 =end
 
 module SingAll
-  VERSION = '1.1.1'
+  VERSION = '1.1.2'
 
   # ---- the knobs (methods, so an edit takes effect on the next run)
   # The most verses to sing to one item, and the most times to start ;loresing all on it.
@@ -378,12 +383,25 @@ module SingAll
     end
   end
 
+  # What LORESING needs before the words. Lich cuts the game nouns "ball and chain", "Hammer of
+  # Kai" and "lapis lazuli" down to their first word; those items only hear a song aimed at
+  # them with :: that names them in full, adjective included (Fizzlestiks 12/18 19:24:
+  # "loresing ::ball vultite ball and chain; what value do you hold?"). Same rule as
+  # loresing.lic 1.0.1.
+  def self.song_target(item)
+    name = item.name.to_s
+    noun = item.noun.to_s
+    return noun unless noun.include?(' ') || name =~ /\b(?:ball and chain|Hammer of Kai|lapis lazuli)\b/i
+
+    "::#{noun.split.first} #{name}"
+  end
+
   # One verse with no keyword: :ok, :weak, :no_power, :wrong_noun, :unlocked, :end, or
   # :nothing (previously learned, or no reply)
   def self.sing_verse(item, words)
     waitrt?
     waitcastrt?
-    lines = collect("loresing #{item.noun} #{words}", VERSE_DONE, timeout: 6, settle: Regexp.union(VERSE_OK, END_OF_SONG))
+    lines = collect("loresing #{song_target(item)} #{words}", VERSE_DONE, timeout: 6, settle: Regexp.union(VERSE_OK, END_OF_SONG))
     @verses += 1
     text = lines.join("\n")
     return :wrong_noun if text =~ WRONG_NOUN
@@ -459,7 +477,7 @@ module SingAll
         finish(item)
         return false
       when :wrong_noun
-        @skipped << "#{item.name} (the song doesn't reach it as \"#{item.noun}\")"
+        @skipped << "#{item.name} (the song doesn't reach it as \"#{song_target(item)}\")"
         return finish(item)
       when :gone
         return false if dead?

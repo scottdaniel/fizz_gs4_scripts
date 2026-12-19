@@ -1,0 +1,94 @@
+=begin
+Script           LoreSinger
+Author           Yasutoshi, Monk
+Date             May 25 2014
+Version          1.0.0
+Description      LoreSinger
+Commands         ;loresing help (for a list)
+
+Local copy, 1.0.1 (2026-12-18, written with assistance from Claude (Anthropic)). Lich looks
+in scripts/custom before scripts, so ;loresing runs this one.
+
+  Items whose game noun is more than one word (ball and chain, Hammer of Kai, lapis lazuli)
+  only hear a song that names them in full, adjective included, aimed at them with ::
+      loresing ::ball vultite ball and chain; what value do you hold?
+  (Fizzlestiks 12/18 19:24: all four verses went in.) "loresing ball, please tell me..." and
+  "loresing ::ball Please tell me true;..." both get "a faint stirring in your vultite ball
+  and chain that fades, as if your song had somehow failed to resonate with it properly."
+  Lich shortens those three nouns to their first word (ball, hammer, lapis), so ;loresing all
+  ball looks at the right hand: if that's one of them, every verse starts
+  "loresing ::ball vultite ball and chain". Anything else is sung to as before.
+=end
+
+class LoreSinger
+
+  attr_accessor :variable, :debug
+
+  def initialize(variable, debug=1)
+    silence_me if @debug == 0
+    @variable = variable
+  end
+
+  # Game nouns Lich cuts down to their first word (lib/common/gameobj.rb, normalize_noun). A
+  # method, not a constant: Lich keeps the class between runs.
+  def shortened_nouns
+    /\b(?:ball and chain|Hammer of Kai|lapis lazuli)\b/i
+  end
+
+  # What goes after LORESING: the noun as typed, or "::ball vultite ball and chain" when the
+  # item in the right hand has a noun of several words and is the one typed
+  def target
+    typed = @variable[2..-1].to_a.join(' ')
+    hand = GameObj.right_hand
+    return @variable[2] if typed.empty? || hand.nil? || hand.id.nil?
+
+    name = hand.name.to_s
+    noun = hand.noun.to_s
+    return @variable[2] unless noun.include?(' ') || name =~ shortened_nouns
+    return @variable[2] unless typed.split.all? { |word| name =~ /\b#{Regexp.escape(word)}\b/i }
+
+    "::#{noun.split.first} #{name}"
+  end
+
+  def start
+    noun = target
+    if @variable[1] == 'all'
+      sleep 1
+      fput "speak bard"
+      fput "loresing #{noun}, please tell me and tell me true,;What might be your own value?"
+      sleep 5
+      fput "loresing #{noun} I am listening and it is all coming clear,;But your purpose is what I would most like to hear."
+      sleep 5
+      fput "loresing #{noun} it will be helpful for me to know,;What magic within will you now show?"
+      sleep 5
+      fput "loresing #{noun}, from my ears and eyes you have nothing to hide,;What special ability to you hold inside?"
+      fput "speak common"
+    elsif @variable[1] == 'value'
+        fput "speak bard"
+        fput "loresing #{noun}, please tell me and tell me true,;What might be your own value?"
+        fput "speak common"
+    elsif @variable[1] == 'purpose'
+        fput "speak bard"
+        fput "loresing #{noun} I am listening and it is all coming clear,;But your purpose is what I would most like to hear."
+        fput "speak common"
+    elsif @variable[1] == 'magic'
+        fput "speak bard"
+        fput "loresing #{noun} it will be helpful for me to know,;What magic within will you now show?"
+        fput "speak common"
+    elsif @variable[1] == 'ability'
+        fput "speak bard"
+        fput "loresing #{noun}, from my ears and eyes you have nothing to hide,;What special ability to you hold inside?"
+        fput "speak common"
+    else
+        echo ".....| Command:  ;loresing all item"
+        echo ".....| Command:  ;loresing value item"
+        echo ".....| Command:  ;loresing purpose item"
+        echo ".....| Command:  ;loresing magic item"
+        echo ".....| Command:  ;loresing ability item"
+    end
+  end
+
+end
+
+sing = LoreSinger.new(variable)
+sing.start
