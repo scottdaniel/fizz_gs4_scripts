@@ -31,6 +31,25 @@ Script.run("bounty_chooser", "deliver")
 Script.run("fcure")
 Script.start("eloot_guard") unless Script.running?("eloot_guard")  # unpauses eloot when its containers are full
 Script.run("sell_extras")  # rub items over the limits in data/GSIV/<char>/sell_extras.yaml go to the pawnshop first, so they can't fill the cloak and block eloot (Noebbly 12/15)
+# eloot keeps its settings in memory between runs and only re-reads eloot.yaml on ;eloot load,
+# so an edit to the file does nothing until then (and an ;eloot setup save writes the old copy
+# back). 12/21: "quartz orb" went into her sell_exclude when she started rubbing them (a heavy
+# quartz orb is a "magic" item, which her eloot sells). So before the sell, reload eloot whenever
+# the file's sell lists differ from what eloot has loaded -- the same check as Eepo-prerest.
+def self.eloot_settings_stale?
+  return false unless defined?(ELoot) && ELoot.respond_to?(:data) && ELoot.data
+  return false unless File.exist?(File.join(DATA_DIR, XMLData.game, Char.name, "eloot.yaml"))
+  disk = ELoot.load_profile
+  return false unless disk.is_a?(Hash)
+  [:sell_container, :sell_exclude, :sell_loot_types].any? { |k| disk[k] != ELoot.data.settings[k] }
+rescue StandardError
+  false
+end
+if eloot_settings_stale?
+  echo "eloot.yaml has changed since eloot loaded it: running ;eloot load before the sell."
+  Script.run("eloot", "load")
+end
+
 Script.run("diskwait")  # eloot only finds the disk's boxes if the disk is here when the sell starts (10/28); "Healotic disk" followed him 12/07
 Script.run("stow_the_shiny", "sell")  # eloot sell under the appraisal recorder; too-valuable refusals go to the locker when encumbered (stow_the_shiny.lic)
 Script.run("unburden")  # a box eloot left in hand -> sell again
@@ -47,12 +66,19 @@ Script.run("unburden")  # a box eloot left in hand -> sell again
 # Once the taskmaster has added followers to the leader's task before, and he has one now, this
 # only turns in and cleans up (--no-new): a follower needs an empty slot to be added at the
 # start of the next hunt (share_bounty.lic, 12/15).
+# zombies_landing (12/21, Scott: "can we set it up so she can hunt with Brayis?"): the same as
+# Brayis-prerest on zombies -- the "suppress zombie activity in the Upper Trollfang" search, and
+# "plan wait", so she never takes her own while she follows someone who shares and waits to be
+# added to his zombie task instead (zombie offers of her own only start at level 21).
 def self.run_bounty_chooser
-  Script.run("share_bounty", "plan")   # sets $share_bounty_hold
-  no_new = $share_bounty_hold ? " --no-new" : ""
   op = (UserVars.op rescue nil)
-  if op.is_a?(Hash) && op['profile_current'].to_s.strip.downcase == 'ghoul_master'
+  profile = op.is_a?(Hash) ? op['profile_current'].to_s.strip.downcase : ''
+  Script.run("share_bounty", profile == 'zombies_landing' ? "plan wait" : "plan")   # sets $share_bounty_hold
+  no_new = $share_bounty_hold ? " --no-new" : ""
+  if profile == 'ghoul_master'
     Script.run("bounty_chooser", "kill ghoul master, tomb wight --kill-areas=Graveyard#{no_new}")
+  elsif profile == 'zombies_landing'
+    Script.run("bounty_chooser", "kill zombie --kill-areas=Upper Trollfang#{no_new}")
   else
     Script.run("bounty_chooser", no_new.strip)
   end

@@ -22,6 +22,11 @@ Script.run("eherbs")
 Script.start("eloot_guard") unless Script.running?("eloot_guard")  # unpauses eloot when its containers are full
 Script.run("sell_extras")  # rub items over the limits in data/GSIV/<char>/sell_extras.yaml go to the pawnshop first, so they can't fill the cloak and block eloot (Noebbly 12/15)
 Script.run("diskwait")  # eloot only finds the disk's boxes if the disk is here when the sell starts (10/28)
+# Gems his followers have bounties for stay out of the sale, as in Noebbly-prerest (12/21, Hylotic
+# tails him on zombies; Scott: "Brayis holds her gems"). Only orders a follower posted while
+# running as a tail in the last 12 hours count, and never his own. Covers unburden's second
+# sale too. When he tails someone else he loots nothing, so there's nothing to hold. See gem_orders.lic.
+Script.run("gem_orders", "hold")
 Script.run("stow_the_shiny", "sell")  # eloot sell under the appraisal recorder; too-valuable refusals go to the locker when encumbered (stow_the_shiny.lic)
 Script.run("unburden")  # a box eloot left in hand -> sell again
 # Bounties (12/11): turns in a finished task, then takes a ghoul master / tomb wight task in
@@ -39,9 +44,14 @@ Script.run("unburden")  # a box eloot left in hand -> sell again
 # On zombies he never takes his own while he follows someone who shares (12/16, Scott: "brayis
 # shouldn't have gotten his own bounty in the first place, he should have waited for fizzlestiks
 # to get the zombie bounty and then get added") -- that's "plan wait". Hunting alone, he does.
+# When he leads (12/21, Hylotic tails him on zombies), he writes his task down for her the way
+# Fizzlestiks-prerest and Noebbly-prerest do: "post" before (a finished task comes off his file),
+# "chosen" after (her plan waits for that before deciding to keep her slot open). Harmless when
+# he follows someone: only his followers read it.
 def self.run_bounty_chooser
   op = (UserVars.op rescue nil)
   zombies = op.is_a?(Hash) && op['profile_current'].to_s.strip.downcase == 'zombies_landing'
+  Script.run("share_bounty", "post")
   Script.run("share_bounty", zombies ? "plan wait" : "plan")   # sets $share_bounty_hold
   no_new = $share_bounty_hold ? " --no-new" : ""
   if zombies
@@ -49,10 +59,16 @@ def self.run_bounty_chooser
   else
     Script.run("bounty_chooser", no_new.strip)
   end
+  Script.run("share_bounty", "chosen")
 end
 run_bounty_chooser
 Script.run("buyitems")
 #Script.run("timequit")
 fput "store weapon"
+
+# Last, with his hands free (GIVE needs an empty right hand): hand each follower the gems held
+# for its bounty; gem_catch on her side takes them. With quiet followers her own rest, sale
+# included, starts when this script ends, so a gem given now fills her order in that sale.
+Script.run("gem_orders", "give")
 
 end #End of module

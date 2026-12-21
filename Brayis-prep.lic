@@ -42,6 +42,11 @@ push_graveyard_gate
 # waits for him before anything is rubbed or readied (12/15; see share_bounty.lic). Goes
 # straight on when not following someone who shares bounties.
 Script.run("share_bounty", "follow")
+# And when HE leads (12/21: Hylotic tails him on zombies, Scott: "can we set it up so she can hunt
+# with Brayis?"), he walks his group to the guild and has her added to his bounty. Does nothing
+# when he follows someone else or hunts alone. Nothing re-runs this prep mid-hunt (no
+# disarmguard), so it needs no "recovered" skip like Fizzlestiks-prep.
+Script.run("share_bounty", "lead")
 
 # clear hands -- "store weapon" routes the katana to the readied sheath per
 # the in-game STORE config (STORE SET WEAPON SHEATH); "stow all" mops up

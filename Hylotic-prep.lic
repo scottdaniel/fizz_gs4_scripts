@@ -41,6 +41,13 @@ unless Spell[1712].active?   # Spirit Guard
   Script.run("qverb", "rub small statue")
   pause 3
 end
+# Mystic Focus (1711) from a heavy quartz orb, the casting boost Salvi and Fizzleworth rub too
+# (12/21, Scott: "I added quartz orbs to Hylotic's buy list, she should rub them before hunts").
+# Most rubs use one up (25 in 40 up to 12/08); buyitems keeps one in stock.
+unless Spell[1711].active?   # Mystic Focus
+  Script.run("qverb", "rub quartz orb")
+  pause 3
+end
 unless Spell[509].active?    # Strength
   Script.run("qverb", "rub white crystal")
   pause 3
