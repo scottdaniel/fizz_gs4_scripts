@@ -83,4 +83,8 @@ Script.start("eloot_guard") unless Script.running?("eloot_guard")
 # ;vars set child_rescue=off to disable). Lysandar has had three rescue tasks (12/07).
 Script.start("child_watch") unless Script.running?("child_watch")
 
+# Leading a group through the Graveyard crypt: the map's tablet step waits for followers forever,
+# which froze both of them for two hours on 12/21. See crypt_tablet.lic.
+Script.run("crypt_tablet")
+
 end #End of module

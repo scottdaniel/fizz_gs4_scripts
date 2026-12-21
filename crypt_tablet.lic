@@ -1,0 +1,45 @@
+# crypt_tablet.lic
+# Stops a bigshot leader freezing at the Graveyard crypt's black onyx tablet (room 4344 ->
+# 7298, "say shadow bind my soul"). Run by Htrow-prep and Lysandar-prep; it changes the map
+# Lich has loaded, then exits. The map file isn't touched.
+#
+# The tablet moves only the person who speaks. Lich's map step says the phrase and then waits,
+# with no time limit, for everyone who followed the leader into the room to say it as well.
+# That suits people. A bigshot follower only comes when its leader's bigshot calls it, and the
+# leader's bigshot can't call anyone while it is stuck inside that wait. On 12/21 Htrowelzzif
+# and Lysandar stood on either side of it from 13:08:51 until he was at 22% health at 15:23:36
+# and deadexit logged him out; neither one fought back.
+#
+# The same day at 13:07:08 the map happened to skip its wait (they had just fought in the
+# tablet room, so "Lysandar followed." wasn't the last thing she saw). bigshot printed "Waiting
+# for followers....", called him, and he crossed by himself within a second. So: while bigshot
+# is running, just say the phrase and let bigshot do the regrouping. Without bigshot the step
+# is the map's own, wait included, for leading people by hand.
+
+module CryptTablet
+
+  FROM = 4344 unless defined?(FROM)
+  TO = "7298" unless defined?(TO)
+  PHRASE = "say shadow bind my soul" unless defined?(PHRASE)
+
+  # The new step's source, or nil when there is nothing to change: already changed, or the
+  # map no longer has the wait this is here to skip.
+  def self.new_step(way)
+    src = way.respond_to?(:_dump) ? way._dump.to_s : way.to_s
+    return nil if src.include?("Script.running?('bigshot')")
+    return nil unless src.include?("Waiting for your group") && src.include?(PHRASE)
+    "if Script.running?('bigshot'); move '#{PHRASE}'; else; #{src}; end"
+  end
+
+  def self.run
+    room = Map[FROM] or return
+    src = new_step(room.wayto[TO]) or return
+    room.wayto[TO] = StringProc.new(src)
+    echo "crypt_tablet: bigshot won't wait inside the map at the crypt tablet any more; it calls the group over itself"
+  rescue StandardError => e
+    echo "crypt_tablet: couldn't change the tablet step (#{e.message}) -- a bigshot group can freeze there"
+  end
+
+end #End of module
+
+CryptTablet.run

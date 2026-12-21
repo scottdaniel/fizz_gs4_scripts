@@ -4,6 +4,11 @@
 
 module HtrowPrerest
 
+  
+# clear hands 
+fput "store all"
+fput "stow all"
+
 # First, get off any unmapped room (go2 "current room not found"): see unlost.lic.
 # Stops here -- bigshot is stopped too -- if it can't walk out.
 Script.run("unlost")

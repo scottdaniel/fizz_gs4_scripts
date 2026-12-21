@@ -5,10 +5,8 @@
 
 module HtrowPrep
 
-# clear hands -- "store 2weap" puts the two-hander (a scorched invar flail as of
-# 11/08) back in the hooded cloak per her STORE 2weapon setting; "stow all"
-# mops up anything else left in a hand.
-fput "store 2weap"
+# clear hands 
+fput "store all"
 fput "stow all"
 
 # rub stuff, but only if the spell isn't already active -- and only pause
@@ -35,22 +33,8 @@ unless Array(GameObj.loot).find { |i| i.name =~ /#{Char.name} disk/ }
   pause 3
 end
 
-# two-hander to the right hand
-fput "ready 2weap"
-
-# No weapon in the right hand: it's really gone (disarmed and never recovered,
-# or the STORE 2weapon setting points at something that isn't there). Don't let
-# bigshot walk back out bare-handed -- stop it here, in town, the same way
-# Brayis-prep.lic does. This runs before any travel (bigshot's
-# hunting_prep_commands happen at the start of pre_hunt). Right hand only: GS4
-# holds a two-hander there, and the attack script checks the same hand.
-pause 0.5
-if checkright.nil?
-  echo "Htrow-prep: no weapon in the right hand after READY 2WEAP -- stopping bigshot. " \
-       "Check the STORE 2weapon setting (STORE LIST)."
-  Script.kill("bigshot") if Script.running?("bigshot")
-  exit
-end
+# weapon and shield
+fput "gird"
 
 # Puts away loot eloot has no room for and unpauses it, so a full cloak can't
 # leave you fighting with your hands full (see eloot_guard.lic).
@@ -60,5 +44,9 @@ Script.start("eloot_guard") unless Script.running?("eloot_guard")
 # instead of hunting on with her in tow (two children died that way 11/07; see child_watch.lic;
 # ;vars set child_rescue=off to disable).
 Script.start("child_watch") unless Script.running?("child_watch")
+
+# Leading a group through the Graveyard crypt: the map's tablet step waits for followers forever,
+# which froze both of them for two hours on 12/21. See crypt_tablet.lic.
+Script.run("crypt_tablet")
 
 end #End of module

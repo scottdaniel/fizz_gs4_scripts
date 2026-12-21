@@ -16,7 +16,8 @@
 # Each pass (Scott's rotation, 10/30):
 #
 #   stance guarded, then each spell in opener_spells -- Blood Burst (701), then
-#     Mana Disruption (702) -- each only if live mana covers it;
+#     Mana Disruption (702) -- each only if live mana covers it, and 701 only
+#     at a creature with blood (not undead, not elemental; since 12/21);
 #   stance offensive, then a plain attack with her two-hander.
 #
 # and bigshot's next call repeats it until the target is dead.
@@ -70,6 +71,34 @@ end
 def spell_mana(num)
   cost = (Spell[num].mana_cost.to_i rescue 0)
   cost.positive? ? cost : { 701 => 1, 702 => 2, 705 => 5, 706 => 6 }.fetch(num, 99)
+end
+
+# Blood Burst (701) only at creatures with real blood -- Scott, 12/21: "only do
+# 701 on non-undead, non-elemental creatures (i.e. those with actual blood)".
+# The other openers go at everything.
+def htrow_spell_suits?(num, foe)
+  return true unless num == 701
+  htrow_bleeds?(foe)
+end
+
+# Lich's creature data (lib/gemstone/creatures/*.rb): no for undead, no for the
+# Elemental family/type, no for blood: false. About a quarter of the creatures
+# there have blood left blank, so blank counts as yes once undead and elemental
+# are ruled out. A creature the data doesn't know at all: no if Lich's GameObj
+# tags call it undead or noncorporeal or its name says elemental, else yes.
+# Graveyard 12/21: lesser mummy, ghouls, skeleton, phantom, revenant and death
+# dirge all read no; hobgoblin, cobra, greater spider read yes.
+def htrow_bleeds?(foe)
+  tmpl = Lich::Gemstone::CreatureTemplate[foe.name.to_s]
+  if tmpl
+    return false if tmpl.undead
+    return false if [tmpl.family, tmpl.type].any? { |f| f.to_s =~ /elemental/i }
+    return tmpl.has_blood? != false
+  end
+  return false if foe.type.to_s =~ /undead|noncorporeal/
+  foe.name.to_s !~ /elemental/i
+rescue StandardError
+  true
 end
 
 # --- patterns ----------------------------------------------------------------
@@ -132,6 +161,7 @@ end
 def cast_openers(foe)
   opener_spells.each do |num|
     return if target_dead?(foe)
+    next unless htrow_spell_suits?(num, foe)
     next unless can_afford?(num)
     waitcastrt?
     waitrt?
