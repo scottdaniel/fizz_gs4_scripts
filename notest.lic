@@ -1,7 +1,7 @@
 # quiet
 # notest.lic  -- start scripts everywhere except the GS4 TEST instance (game code GST).
 #
-#   ;notest dreavening dreavening_weapon
+#   ;notest dreavening bless_dreaven
 #
 # Each word is a script name, started with no arguments, unless it is already running.
 # On TEST it starts nothing and says so.
@@ -10,7 +10,8 @@
 # instance, and Lich has no per-instance exclusion. Dreaven is a live (Prime) bot, and his
 # [Dreavening]-GSIV announcements come over LNet, which TEST shares, so ;dreavening on TEST
 # could act on the live Dreavening. Since 11/12 the global list runs
-# `notest dreavening dreavening_weapon` instead of the two scripts directly.
+# `notest dreavening dreavening_weapon` instead of the two scripts directly (bless_dreaven
+# since 12/20, when dreavening_weapon was renamed).
 #
 # Keep it ONE autostart entry with several names: autostart skips an entry whose script
 # is already running, so a second `notest` entry would be skipped while the first is

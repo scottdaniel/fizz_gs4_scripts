@@ -1,0 +1,390 @@
+=begin
+  boxrun.lic -- carry your boxes to the empath's table in the Raging Thrak Inn (healtable.lic,
+  Hylotic) and drop them there for Eepo to pick (;fizzpick). Written 12/20.
+
+  Usage:
+    ;boxrun          walk to her table, drop every box you carry, walk back to where you were
+    ;boxrun stay     the same, but stay at the table (;fizzpick uses this, boxes or not)
+    ;boxrun list     the boxes it would drop and where her table is; doesn't move
+
+  Where it looks for boxes: your hands, your disk ("<Name> disk", which follows you to the table;
+  it waits up to disk_wait seconds for it there), the containers the game's STOW LIST names
+  (box, gem, default...), the overflow containers in your eloot settings, and any other container
+  Lich has already seen the inside of. A container whose inside Lich hasn't seen yet gets a LOOK IN.
+
+  Her table: the newest healer file (data/<game>/healtable/healer-<Name>.json, rewritten by
+  healtable every 10 s) that is less than a minute old and says she's sitting there ("open",
+  "busy" or "low mana"). It walks only inside her town, at most max_rooms rooms. At the door it
+  does what go4heal does: GO <healer> TABLE waves, she invites you ("Hylotic waves at you and
+  invites you to come sit at her table."), the second GO takes you in ("You head over to the
+  Sleeping Thrak Table."). If she isn't there, it stays put and says why.
+
+  Each box: GET #id ("You remove a waterlogged walnut coffer from in your black stalking cloak.",
+  "...from in the Brayis disk."), DROP #id ("You drop a waterlogged walnut coffer."). With both
+  hands full it puts one thing away first (Lich's empty_hand) and gets it back after (fill_hand).
+
+  Afterwards $boxrun_result says how it went: { 'at_table' => true/false, 'healer' => name,
+  'table' => table name, 'dropped' => count }.
+=end
+
+require 'json'
+require 'yaml'
+
+module BoxRun
+  module_function
+
+  # Tunables are methods so an edit applies on the next start (constants survive in Lich).
+  def max_rooms;     100; end # farthest walk to her table, in rooms (inside her town only)
+  def fresh_seconds;  60; end # a healer file older than this means she isn't there
+  def wave_seconds;   20; end # how long one wave waits for her invite
+  def disk_wait;      10; end # how long to wait at the table for your disk to catch up
+
+  def say(msg)
+    echo "[boxrun] #{msg}"
+  end
+
+  def now; Time.now; end
+
+  def wait_secs(seconds)
+    deadline = now + seconds
+    until yield
+      return false if now > deadline
+
+      sleep 0.2
+    end
+    true
+  end
+
+  # ---- her table -----------------------------------------------------------------------------
+
+  def share_dir
+    File.join(DATA_DIR, XMLData.game.to_s, "healtable")
+  end
+
+  def read_json(path)
+    JSON.parse(File.read(path))
+  rescue StandardError
+    nil
+  end
+
+  def healers
+    Dir.glob(File.join(share_dir, "healer-*.json")).map { |f| read_json(f) }.compact
+  end
+
+  def fresh?(healer)
+    healer && now.to_f - healer['at'].to_f < fresh_seconds
+  end
+
+  # She's sitting at her table (busy healing someone or short of mana is fine for boxes).
+  def seated?(healer)
+    fresh?(healer) && ['open', 'busy', 'low mana'].include?(healer['status']) &&
+      healer['outside'].to_i.positive? && !healer['table'].to_s.empty?
+  end
+
+  def healer
+    healers.select { |h| seated?(h) }.max_by { |h| h['at'].to_f }
+  end
+
+  def why_none
+    list = healers
+    return "no healer file in #{share_dir}" if list.empty?
+
+    list.map do |h|
+      fresh?(h) ? "#{h['name']} is #{h['status']}" : "#{h['name']} last seen #{(now.to_f - h['at'].to_f).round}s ago"
+    end.join('; ')
+  end
+
+  def town(room)
+    room.location.to_s.sub(/\A(?:the )?(?:town|city|village|hamlet|free port|port) of /i, '')
+  end
+
+  # Rooms from here to `dest`, nil when it's in another town or there's no path.
+  def route_length(dest)
+    room = Room.current
+    target = Map[dest]
+    return nil unless room && target && !town(room).empty? && town(room) == town(target)
+    return 0 if room.id == dest
+
+    path = room.path_to(dest)
+    path ? path.size : nil
+  rescue StandardError
+    nil
+  end
+
+  def at_her_table?(healer)
+    XMLData.room_title.to_s.include?("[#{healer['table']}]") &&
+      (healer['name'] == Char.name || Array(GameObj.pcs).any? { |pc| pc.noun.to_s == healer['name'] })
+  end
+
+  # ---- game lines ----------------------------------------------------------------------------
+
+  def start_reader
+    @lines ||= []
+    @seq ||= 0
+    @reader = Thread.new do
+      loop do
+        line = get.to_s.strip
+        @seq += 1
+        @lines << [@seq, line]
+        @lines.shift while @lines.size > 300
+      end
+    end
+  end
+
+  def mark
+    @seq
+  end
+
+  # Lich's empty_hand / fill_hand read the game lines themselves, so the reader steps aside.
+  def without_reader
+    @reader&.kill
+    yield
+  ensure
+    start_reader
+  end
+
+  # Lines starting with "[" (room titles, LNet and other channels) never count.
+  def line_since(since, pattern)
+    hit = @lines.dup.find { |s, l| s > since && l !~ /\A\[/ && l =~ pattern }
+    hit && hit[1]
+  end
+
+  def wait_line(since, pattern, seconds)
+    line = nil
+    wait_secs(seconds) { (line = line_since(since, pattern)) }
+    line
+  end
+
+  def send_and_wait(cmd, pattern, seconds = 5)
+    waitrt?
+    m = mark
+    put cmd
+    wait_line(m, pattern, seconds)
+  end
+
+  # ---- getting in (go4heal's way) ------------------------------------------------------------
+
+  def go_pattern
+    /\AYou (?:and your group )?head over to the|\AYou wave to the people seated at|\AYou just asked for an invitation|\AI could not find|\AWhat were you referring|\AYou can't|\AWhere are you/
+  end
+
+  def invite_pattern
+    /waves? (?:at|to|for) you.{0,40}(?:invit|join)|waves you (?:over|in)/
+  end
+
+  def go_table(name)
+    waitrt?
+    m = mark
+    put "go #{name} table"
+    [m, wait_line(m, go_pattern, 10)]
+  end
+
+  def join_table(h)
+    name = h['name']
+    3.times do
+      return true if at_her_table?(h)
+
+      m, line = go_table(name)
+      case line
+      when /head over to/
+        wait_secs(4) { at_her_table?(h) }
+      when /You wave to the people seated at|You just asked for an invitation/
+        if wait_secs(wave_seconds) { at_her_table?(h) || line_since(m, invite_pattern) }
+          _, again = go_table(name) unless at_her_table?(h)
+          wait_secs(4) { at_her_table?(h) } if again =~ /head over to/
+        else
+          say "no invite from #{name} yet -- waiting for the table to drop the wave."
+          wait_line(m, /\ALooks like that table is ignoring you/, 75)
+        end
+      else
+        say "GO #{name.upcase} TABLE: #{line || 'no answer'}"
+        return false
+      end
+    end
+    at_her_table?(h)
+  end
+
+  # ---- your boxes ----------------------------------------------------------------------------
+
+  def box?(obj)
+    obj && obj.id && obj.type.to_s =~ /\bbox\b/ ? true : false
+  end
+
+  def my_disk
+    Array(GameObj.loot).find { |o| o.noun.to_s == 'disk' && o.name.to_s =~ /\b#{Regexp.escape(Char.name)}\b/ }
+  end
+
+  # The game's STOW LIST containers (Lich keeps them in StowList once it has seen the list).
+  # Fetched once, before the line reader starts: StowList.check reads the game lines itself.
+  def stow_containers
+    @stow ||= begin
+      list = Lich::Gemstone::StowList
+      list.check(silent: true, quiet: true) unless list.checked? && list.valid?
+      list.stow_list.values.compact
+    rescue StandardError
+      []
+    end
+  end
+
+  # eloot's overflow containers (":overflow_containers: pack, baldric, pouch"), matched like the
+  # game matches "adjective.noun".
+  def eloot_overflow
+    path = File.join(DATA_DIR, XMLData.game.to_s, Char.name, "eloot.yaml")
+    return [] unless File.exist?(path)
+
+    settings = YAML.safe_load(File.read(path), permitted_classes: [Symbol], aliases: true) || {}
+    words = (settings[:overflow_containers] || settings['overflow_containers']).to_s.split(',').map(&:strip).reject(&:empty?)
+    words.filter_map do |word|
+      *adjs, noun = word.downcase.split('.')
+      Array(GameObj.inv).find { |o| o.noun.to_s.downcase == noun && adjs.all? { |a| o.name.to_s.downcase.include?(a) } }
+    end
+  rescue StandardError
+    []
+  end
+
+  def containers
+    known = Array(GameObj.inv).select { |o| o.contents }
+    (stow_containers + eloot_overflow + known).uniq(&:id)
+  end
+
+  # LOOK IN, so Lich learns what's inside. Shown in the game window.
+  def look_in(container)
+    send_and_wait("look in ##{container.id}", /\AIn .* you see|\AIn the .*:|\AThere is nothing in|\AThat is closed|\AI could not find|\AYou can't|\AWhat were you/, 5)
+  end
+
+  # [[box, where], ...] -- where is "hand", "disk" or the container's name.
+  def find_boxes
+    found = []
+    [GameObj.right_hand, GameObj.left_hand].each { |h| found << [h, "hand"] if box?(h) }
+    if (disk = my_disk)
+      look_in(disk) if disk.contents.nil?
+      Array(disk.contents).each { |o| found << [o, "disk"] if box?(o) }
+    end
+    containers.each do |c|
+      look_in(c) if c.contents.nil?
+      Array(c.contents).each { |o| found << [o, c.name] if box?(o) }
+    end
+    found.uniq { |box, _| box.id }
+  end
+
+  def in_hand?(box)
+    [GameObj.right_hand, GameObj.left_hand].any? { |h| h && h.id == box.id }
+  end
+
+  def hands_full?
+    GameObj.right_hand&.id && GameObj.left_hand&.id
+  end
+
+  # Drops one box. True when it left your hands onto the table.
+  def drop_box(box, where)
+    unless in_hand?(box)
+      line = send_and_wait("get ##{box.id}", /\AYou (?:remove|pick up|get|grab)|\AGet what|\AI could not find|\AYou (?:can't|cannot) reach|\AYou need a free hand|\AYou are not able/)
+      wait_secs(3) { in_hand?(box) }
+      unless in_hand?(box)
+        say "couldn't get the #{box.name} (#{where}): #{line || 'no answer'}"
+        return false
+      end
+    end
+    line = send_and_wait("drop ##{box.id}", /\AYou drop|\ADrop what|\AI could not find|\AYou can't/)
+    wait_secs(3) { !in_hand?(box) }
+    return true unless in_hand?(box)
+
+    say "couldn't drop the #{box.name}: #{line || 'no answer'}"
+    false
+  end
+
+  def drop_all(boxes)
+    if boxes.any? { |_, where| where == "disk" } && !my_disk
+      say "waiting for your disk..."
+      wait_secs(disk_wait) { my_disk }
+    end
+    emptied = false
+    if hands_full? && boxes.any? { |box, _| !in_hand?(box) }
+      without_reader { empty_hand }
+      emptied = true
+    end
+    dropped = []
+    boxes.each do |box, where|
+      if where == "disk" && !my_disk
+        say "your disk never caught up; the #{box.name} stays in it."
+        next
+      end
+      dropped << box.name if drop_box(box, where)
+    end
+    without_reader { fill_hand } if emptied
+    dropped
+  end
+
+  # ---- the run -------------------------------------------------------------------------------
+
+  def finish(result)
+    $boxrun_result = result
+  end
+
+  def run(stay)
+    h = healer
+    unless h
+      say "no healer at her table (#{why_none}) -- keeping your boxes."
+      return finish('at_table' => false, 'dropped' => 0)
+    end
+    boxes = find_boxes
+    if boxes.empty? && !stay
+      say "no boxes to drop."
+      return finish('at_table' => at_her_table?(h), 'healer' => h['name'], 'table' => h['table'], 'dropped' => 0)
+    end
+
+    start = Room.current && Room.current.id
+    unless at_her_table?(h)
+      dist = route_length(h['outside'].to_i)
+      unless dist && dist <= max_rooms
+        say "#{h['name']}'s table is #{dist ? "#{dist} rooms" : 'not within reach'} from here -- keeping your boxes."
+        return finish('at_table' => false, 'healer' => h['name'], 'table' => h['table'], 'dropped' => 0)
+      end
+      say "taking #{boxes.size} box#{boxes.size == 1 ? '' : 'es'} to #{h['name']} at the #{h['table']}." unless boxes.empty?
+      say "going to #{h['name']} at the #{h['table']}." if boxes.empty?
+      Script.run("go2", h['outside'].to_s) unless Room.current && Room.current.id == h['outside'].to_i
+      unless Room.current && Room.current.id == h['outside'].to_i && join_table(h)
+        say "couldn't get to #{h['name']}'s table -- keeping your boxes."
+        walk_back(start) unless stay
+        return finish('at_table' => false, 'healer' => h['name'], 'table' => h['table'], 'dropped' => 0)
+      end
+    end
+
+    dropped = boxes.empty? ? [] : drop_all(boxes)
+    say "dropped #{dropped.size} at #{h['name']}'s table: #{dropped.join(', ')}." unless dropped.empty?
+    result = { 'at_table' => at_her_table?(h), 'healer' => h['name'], 'table' => h['table'], 'dropped' => dropped.size }
+    walk_back(start) unless stay
+    finish(result)
+  end
+
+  def walk_back(start)
+    return if start.nil? || (Room.current && Room.current.id == start)
+
+    Script.run("go2", start.to_s)
+  end
+
+  def show_list
+    h = healer
+    say(h ? "#{h['name']} is #{h['status']} at the #{h['table']} (outside: room #{h['outside']}, " \
+            "#{route_length(h['outside'].to_i) || 'not within reach'} rooms from here)." : "no healer at her table (#{why_none}).")
+    boxes = find_boxes
+    say(boxes.empty? ? "no boxes found." : "boxes: #{boxes.map { |b, where| "#{b.name} (#{where})" }.join('; ')}")
+  end
+
+  def main(arg)
+    instance_variables.each { |v| remove_instance_variable(v) }
+    $boxrun_result = nil
+    stow_containers # STOW LIST before the reader starts: Lich's own command reader would race it
+    start_reader
+    case arg.to_s.strip.downcase
+    when "" then run(false)
+    when "stay" then run(true)
+    when "list" then show_list
+    else say "Usage: ;boxrun (drop your boxes at the healer's table and come back), ;boxrun stay, ;boxrun list"
+    end
+  ensure
+    @reader&.kill
+  end
+end
+
+BoxRun.main(Script.current.vars[1])

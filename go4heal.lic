@@ -17,6 +17,9 @@
       a scar beside a wound doesn't matter, it goes with the wound and not to her, gswiki
       Empathic transfer; a scar alone needs one she can take), or you're missing at least
       blood_pct of your health and she's taking that much blood;
+    * or you're poisoned or diseased (your own status icons) and she can clear it (12/25). That
+      takes a spell, not a link, so she can do it even when she's full for you, and eherbs doesn't
+      buy a herb for either;
     * you're in the same town as her table and at most max_rooms rooms from the room outside it;
     * she isn't full for you: a free-account empath can heal one character at most twice in her
       last 10 heals (gswiki F2P_subscription), and her file lists who is full right now. That
@@ -150,6 +153,11 @@ module Go4Heal
     end
   end
 
+  # "poison" / "disease" while the game shows that status icon.
+  def ailments
+    { 'poison' => checkpoison, 'disease' => checkdisease }.select { |_kind, on| on }.keys
+  end
+
   # The body parts she'd take from you.
   def wanted(healer, inj)
     wounds = healer['wounds'].to_h
@@ -168,6 +176,16 @@ module Go4Heal
 
   def times_healed(healer)
     Array(healer['heals']).count(Char.name)
+  end
+
+  # 'refused': the game itself turned her down for you (12/23), whatever her own list counts.
+  def full_text(healer)
+    if Array(healer['refused']).include?(Char.name)
+      "the game won't let #{healer['name']} heal you again until she has healed others (the free-account limit)"
+    else
+      "#{healer['name']} has healed you #{times_healed(healer)} times in her last 10 heals (the free-account limit; " \
+        "it frees up as she heals your others)"
+    end
   end
 
   def missing_health
@@ -203,13 +221,15 @@ module Go4Heal
     XMLData.room_title.to_s =~ /Table\]/ ? true : false
   end
 
+  # 'cure_only': she isn't to link for a few HP when you only came to have something cleared.
   def write_request(status, at)
     @wrote = true
+    @told_ill = ailments
     write_json(my_file, {
                  'name' => Char.name, 'at' => at, 'status' => status,
                  'room' => (Room.current && Room.current.id),
                  'health' => checkhealth.to_i, 'max_health' => maxhealth.to_i,
-                 'injuries' => injuries
+                 'injuries' => injuries, 'ill' => @told_ill, 'cure_only' => @cure_only ? true : false
                })
   end
 
@@ -298,14 +318,16 @@ module Go4Heal
       return [:away] unless at_table_with?(name)
       return [:timeout] if now > deadline
 
+      # She casts until this file says it's gone (same 'at': it's still the same visit).
+      write_request('seated', since) if ailments != @told_ill
       sleep 1
     end
   end
 
   # ---- the trip ------------------------------------------------------------------------------
 
-  def plan_text(parts, blood)
-    list = parts.map { |p| words(p) }
+  def plan_text(parts, blood, cures = [])
+    list = cures + parts.map { |p| words(p) }
     list << "blood (#{missing_health} HP)" if blood
     list.join(', ')
   end
@@ -316,7 +338,8 @@ module Go4Heal
       return
     end
     inj = injuries
-    if inj.empty? && missing_health <= 0
+    ill = ailments
+    if inj.empty? && missing_health <= 0 && ill.empty?
       say "not hurt."
       return
     end
@@ -327,14 +350,18 @@ module Go4Heal
     end
     parts = wanted(h, inj)
     blood = blood_wanted?(h)
-    if parts.empty? && !blood
-      say "#{h['name']} can't heal what you have yet -- eherbs it is."
+    cures = ill & Array(h['cures'])
+    if parts.empty? && !blood && cures.empty?
+      say "#{h['name']} can't heal what you have yet#{" (#{ill.join(', ')})" unless ill.empty?} -- eherbs it is."
       return
     end
+    @cure_only = (parts.empty? && !blood) || full_for_me?(h)
     if full_for_me?(h)
-      say "#{h['name']} has healed you #{times_healed(h)} times in her last 10 heals (the free-account limit; it frees up " \
-          "as she heals your others) -- eherbs it is."
-      return
+      if cures.empty?
+        say "#{full_text(h)} -- eherbs it is."
+        return
+      end
+      say "#{full_text(h)}, but she can still clear the #{cures.join(' and ')}." unless parts.empty? && !blood
     end
     outside = h['outside'].to_i
     dist = route_length(outside)
@@ -344,7 +371,7 @@ module Go4Heal
     end
 
     start = Room.current.id
-    say "going to #{h['name']} at the #{h['table']} for #{plan_text(parts, blood)}."
+    say "going to #{h['name']} at the #{h['table']} for #{@cure_only ? cures.join(', ') : plan_text(parts, blood, cures)}."
     write_request('coming', now.to_f)
     result = trip(h['name'], outside)
     report(h['name'], inj, result)
@@ -390,11 +417,12 @@ module Go4Heal
   def show_status
     inj = injuries
     say "you: #{inj.empty? ? 'no wounds or scars' : inj.map { |p, (w, s)| "#{words(p)} #{w}/#{s}" }.join(', ')}; " \
-        "health #{checkhealth}/#{maxhealth}"
+        "health #{checkhealth}/#{maxhealth}#{"; #{ailments.join(' and ')}" unless ailments.empty?}"
     healers.each do |x|
       age = (now.to_f - x['at'].to_f).round
       say "#{x['name']}: #{x['status']} at #{x['table'] || "room #{x['room']}"} (written #{age}s ago), mana #{x['mana']}/#{x['max_mana']}, " \
-          "wounds #{x['wounds'].to_h.map { |k, v| "#{k} #{v}" }.join(' ')}, scars #{x['scars'].to_h.map { |k, v| "#{k} #{v}" }.join(' ')}, blood #{x['blood']}"
+          "wounds #{x['wounds'].to_h.map { |k, v| "#{k} #{v}" }.join(' ')}, scars #{x['scars'].to_h.map { |k, v| "#{k} #{v}" }.join(' ')}, blood #{x['blood']}, " \
+          "clears #{Array(x['cures']).empty? ? 'nothing' : Array(x['cures']).join(' ')}"
     end
     h = healer
     unless h
@@ -404,8 +432,10 @@ module Go4Heal
     parts = wanted(h, inj)
     blood = blood_wanted?(h)
     dist = route_length(h['outside'].to_i)
-    say "#{h['name']} has healed you #{times_healed(h)} times in her last 10 heals -- full for you until she heals others." if full_for_me?(h)
-    say "#{h['name']} would take: #{parts.empty? && !blood ? 'nothing' : plan_text(parts, blood)}; " \
+    say "#{full_text(h)}." if full_for_me?(h)
+    cures = ailments & Array(h['cures'])
+    say "#{h['name']} would #{"clear: #{cures.join(', ')}; " unless cures.empty?}take: " \
+        "#{parts.empty? && !blood ? 'nothing' : plan_text(parts, blood)}; " \
         "her table is #{dist ? "#{dist} rooms" : 'not within reach'} away (limit #{max_rooms})."
   end
 

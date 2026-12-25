@@ -60,6 +60,7 @@ end
 Script.run("bounty_chooser", reim ? "gem" : bounty_list)
 Script.run("buyitems") unless reim
 Script.run("ewaggle")
+Script.run("eherbs")  # again, in case the spell-up overextended and hurt the nerves (Hylotic 12/25)
 Script.run("timequit")
 
 # playsongs only when you're actually at the keyboard. Same afk_now UserVar that

@@ -1,0 +1,376 @@
+=begin
+  bless_dreaven.lic   (dreavening_weapon.lic until 12/20)
+
+  During a Dreavening, keeps your weapons in your hands so Dreaven's party blesses them --
+  both of them, if you carry two, and your shield too if you know Shield Bash (Noebbly).
+
+  How the bless goes (logs, every event since August): Kholac blesses the weapon in your
+  MAIN (right) hand twice, about 45 seconds apart. After the first pass his player whispers
+    (OOC) Kholac's player whispers, "Your weapon has been blessed. If you have another
+    weapon you want blessed be sure to move it to your main hand now."
+  and after the second
+    (OOC) Kholac's player whispers, "Your weapon has been blessed."
+  (Brayis 12/15 15:14:46 and 15:15:31: both passes hit the same maul because nothing moved.)
+
+  What it does: it's on in Dreaven's room and off everywhere else. The moment Dreaven is
+  in the room with you, that room counts as the Dreavening room; it stays on there (even
+  while he crawls under the table to hide and drops out of the room list) until you're in
+  any other room. While it's on:
+    * Right hand empty for 3 seconds in a row -> SWAP if a weapon is in your left hand,
+      else READY WEAPON. (;dreavening's eating does STOW RIGHT for the food and never puts
+      the weapon back; it holds the food the whole time it eats, hence the 3 s.)
+    * Left hand empty and your READY list has a secondary weapon -> READY 2WEAPON, once per
+      visit, so a two-weapon fighter (Eepo, two longswords) holds both. No secondary weapon,
+      but you know Shield Bash and your READY list has a shield -> READY SHIELD instead.
+    * First whisper with a weapon in your left hand -> SWAP, so the second pass blesses the
+      other weapon. Second whisper -> SWAP back, so the main weapon is in the main hand
+      again. Your READY shield is swapped the same way only if you know Shield Bash (Scott
+      12/20: "we want this on for Noebbly since he shield bashes"); anyone else's shield is
+      left alone.
+  A shield takes the bless: "A searing white light enfolds the faewood greatshield for a
+  moment and then appears to become incorporated into it." (36 times in the logs). One that
+  already has a bless refuses it: "...enfolds the villswood greatshield, but it quickly
+  returns to normal." (Noebbly 12/14 19:19, when LOOK showed "A faint aura of holy light").
+  Worn gear (12/24, Scott: "Yes, switch them"): Lysandar fights unarmed, and against undead it's
+  his worn gloves (punch, jab, grapple) and boots (kick) that need the bless. With only his
+  cestuses blessed, every hit still said "The gloves strike true, but the darkwoode shrugs off
+  some of the damage!"; all that bless added was holy water flares. So the characters in
+  worn_gear hold their gloves in the main hand for the first pass and their boots for the
+  second, and no weapon is readied. Kholac blesses both kinds: "...enfolds the sharkskin
+  gloves...", "...enfolds the rolaren-capped boots...". They come off only with Kholac in the
+  room and no prep, prerest, go2 or eloot running. They go back on after the second whisper,
+  when Kholac says "All done casting.", or when you leave the room. See bless_gear.lic.
+  Bows (Davu, 12/25): READY WEAPON puts a bow in the left hand, so it comes out and then gets the
+  SWAP above into the main hand. Davu-prep slings it and readies it into the left hand again
+  before the next hunt.
+  One-time whisper (12/25): the first time Davu sits at Dreaven's table he sends WHISPER DREAVEN
+  ADD 304, once ever, to opt in to the weapon bless. See dreaven_whisper below.
+  Anywhere else it does nothing at all, so it won't interfere with scrolls, wands,
+  instruments or anything else that has your hands. While it's on, ;playsongs puts away
+  an instrument that needs both hands (the drum) and waits until you leave the room,
+  instead of putting the weapon away for every song.
+
+  History: 10/25 and 10/27 versions tried to tell when a Dreavening was on from what
+  Dreaven said, and kept readying the weapon after it ended -- on 10/27 four times at the
+  lockers, 12 rooms away. His [Dreavening]-GSIV: lines are LNet chat that never reaches a
+  DownstreamHook, and the "is Dreaven here?" check broke when you were alone. Being in his
+  room is the whole test. Kholac's whispers are ordinary game lines (only read while on).
+  GameObj.pcs is nil, not [], when nobody else is in the room, hence the Array().
+
+  Usage:
+    ;bless_dreaven            start it (stays running; ;kill bless_dreaven stops it)
+  Every character starts it from the global autostart entry `notest dreavening bless_dreaven`
+  (not on the GS4 TEST instance, see notest.lic).
+
+  It never touches dreavening.lic. Tunables (below) are methods, so an edit applies the
+  next time the script starts.
+=end
+
+# seconds the right hand must stay empty before the weapon comes back out
+def hold_secs; 3; end
+
+# a whisper seen again within this many seconds is the same whisper (a second copy of the
+# line), not Kholac's next pass (those are ~45 s apart)
+def same_whisper_secs; 15; end
+
+# Kholac's whispers (methods, not constants: Lich keeps a script's constants between runs).
+# The more specific first-pass whisper must be tested before the plain one.
+def first_bless_rx; /player whispers, "Your weapon has been blessed\.\s+If you have another weapon/; end
+def last_bless_rx;  /player whispers, "Your weapon has been blessed\."/; end
+
+def dreaven_here?
+  Array(GameObj.pcs).any? { |pc| pc.noun == "Dreaven" }
+end
+
+def weapon_in_left?
+  !checkleft.nil? && GameObj.left_hand.type.to_s =~ /weapon/ ? true : false
+end
+
+# An item on your READY list (:secondary_weapon, :shield), or nil. Lich fills ReadyList
+# from a quiet READY LIST when it hasn't seen one this session.
+def ready_item(slot)
+  ReadyList.check(silent: true, quiet: true) unless ReadyList.valid?
+  ReadyList.ready_list[slot]
+rescue StandardError
+  nil
+end
+
+# Shield bashers want the shield blessed too (only Noebbly has ranks, 12/20).
+def bless_shield?
+  Shield.known?("bash")
+rescue StandardError
+  false
+end
+
+# Your READY shield is in the left hand.
+def shield_in_left?
+  return false if checkleft.nil?
+  shield = ready_item(:shield)
+  !shield.nil? && shield.id == GameObj.left_hand.id
+end
+
+# Worn pieces to have blessed instead of weapons, by noun, the most important first.
+def worn_gear
+  { "Lysandar" => %w[gloves boots] }[Char.name]
+end
+
+# What was taken off, for bless_gear.lic to put back on.
+def gear_file
+  File.join(DATA_DIR, XMLData.game, Char.name, "bless_gear.yaml")
+end
+
+def gear_in?(hand, piece)
+  !hand.nil? && !hand.id.nil? && hand.id.to_s == piece["id"].to_s
+end
+
+def gear_held?(piece)
+  gear_in?(GameObj.right_hand, piece) || gear_in?(GameObj.left_hand, piece)
+end
+
+def weapon_in_hand?
+  [GameObj.right_hand, GameObj.left_hand].any? { |hand| hand && hand.type.to_s =~ /weapon/ }
+end
+
+def kholac_here?
+  Array(GameObj.pcs).any? { |pc| pc.noun == "Kholac" }
+end
+
+# Something else needs your hands, or is about to walk you off.
+def gear_busy?
+  ["#{Char.name}-prep", "#{Char.name}-prerest", "go2", "eloot"].any? { |name| Script.running?(name) }
+end
+
+# Kholac is through with everybody (logged after the second whisper at every event).
+def all_done_rx; /Kholac says, "All done casting\./; end
+
+# secs after the first pass to give up on the second (the longest gap logged is about 3 min)
+def second_pass_limit; 600; end
+
+# Takes the worn pieces off, into your hands. They're written down first, so bless_gear can put
+# them back whatever happens. Returns the pieces now held; nil = hands full, try again.
+def take_off_gear
+  fput "store all" if weapon_in_hand?
+  return nil if checkright || checkleft
+
+  worn = worn_gear.map { |noun| Array(GameObj.inv).find { |item| item.noun == noun } }.compact
+  return [] if worn.empty?
+
+  pieces = worn.map { |item| { "id" => item.id.to_s, "noun" => item.noun, "name" => item.name } }
+  File.write(gear_file, pieces.to_yaml)
+  pieces.select do |piece|
+    waitrt?
+    fput "remove ##{piece['id']}"
+    12.times { gear_held?(piece) ? break : sleep(0.25) }
+    gear_held?(piece)
+  end
+end
+
+# Gets the piece into the main hand. Food in the way is left alone: dreavening is eating it.
+def gear_to_main_hand(piece)
+  return if gear_in?(GameObj.right_hand, piece)
+
+  waitrt?
+  if gear_in?(GameObj.left_hand, piece)
+    fput "swap"
+  elsif checkright.nil?
+    fput "get ##{piece['id']}"
+  end
+end
+
+# Whispered to Dreaven once ever, by character. Scott 12/25, for Davu: "do this ONCE `whisper
+# dreaven add 304` during the next dreavening so that we can be sure to get the bless". Dreaven
+# keeps it: "Your saved settings. These settings are saved until you change them. Opted In: 304."
+def dreaven_whisper
+  { "Davu" => "add 304" }[Char.name]
+end
+
+# This file exists = the whisper has been sent.
+def whisper_file
+  File.join(DATA_DIR, XMLData.game, Char.name, "dreaven_whispered.txt")
+end
+
+# At a table with him (go4dreavening's test), not just in a room he's passing through.
+def whisper_due?
+  !dreaven_whisper.nil? && dreaven_here? && XMLData.room_title.to_s =~ /Table\]/ && !File.exist?(whisper_file)
+end
+
+# Written down before it's sent, so nothing can make it go out twice. Only when the game says he
+# isn't there does it come off again, for another try.
+def whisper_once
+  File.write(whisper_file, "#{Time.now} whisper dreaven #{dreaven_whisper}\n")
+  echo "bless_dreaven: opting in to Dreaven's weapon bless (just this once)."
+  reply = dothistimeout("whisper dreaven #{dreaven_whisper}", 5, /You quietly whisper to Dreaven|Who are you trying to whisper to\?/)
+  File.delete(whisper_file) if reply =~ /Who are you trying/
+end
+
+# What the first whisper may swap into the main hand.
+def swappable_in_left?
+  weapon_in_left? || (bless_shield? && shield_in_left?)
+end
+
+# $bless_dreaven_on: true while it's on. playsongs reads it: a two-handed instrument (the
+# drum) would put the weapon away for every song and this would take it back out 3 s later
+# (12/11 23:39-23:46, Fizzlestiks, every 30 s until playsongs was killed), so playsongs waits.
+$bless_dreaven_on = nil
+before_dying { $bless_dreaven_on = nil }
+
+# Which version of this file is running; bless_gear restarts it when the file has changed since.
+$bless_dreaven_version = (File.mtime(File.join(SCRIPT_DIR, "custom", "bless_dreaven.lic")).to_i rescue nil)
+
+require "yaml"
+# Taken off and never put back on (killed or logged out during a Dreavening)?
+Script.run("bless_gear") if worn_gear && File.exist?(gear_file)
+
+echo "bless_dreaven: will keep your weapons in hand (and swap for a second bless) while you're in Dreaven's room."
+
+# XMLData.room_count goes up every time you move, so it names "this visit to this room"
+dreaven_room = nil
+visit = nil            # the dreaven_room the per-visit state below belongs to
+empty_since = nil
+secondary_tried = false
+swapped_for = nil      # id of the blessed weapon moved to the left hand by the first whisper
+first_seen_at = nil     # when the first-pass whisper was last acted on
+gear = nil             # worn_gear: the pieces held, nil until they're off
+gear_state = :worn     # this visit: :worn, :held, :done, or :weapons (couldn't take them off)
+gear_tries = 0
+gear_first_at = nil    # when the first pass came
+gear_retry_at = 0.0    # not before this for another go at putting them back on
+loop do
+  sleep 1
+  lines = []
+  while (line = get?)
+    lines << line
+  end
+
+  dreaven_room = XMLData.room_count if dreaven_here?
+  $bless_dreaven_on = dreaven_room == XMLData.room_count && !dead?
+  unless $bless_dreaven_on
+    empty_since = nil
+    # Left the room with the gear still off.
+    if worn_gear && Time.now.to_f >= gear_retry_at && !dead? && File.exist?(gear_file)
+      Script.run("bless_gear")
+      gear_retry_at = Time.now.to_f + 60
+    end
+    next
+  end
+
+  if visit != dreaven_room
+    visit = dreaven_room
+    secondary_tried = false
+    swapped_for = nil
+    gear = nil
+    gear_state = :worn
+    gear_tries = 0
+    gear_first_at = nil
+  end
+
+  whisper_once if whisper_due?
+
+  # Worn gear instead of weapons (Lysandar)
+  if worn_gear && gear_state != :weapons
+    if gear_state == :worn && kholac_here? && !gear_busy?
+      armed = weapon_in_hand?
+      gear = take_off_gear
+      gear_tries += 1 if armed || gear
+      if gear && gear.any? { |piece| piece["noun"] == worn_gear.first }
+        gear_state = :held
+        echo "bless_dreaven: holding your #{gear.map { |piece| piece['noun'] }.join(' and ')} for Kholac's blesses."
+      elsif gear || gear_tries >= 3
+        echo "bless_dreaven: couldn't take off your #{worn_gear.first} -- readying your weapons instead."
+        Script.run("bless_gear")
+        gear_state = :weapons
+      end
+    elsif gear_state == :held
+      finished = false
+      lines.each do |text|
+        if text =~ first_bless_rx
+          next if gear_first_at && Time.now.to_f - gear_first_at < same_whisper_secs
+          gear_first_at = Time.now.to_f
+          blessed = gear.find { |piece| gear_in?(GameObj.right_hand, piece) }
+          next if blessed.nil?
+          blessed["blessed"] = true
+          echo "bless_dreaven: your #{blessed['noun']} are blessed."
+        elsif text =~ last_bless_rx || text =~ all_done_rx
+          finished = true
+        end
+      end
+      wanted = gear.find { |piece| !piece["blessed"] }
+      # No file = Lysandar-prep or -prerest has already put them back on.
+      finished ||= wanted.nil? || !File.exist?(gear_file) || gear_busy?
+      finished ||= !gear_first_at.nil? && Time.now.to_f - gear_first_at > second_pass_limit
+      if finished
+        echo "bless_dreaven: putting your #{gear.map { |piece| piece['noun'] }.join(' and ')} back on."
+        Script.run("bless_gear")
+        gear_retry_at = Time.now.to_f + 60
+        gear_state = :done
+      elsif checkright.nil? && !gear_in?(GameObj.left_hand, wanted)
+        # dreavening puts away what's in the main hand to eat: the same wait as for a weapon
+        empty_since ||= Time.now.to_f
+        if Time.now.to_f - empty_since >= hold_secs
+          empty_since = nil
+          gear_to_main_hand(wanted)
+        end
+      else
+        empty_since = nil
+        gear_to_main_hand(wanted)
+        other = gear.find { |piece| !gear_held?(piece) }
+        fput "get ##{other['id']}" if other && checkleft.nil? && gear_in?(GameObj.right_hand, wanted)
+      end
+    end
+    next unless gear_state == :weapons
+  end
+
+  # Kholac's whispers
+  lines.each do |text|
+    if text =~ first_bless_rx
+      next if first_seen_at && Time.now.to_f - first_seen_at < same_whisper_secs
+      first_seen_at = Time.now.to_f
+      next unless checkright && swappable_in_left?
+      waitrt?
+      swapped_for = GameObj.right_hand.id
+      echo "bless_dreaven: #{checkright} is blessed -- swapping #{checkleft} into the main hand for the next bless."
+      fput "swap"
+    elsif text =~ last_bless_rx
+      if swapped_for && checkright && GameObj.left_hand&.id == swapped_for
+        waitrt?
+        echo "bless_dreaven: both weapons blessed -- swapping back."
+        fput "swap"
+      end
+      swapped_for = nil
+    end
+  end
+
+  # right (main) hand
+  if checkright.nil?
+    empty_since ||= Time.now.to_f
+    next if Time.now.to_f - empty_since < hold_secs
+
+    waitrt?
+    if weapon_in_left?
+      echo "bless_dreaven: weapon is in your left hand -- swapping it to the main hand."
+      fput "swap"
+    else
+      echo "bless_dreaven: right hand is empty in Dreaven's room -- readying your weapon."
+      fput "ready weapon"
+    end
+    empty_since = nil
+    sleep 5 # give it time to land before looking again
+    next
+  end
+  empty_since = nil
+
+  # left hand: a second weapon on the READY list goes in it (or a shield basher's shield),
+  # so the swap has something to swap
+  next unless checkleft.nil? && !secondary_tried
+  secondary_tried = true
+  second = ready_item(:secondary_weapon)
+  if second && second.id != GameObj.right_hand.id
+    waitrt?
+    echo "bless_dreaven: readying your secondary weapon (#{second.name}) so it gets blessed too."
+    fput "ready 2weapon"
+  elsif bless_shield? && (shield = ready_item(:shield)) && shield.id != GameObj.right_hand.id
+    waitrt?
+    echo "bless_dreaven: readying your shield (#{shield.name}) so it gets blessed too (Shield Bash)."
+    fput "ready shield"
+  end
+end

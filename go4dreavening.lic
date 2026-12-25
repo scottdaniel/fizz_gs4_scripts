@@ -13,7 +13,7 @@
     19:14:06  (in the room) Dreaven exclaims, "That's everything for everyone!"
     19:14:17  "THIS DREAVENING IS FINISHED."
   lnet.lic hands those channel lines to every running script (Script.new_downstream), so this
-  reads them with get. A DownstreamHook never sees them (see dreavening_weapon's 10/27 history).
+  reads them with get. A DownstreamHook never sees them (see bless_dreaven's 10/27 history).
 
   Every character runs it (;afk on starts it, ;afk off stops it; free accounts first, from
   12/08; Fizzlestiks 12/11; everyone 12/12). Since 12/13 it goes from any town this side of the
@@ -61,7 +61,7 @@
     * Too late (STARTING FINAL GROUP before you're seated) or anything else going wrong: bigshot
       is unpaused either way, and real trouble goes to Discord through deadexit.
     * The group handling at the table (GROUP CLOSE etc.), the spell durations whisper and
-      weapon readying are dreavening.lic's and dreavening_weapon.lic's job (both autostart).
+      weapon readying are dreavening.lic's and bless_dreaven.lic's job (both autostart).
       This starts dreavening if it isn't running.
     * While fizzbounty or ebounty drives bigshot (bounty mode reads $bigshot_should_rest as
       "bounty done"), or reimshot is in a Reim run, it leaves the event alone.

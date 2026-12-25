@@ -1,9 +1,20 @@
 #Htrow-prep.lic
-#Two-handed-weapon Sorcerer version of Brayis-prep.lic (Htrowelzzif). No Magic
+#Sword-and-shield Sorcerer version of Brayis-prep.lic (Htrowelzzif). No Magic
 #Item Use, so no gold coin and no wands -- gearing up is clearing hands,
-#rubbing the five items that work without it, and READY 2WEAP.
+#rubbing the five items that work without it, and GIRD.
 
 module HtrowPrep
+
+# On the darkwood and ghoul_master profiles she may be following Noebbly, who shares his bounties: he walks the
+# group to the guild and has the taskmaster ADD everyone without a task (12/23, Scott: "Yes, share
+# them"). So this waits for him before anything is rubbed or readied, and goes straight on when
+# nobody she follows shares any. Only those two (ghoul_master since 12/25), because they're the only profiles
+# her prerest turns bounties in on. See share_bounty.lic; Lysandar-prep does the same.
+def self.noebbly_hunt?
+  op = (UserVars.op rescue nil)
+  op.is_a?(Hash) && %w[darkwood ghoul_master].include?(op['profile_current'].to_s.strip.downcase)
+end
+Script.run("share_bounty", "follow") if noebbly_hunt?
 
 # clear hands 
 fput "store all"
@@ -36,9 +47,32 @@ end
 # weapon and shield
 fput "gird"
 
+# No weapon in the right hand: it's really gone (disarmed and never recovered,
+# or her READY weapon setting points at something that isn't there). Don't let
+# bigshot walk back out bare-handed -- stop it here, in town, the same way
+# Brayis-prep.lic does. This runs before any travel (bigshot's
+# hunting_prep_commands happen at the start of pre_hunt). Right hand only: the
+# shield is in the left, and the attack script checks the same hand.
+pause 0.5
+if checkright.nil?
+  echo "Htrow-prep: no weapon in the right hand after GIRD -- stopping bigshot. " \
+       "Check the weapon setting (READY LIST)."
+  Script.kill("bigshot") if Script.running?("bigshot")
+  exit
+end
+
 # Puts away loot eloot has no room for and unpauses it, so a full cloak can't
 # leave you fighting with your hands full (see eloot_guard.lic).
 Script.start("eloot_guard") unless Script.running?("eloot_guard")
+
+# An open gem order goes in a file Noebbly reads, so he holds those gems back from his sale and
+# hands them over at rest, the same as for Brayis and Hylotic (gem_orders.lic; gem_catch accepts
+# them). Her last one, 8 clear topazes from 11/08, was filled on 12/21; this is for any later one.
+# Noebbly can only have her added to his task once that order is done.
+if noebbly_hunt?
+  Script.run("gem_orders", "post")
+  Script.start("gem_catch") unless Script.running?("gem_catch")
+end
 
 # Rescue-child bounty: when the child finds you mid-hunt, stop and run echild right there
 # instead of hunting on with her in tow (two children died that way 11/07; see child_watch.lic;

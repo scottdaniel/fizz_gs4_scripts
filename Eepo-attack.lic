@@ -1,25 +1,27 @@
 # Eepo-attack.lic
-# Bigshot custom attack routine for Eepo (Rogue, two longswords). Drop it into a bigshot
-# hunting-commands list as a single command, replacing "surge(!surge s30), attack (xx)":
+# Bigshot custom attack routine for Eepo (Rogue, two longswords). In a bigshot profile:
 #
-#   script Eepo-attack
+#   hunting_commands: script Eepo-attack
 #
 # bigshot pauses itself, runs this once against the target it already has locked, then
 # resumes to loot / wander / retarget -- so this does exactly ONE attack decision per
 # call and returns; bigshot re-invokes it every pass while the target is still up. Same
 # shape as Fizzlestiks-attack.lic.
 #
-# Each pass: Surge of Strength first if it isn't already running AND Lich's own
-# CMan.available? says it can be used right now (known, 30 stamina, not overexerted --
-# no hardcoded stamina number here to drift out of date; that is the old "!surge s30"
-# gate), then one plain attack, the way the profile did a surge and then attacks.
-# Eepo's only CMan is Surge of Strength 3/5 (11/03), so there is nothing else to weave in.
+# Each pass: stance offensive, Surge of Strength if it isn't already running and Lich's
+# CMan.available? says it can be used (known, 30 stamina, off its recovery, not
+# overexerted), then one ATTACK. One ATTACK swings both swords: 11/03 "You swing a bright
+# sapphire-hilted longsword..." then "You swing a lion-crested beveled vultite longsword...",
+# one 4 s roundtime.
 #
-# Written 11/19 from the 11/03 profile line and log (cman surge: "You focus deep within
-# yourself..."); NOT run live yet.
+# Surge of Strength (CMAN HELP, 11/03): 30 stamina, Enhance Strength for 90 s, recovery 180 s
+# during which a re-use costs double. CMan.available? is false during that recovery, so it is
+# used once every 3 minutes at most. Use text: "You focus deep within yourself, searching for
+# untapped sources of strength." / "You feel significantly stronger." Eepo's only CMan (3/5).
 #
-# Disarm: nothing in the RIGHT hand means a sword is gone. Tries READY WEAPON once; if
-# that fails too, asks bigshot to rest instead of punching -- Brayis died doing that.
+# Disarm: an empty hand means a sword is gone (a death dirge sings weapons "into the
+# shadows"). Tries GIRD once; if a hand is still empty, asks bigshot to rest instead of
+# fighting on -- Brayis died fighting bare-fisted. RECOVER ITEM in the room it happened.
 
 # --- helpers -----------------------------------------------------------------
 
@@ -48,8 +50,18 @@ def try_surge
   !CMan.use("surge").nil?
 end
 
-def handle_disarmed
-  echo "########## NO WEAPON IN RIGHT HAND -- not fighting bare-fisted ##########"
+# @return [Array<String>] "right"/"left" for each empty hand
+def eepo_empty_hands
+  hands = []
+  hands << "right" if checkright.nil?
+  hands << "left" if checkleft.nil?
+  hands
+end
+
+def handle_disarmed(hands)
+  room = Room.current&.id
+  echo "########## NO SWORD IN #{hands.join(' AND ').upcase} HAND -- not fighting on ##########"
+  echo "## noticed in room #{room || 'unknown'}: RECOVER ITEM there to get it back"
   echo "## asking bigshot to rest"
   $bigshot_should_rest = true
   $rest_reason = "Disarmed"
@@ -69,11 +81,11 @@ waitrt?
 
 exit if target_dead?(foe)
 
-if checkright.nil?
-  fput "ready weapon"
+unless eepo_empty_hands.empty?
+  fput "gird"
   pause 0.5
-  if checkright.nil?
-    handle_disarmed
+  unless eepo_empty_hands.empty?
+    handle_disarmed(eepo_empty_hands)
     exit
   end
 end

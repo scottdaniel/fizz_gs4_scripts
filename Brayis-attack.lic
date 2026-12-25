@@ -13,9 +13,11 @@
 # Decision each pass:
 #
 #   stance offensive (once, if not already), then the first of these that fits.
-#   Every maneuver that costs stamina (bull rush, staggering blow) leaves
-#   STAMINA_RESERVE (40) untouched (12/15, Scott: "we should keep a reserve of
-#   40 stamina for it's attacks" -- Executioner's Stance, set in Brayis-prep).
+#   No stamina is held back (since 12/21): bull rush and staggering blow go
+#   whenever he can pay for them. From 12/15 he kept 40 for Executioner's Stance
+#   follow-ups, but CMAN HELP lists stamina only for entering the stance (20), and
+#   the 40 cost him two or three staggering blows a hunt. In 259 hunts, 87% of his
+#   first three creatures got one, but only about 28% from the seventh on.
 #
 #   two or more live creatures and at least two of them still on their feet:
 #     CMAN BULLRUSH (12/15, Scott: "bull rush should be used like mstrike when
@@ -26,10 +28,15 @@
 #     down and staggered. Aimed at the target if it's standing, else at a
 #     standing one. Prone is read the way bigshot reads it (npc_prone?).
 #
-#   two or more live creatures, Multi-Strike off cooldown, not Overexerted:
-#     MSTRIKE (12/09, Scott: "Brayis also has multi opponent combat ranks of 15
-#     so he can mstrike 3 opponents at once"). Plain MSTRIKE is an open
-#     (unfocused) ATTACK; 15 ranks reach 3 creatures, while a focused MSTRIKE
+#   FOUR or more live creatures, Multi-Strike off cooldown, not Overexerted:
+#     MSTRIKE. Two or more until 12/21, when his logs since 12/15 showed it is no
+#     faster than single swings (20 damage per second of roundtime to ATTACK's 21:
+#     8 s for two swings, 11 s for three) and that Executioner's Stance never
+#     follows an MSTRIKE kill (0 of 147, against 43% after a single swing).
+#     Scott: "only do it if it's 4 or more enemies. 3 or less we'll keep doing
+#     staggering blows". It came in 12/09 (Scott: "Brayis also has multi opponent
+#     combat ranks of 15 so he can mstrike 3 opponents at once"). Plain MSTRIKE is
+#     an open (unfocused) ATTACK; 15 ranks reach 3 creatures, while a focused MSTRIKE
 #     on one target stays a single swing until 30 ranks (gswiki MOC page). Same
 #     gate as bigshot's cmd_mstrike and Lysandar-attack: never during the
 #     cooldown (that's how muscles get popped), never at a nest. If the game
@@ -55,8 +62,7 @@
 #     08:31, and at 0 ranks the game still lets him try -- "It's a bit trickier
 #     than it looked, your body goes wide and you land in a heap on the
 #     ground." on every try that morning -- so with no ranks it is never sent.
-#     With ranks, and stamina - TACKLE_STAMINA_COST >= STAMINA_RESERVE:
-#     cman tackle. The game itself is the source
+#     With ranks, and TACKLE_STAMINA_COST stamina: cman tackle. The game itself is the source
 #     of truth for whether the target is already down -- see ALREADY_DOWN_MSG
 #     below -- so this always attempts the tackle rather than trusting a
 #     remembered flag. Once the target actually goes down (this attempt or an
@@ -191,8 +197,16 @@
 
 TACKLE_STAMINA_COST = 7 unless defined?(TACKLE_STAMINA_COST)
 
-# Stamina no maneuver here may spend (12/15, kept for Executioner's Stance).
-STAMINA_RESERVE = 40 unless defined?(STAMINA_RESERVE)
+# Live creatures in the room before he uses MSTRIKE / BULLRUSH. Methods, not
+# constants, so an edit applies on the next pass (Lich keeps constants until it
+# restarts).
+def mstrike_min_creatures
+  4
+end
+
+def bullrush_min_creatures
+  2
+end
 
 # Costs from CMAN HELP (12/14-12/15 logs).
 SBLOW_STAMINA_COST    = 15 unless defined?(SBLOW_STAMINA_COST)
@@ -345,10 +359,6 @@ end
 
 # --- multi-strike ------------------------------------------------------------
 
-# Open MSTRIKE only with at least this many live creatures in the room
-# (bigshot's "Unfocused MStrike when Creatures >=" default).
-MSTRIKE_MIN_CREATURES = 2 unless defined?(MSTRIKE_MIN_CREATURES)
-
 # The refusal when nothing in the room can be hit (Brayis 10/13, gswiki); no
 # roundtime, so it must not end the pass or bigshot re-invokes at once.
 NOTHING_TO_HIT_MSG = /You spin about but don't see anything to hit!/ unless defined?(NOTHING_TO_HIT_MSG)
@@ -365,7 +375,7 @@ def mstrike_ready?
   live = live_targets
   return false if live.any? { |t| t.noun.to_s =~ /nest/i }
 
-  live.size >= MSTRIKE_MIN_CREATURES
+  live.size >= mstrike_min_creatures
 rescue StandardError
   false
 end
@@ -406,18 +416,17 @@ rescue StandardError
   !!(foe.status.to_s =~ PRONE_REGEX)
 end
 
-# Would spending `cost` stamina still leave STAMINA_RESERVE?
-def above_reserve?(cost)
-  checkstamina.to_i - cost >= STAMINA_RESERVE
+# Can he pay for it right now?
+def stamina_for?(cost)
+  checkstamina.to_i >= cost
 end
 
-# Known, off cooldown, not Overexerted, not recently refused, and the reserve
-# survives paying for it.
+# Known, off cooldown, not Overexerted, not recently refused, and he can pay.
 def cman_ready?(name, cost)
   off = $brayis_cman_off[name]
   return false if off && Time.now - off < CMAN_SKIP_SECS
   return false unless CMan.available?(name)
-  above_reserve?(cost)
+  stamina_for?(cost)
 rescue StandardError
   false
 end
@@ -454,7 +463,7 @@ end
 # The creature to rush, or nil when fewer than two live creatures are standing.
 def bullrush_target(foe)
   live = live_targets
-  return nil if live.size < MSTRIKE_MIN_CREATURES
+  return nil if live.size < bullrush_min_creatures
   return nil if live.any? { |t| t.noun.to_s =~ /nest/i }
 
   standing = live.reject { |t| npc_prone?(t) }
@@ -561,7 +570,7 @@ elsif mstrike_ready?
   mstrike_or_attack(foe)
 elsif opener_ready?(foe)
   sblow_or_attack(foe)
-elsif tackle_known? && above_reserve?(TACKLE_STAMINA_COST) && !tackle_immune?(foe)
+elsif tackle_known? && stamina_for?(TACKLE_STAMINA_COST) && !tackle_immune?(foe)
   tackle_then_maybe_finish(foe)
 else
   finish_attack(foe)

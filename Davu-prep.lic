@@ -9,6 +9,12 @@
 
 module DavuPrep
 
+# When he leads (12/25, zombies with Brayis and Hylotic, Scott: "make Davu the leader since he
+# can use bounty boosts to get zombie bounties"), he walks the group to the guild and has them
+# added to his task before anything is rubbed or readied. Does nothing alone, or without a task
+# that can be shared (see share_bounty.lic).
+Script.run("share_bounty", "lead")
+
 # clear hands -- "store weapon" slings the bow first, so "stow all" only mops
 # up whatever else is in a hand (a bow can't fire with the right hand full).
 fput "store weapon"

@@ -4,8 +4,13 @@
         game: gemstone
         tags: alchemy, guild, bigshot, hunting, afk
     requires: Lich > 5.14.2, bigshot, fizzarts, go2 (and fizzfuse, if mdemon_refresh runs)
-     version: 0.13
+     version: 0.14
         note: Written with assistance from Claude (Anthropic).
+
+  0.14 (12/21, Scott): ;fizzfletch now stops before a rank would take your field exp past its maximum (a
+  rank gives exp equal to its number). When it stops for that, nothing new starts, guild work included,
+  until your mind has drained to 50%. (Before, fletching had no mind limit and guild work went ahead on a
+  full mind.) Hunts already waited for the profile's rest-till figure.
 
   0.13 (12/19, Scott): protective spells are checked before every hunt, once the waits and any fletching are
   over and you are in the resting room. On 12/18 09:26 every one of them ran out together while ;fizzfletch cut
@@ -22,9 +27,10 @@
 
   0.11 (12/13, Scott): waits are spent fletching. While it waits (for mind, mana or spirit, or for
   go4invoker) it runs ;fizzfletch, which cuts and throws away arrow shafts for the Fletching artisan skill,
-  and tells it to put things away when the wait is over or the guild is ready. There is no mind limit
-  (removed 12/14); with `;vars set fizzfletch_mind=N`, once fletching has filled your mind to N% there is no
-  more until after the next hunt. `;fizzcycle nofletch` turns it off. A failure
+  and tells it to put things away when the wait is over or the guild is ready. It stops when the next rank
+  won't fit (see 0.14; `;vars set fizzfletch_mind=N` for another limit), and then there is no more until after
+  the next hunt.
+  `;fizzcycle nofletch` turns it off. A failure
   (no wood, no trash, a missing tool) puts it off 30 minutes; after 3 it is off for the run.
   The mind wait now reads your field exp, as bigshot does, not the mind bar (90% on the bar was 88% on
   EXP, 12/13).
@@ -127,6 +133,7 @@ module FizzCycle
   def self.max_empty_hunts;      3; end
   def self.fletch_pause_seconds; 5 * 60; end  # after a fizzfletch that left almost at once
   def self.fletch_lead_seconds;  3 * 60; end  # none this close to an invoker visit
+  def self.fletch_drain_to;     50; end     # a mind fletching filled rests down to this first
   def self.refresh_wait_seconds; 90; end
   def self.reim_check_seconds;   10 * 60; end # Reim is asked about this often while it's what we hunt
   def self.reim_backoff_seconds; 15 * 60; end # and this often after "can't hunt it now"
@@ -265,6 +272,7 @@ module FizzCycle
 
   # What bigshot's own rest would still be waiting for ([key, words]), or nil.
   def self.waiting_for
+    return [:drain, "your mind to drop to #{fletch_drain_to}% (now #{field_percent.ceil}%): fletching filled it"] if draining?
     mind = number("rest_till_exp", 100)
     return [:mind, "your mind to drop to #{mind}% (now #{field_percent.ceil}%)"] if field_percent > mind
     mana = number("rest_till_mana", 0)
@@ -330,7 +338,7 @@ module FizzCycle
 
   # --- fizzfletch: something for your hands during a wait -----------------------------
 
-  # The same setting ;fizzfletch reads. 100 = your mind never stops it.
+  # The same setting ;fizzfletch reads: its limit, which it won't let a rank take your mind past.
   def self.fletch_mind
     value = UserVars.fizzfletch_mind.to_s.strip
     value =~ /\A\d+\z/ ? value.to_i : 100
@@ -347,12 +355,21 @@ module FizzCycle
     mdemon? && $mdemon_needs_rune == false && MdemonRefresh.refresh_due?
   end
 
+  # True from when fletching fills your mind until it has drained to fletch_drain_to (Scott 12/21). A global,
+  # so restarting this script doesn't forget it.
+  def self.draining?
+    $fizzfletch_drain = false if $fizzfletch_drain && field_percent <= fletch_drain_to
+    !!$fizzfletch_drain
+  end
+
   def self.fletch_due?
     return false unless @fletch && @fletch_failures < max_craft_failures && Time.now >= @next_fletch
     return false if @fletch_full || winding_down? || invoker_due_within?(fletch_lead_seconds)
     return false if refresh_due_now?
     return false unless Script.exists?("fizzfletch") && !Script.running?("fizzfletch")
-    fletch_mind >= 100 || field_percent < fletch_mind - 5
+    # No room for the next rank (the ceiling is fizzfletch's, from its last run), or still draining.
+    return false if draining? || ($fizzfletch_ceiling && XMLData.field_exp.to_i > $fizzfletch_ceiling)
+    field_percent < fletch_mind - 5
   end
 
   # Why a running fizzfletch should put its things away now, or nil. It watches your mind, the
@@ -386,6 +403,9 @@ module FizzCycle
     @said = nil
     @homed = false if $fizzfletch_stranded # killed on its shop trip: we walk you back
     @next_fletch = Time.now + 60
+    # fizzfletch stops once your mind is full (12/21). Whether that's why it ended or it was wrapping up just
+    # then, nothing new starts until the mind has drained (see draining?) and there's no more fletching.
+    $fizzfletch_drain = @fletch_full = true if $fizzfletch_result == :mind || field_percent >= fletch_mind
     case $fizzfletch_result
     when :mind then @fletch_full = true
     when :wrap, :left, :unsafe, :busy, :hands_full
@@ -723,7 +743,7 @@ module FizzCycle
     # After guild work it's the hunt's turn. Only a full mind sends you back to the guild instead
     # (it drains there too); mana and spirit are rested for, or guild work with no waits (Guild
     # Night vouchers) would drain your mana and never let a hunt start.
-    if craft_due? && !(@hunt_next && waiting&.first != :mind)
+    if craft_due? && !draining? && !(@hunt_next && waiting&.first != :mind)
       @said = nil
       craft
       @hunt_next = true

@@ -1,0 +1,100 @@
+=begin
+  bless_gear.lic
+
+  Puts back on whatever bless_dreaven took off to have it blessed (Lysandar's gloves and
+  boots, 12/24). Does nothing, at once, when nothing was taken off.
+
+  bless_dreaven writes the pieces down in data/GSIV/<char>/bless_gear.yaml before it takes
+  them off, and this deletes that file once they're all back on. So it doesn't matter what
+  happened in between (walked away, killed, logged out): bless_dreaven runs this when he
+  leaves Dreaven's room and when it starts, Lysandar-prep before every hunt and
+  Lysandar-prerest before every sell. That last one matters: his eloot sells clothing, so
+  gloves left in the cloak would go to the pawnshop.
+
+  It also restarts a bless_dreaven that was started before its file was last changed, since that
+  one stays running until logout. 12/24: Lysandar's had been running since 18:22, the gloves and
+  boots were added at 18:44, and the 20:20 Dreavening blessed his cestuses again.
+
+  Usage:  ;bless_gear
+=end
+
+module BlessGear
+  def self.path
+    File.join(DATA_DIR, XMLData.game, Char.name, 'bless_gear.yaml')
+  end
+
+  def self.pieces
+    Array(YAML.load_file(path)).select { |piece| piece.is_a?(Hash) && piece['name'] }
+  rescue StandardError
+    []
+  end
+
+  # By id, or by name after a relog (ids are new at every login).
+  def self.same?(item, piece)
+    !item.nil? && !item.id.nil? && (item.id.to_s == piece['id'].to_s || item.name == piece['name'])
+  end
+
+  def self.held(piece)
+    [GameObj.right_hand, GameObj.left_hand].find { |item| same?(item, piece) }
+  end
+
+  def self.wait_for(seconds)
+    (seconds * 4).times do
+      return true if yield
+      sleep 0.25
+    end
+    yield ? true : false
+  end
+
+  # True once it's on. The worn list is only trusted after GET found nothing to pick up.
+  def self.put_on(piece)
+    waitrt?
+    unless held(piece)
+      fput "store all" if checkright && checkleft
+      return false if checkright && checkleft
+
+      fput "get ##{piece['id']}"
+      unless wait_for(2) { held(piece) }
+        fput "get my #{piece['name'].split.last(2).join(' ')}"
+        return Array(GameObj.inv).any? { |item| same?(item, piece) } unless wait_for(2) { held(piece) }
+      end
+    end
+    fput "wear ##{held(piece).id}"
+    wait_for(3) { held(piece).nil? }
+  end
+
+  def self.run
+    return unless File.exist?(path)
+
+    left = pieces
+    6.times do |try|
+      sleep 2 if try.positive?
+      left = left.reject { |piece| put_on(piece) }
+      break if left.empty?
+    end
+    if left.empty?
+      File.delete(path) if File.exist?(path)
+    else
+      File.write(path, left.to_yaml)
+      echo "bless_gear: couldn't put on #{left.map { |piece| piece['name'] }.join(' and ')} -- check your hands and containers. Trying again at the next hunt or rest."
+    end
+  end
+end
+
+module BlessGear
+  def self.refresh_bless_dreaven
+    return unless Script.running?("bless_dreaven")
+
+    file = File.join(SCRIPT_DIR, 'custom', 'bless_dreaven.lic')
+    return if !File.exist?(file) || $bless_dreaven_version == File.mtime(file).to_i
+
+    echo "bless_gear: bless_dreaven.lic has changed since it was started -- restarting it."
+    Script.kill("bless_dreaven")
+    wait_for(5) { !Script.running?("bless_dreaven") }
+    Script.start("bless_dreaven") unless Script.running?("bless_dreaven")
+  end
+end
+
+require 'yaml'
+BlessGear.run
+BlessGear.refresh_bless_dreaven

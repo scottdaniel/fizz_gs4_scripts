@@ -98,6 +98,7 @@ Script.run("backtorest")
 exit if $backtorest_failed
 
 Script.run("ewaggle")
+Script.run("eherbs")  # again, in case the spell-up overextended and hurt the nerves (Hylotic 12/25)
 Script.run("timequit")
 
 # Temporary Sanctify on the runestaff (prep 330 + evoke) while resting: the mana comes back

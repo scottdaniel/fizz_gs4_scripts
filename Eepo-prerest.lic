@@ -1,8 +1,15 @@
 #Eepo-prerest.lic
 #Rogue version of Brayis-prerest.lic (Eepo) -- the resting chores his bigshot profiles
 #used to list as resting_scripts (eherbs, eloot sell) plus the shared ones the other
-#characters run. No ewaggle (no spell list), no buyitems/timequit (no items_to_buy, no
-#quit schedule), and the swords stay in hand while he rests, as before.
+#characters run. No ewaggle (no spell list), no timequit (no quit schedule). Before the
+#sell, tablepick picks his boxes at an empty Thrak Inn table (;fizzpick solo), once his
+#mind is down to 50% (picking gives exp; his profiles rest until it is empty, so the wait
+#costs no hunting time). If eloot.yaml was edited since eloot loaded it, ;eloot load runs
+#before the sell (12/20: his toolkit is no longer an eloot sell container). After the sell,
+#bounty_chooser turns in and takes his bounties (12/20, darkwood creatures). Then STORE ALL
+#so both swords rest in the cloak (hands free for boxes and the like), and buyitems restocks
+#his rub items (12/20). Eepo-prep GIRDs the swords again, and bless_dreaven readies them at
+#a Dreavening.
 
 module EepoPrerest
 
@@ -11,6 +18,10 @@ module EepoPrerest
 Script.run("unlost")
 exit if $unlost_failed
 
+# A rescue child who followed him to the rest goes to the guard FIRST, before the walks
+# below can lose her (bounty_chooser deliver; does nothing without a child in the room).
+Script.run("bounty_chooser", "deliver")
+
 # Hurt, resting in the Landing, and Hylotic is at her Thrak Inn table (healtable.lic)? Get
 # healed there first, so eherbs below only pays for what she can't fix. go4heal does
 # nothing (one line saying why) when she is not there, can't help, or the table is far.
@@ -18,8 +29,70 @@ Script.run("go4heal")
 Script.run("eherbs")
 Script.start("eloot_guard") unless Script.running?("eloot_guard")  # unpauses eloot when its containers are full
 Script.run("sell_extras")  # rub items over the limits in data/GSIV/<char>/sell_extras.yaml go to the pawnshop first, so they can't fill the cloak and block eloot (Noebbly 12/15)
+
+# He picks his own boxes (his eloot has the locksmith pool off), so do it before the sell and
+# eloot sells what comes out. Only ever at an EMPTY private table in the Thrak Inn, never in a
+# public room where a trap would hurt everyone (Scott 12/20). Unpicked boxes filled his cloak
+# on 12/20 until a chest wouldn't fit and eloot looped on it. Hands empty first for the boxes.
+# tablepick first waits until his mind is down to 50% (Scott 12/20: "since he gets exp for it",
+# then "start lockpicking at 50% and hunting at 0%"; it was 75% until that evening).
+waitrt?
+fput "store all" if checkright || checkleft
+Script.run("tablepick")
+
+# eloot keeps its settings in memory between runs and only re-reads eloot.yaml on ;eloot load,
+# so an edit to the file does nothing until then (and an ;eloot setup save writes the old copy
+# back). On 12/20 "lockpick" came out of his eloot sell_container (Scott: "Skip the toolkit"):
+# with STOW SET LOCKPICK on his locksmith's toolkit, the 17:10 sell emptied the toolkit, sold
+# an unmarked ora pick and left the two marked picks in his cloak, where fizzpick can't find
+# them. So before the sell, reload eloot whenever the file's sell lists differ from what eloot
+# has loaded; then nobody has to remember ;eloot load.
+def self.eloot_settings_stale?
+  return false unless defined?(ELoot) && ELoot.respond_to?(:data) && ELoot.data
+  return false unless File.exist?(File.join(DATA_DIR, XMLData.game, Char.name, "eloot.yaml"))
+  disk = ELoot.load_profile
+  return false unless disk.is_a?(Hash)
+  [:sell_container, :sell_exclude, :sell_loot_types].any? { |k| disk[k] != ELoot.data.settings[k] }
+rescue StandardError
+  false
+end
+if eloot_settings_stale?
+  echo "eloot.yaml has changed since eloot loaded it: running ;eloot load before the sell."
+  Script.run("eloot", "load")
+end
+
 Script.run("diskwait")  # eloot only finds the disk's boxes if the disk is here when the sell starts (10/28)
 Script.run("stow_the_shiny", "sell")  # eloot sell under the appraisal recorder; too-valuable refusals go to the locker when encumbered (stow_the_shiny.lic)
 Script.run("unburden")  # a box eloot left in hand -> sell again
+
+# Bounties (12/20, Scott: "we should be adding bount chooser for him and we're level 13 so
+# let's move to darkwoods"), set up the way Noebbly's are: turns in a finished task, then takes
+# a darkwoode / werebear / greater orc task in Upper Trollfang, an heirloom or rescue child
+# whose attacker is one of them there, or a Wehnimer's Landing gem order (he loots for
+# himself). Anything else is removed. Lists: data/GSIV/Eepo/bounty_chooser.yaml. On his
+# ghoul_master profile it looks for ghoul master / tomb wight in the Graveyard instead, as
+# Noebbly's does. Stands aside while ebounty/fizzbounty runs.
+def self.run_bounty_chooser
+  op = (UserVars.op rescue nil)
+  if op.is_a?(Hash) && op['profile_current'].to_s.strip.downcase == 'ghoul_master'
+    Script.run("bounty_chooser", "kill ghoul master, tomb wight --kill-areas=Graveyard")
+  else
+    Script.run("bounty_chooser")
+  end
+end
+run_bounty_chooser
+
+# Both swords back in the black stalking cloak (STORE ALL, seen 12/20).
+waitrt?
+fput "store all" if checkright || checkleft
+
+# Restocks the rub items he uses, buying only what he's short of (buyitems counts what he
+# carries; one of each, cubes too: "those things are heavy"). Scott set his list on 12/20 at 13:18:
+#   ;vars set items_to_buy = white crystal, small statue, black crystal, moonstone cube
+# After the sell, so eloot can't pawn what was just bought, and with both swords stowed, so
+# BUY has a free hand. His eloot sell_exclude lists all four (12/20), or every sell would pawn
+# them and the next rest buy them again. Wehnimer's Landing isn't in buyitems' town list, but
+# its fallback (GO DOOR, the magic table) is the right way in there (Hylotic, 12/20 13:08).
+Script.run("buyitems")
 
 end #End of module

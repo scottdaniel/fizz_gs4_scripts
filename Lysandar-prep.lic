@@ -11,9 +11,24 @@
 
 module LysandarPrep
 
+# On the darkwood and ghoul_master profiles he may be following Noebbly, who shares his bounties: he walks the
+# group to the guild and has the taskmaster ADD everyone without a task (12/23, Scott: "Yes, share
+# them"). So this waits for him before anything is rubbed or readied, and goes straight on when
+# nobody he follows shares any. Only those two (ghoul_master since 12/25), because they're the only profiles
+# his prerest turns bounties in on. See share_bounty.lic; Htrow-prep does the same.
+def self.noebbly_hunt?
+  op = (UserVars.op rescue nil)
+  op.is_a?(Hash) && %w[darkwood ghoul_master].include?(op['profile_current'].to_s.strip.downcase)
+end
+Script.run("share_bounty", "follow") if noebbly_hunt?
+
 # clear hands so qverb has one free for the rubs -- "store all" puts both cestus in
 # the cloak; "stow all" mops up anything else left in a hand.
 fput "store all"
+# Gloves and boots still off from a Dreavening go back on before "stow all" can put them in the
+# cloak (12/24, see bless_gear.lic; does nothing otherwise).
+sleep 0.5 while Script.running?("bless_gear")
+Script.run("bless_gear")
 fput "stow all"
 
 # rub stuff, but only if the spell isn't already active -- and only pause after ones
@@ -77,6 +92,15 @@ end
 # Puts away loot eloot has no room for and unpauses it, so a full cloak can't
 # leave you fighting with your hands full (see eloot_guard.lic).
 Script.start("eloot_guard") unless Script.running?("eloot_guard")
+
+# An open gem order goes in a file Noebbly reads, so he holds those gems back from his sale and
+# hands them over at rest, the same as for Brayis and Hylotic (gem_orders.lic; gem_catch accepts
+# them). His 12/08 one for clear sapphires is dropped at rest (12/24), see bounty_chooser.yaml.
+# Noebbly can only have him added to his task once that order is done.
+if noebbly_hunt?
+  Script.run("gem_orders", "post")
+  Script.start("gem_catch") unless Script.running?("gem_catch")
+end
 
 # Rescue-child bounty: when the child finds you mid-hunt, stop and run echild right there
 # instead of hunting on with her in tow (two children died that way 11/07; see child_watch.lic;

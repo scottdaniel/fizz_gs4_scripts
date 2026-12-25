@@ -1,23 +1,31 @@
 #Eepo-prep.lic
-#Rogue version of Brayis-prep.lic (Eepo) -- as basic as possible: no spells, no rubs
-#(no rub items), and nothing that stores or swaps his two longswords, since his STORE
-#and READY settings were never captured and his profiles never needed a ready command
-#(he rests with the swords in hand). All this does is check he is armed, then start the
-#shared helpers.
+#Rogue version of Brayis-prep.lic (Eepo): two longswords, no spells, no rubs. Readies both
+#swords, stops bigshot if either is missing, then starts the shared helpers.
+#
+#His READY list (seen 12/20): GIRD takes a bright sapphire-hilted longsword (right hand) and a
+#lion-crested beveled vultite longsword (left hand) out of the black stalking cloak; STORE ALL
+#puts both back. Eepo-prerest ends with STORE ALL, so this GIRDs at the start of every hunt.
 
 module EepoPrep
 
-# eloot's sell does STORE WEAPON then READY WEAPON, so after a rest the swords should be
-# back in hand. Right hand empty -> try READY WEAPON once.
-fput "ready weapon" if checkright.nil?
+# Both hands must hold something. GIRD readies the weapon AND the secondary weapon; with one
+# sword already in hand it just readies the other.
+if checkright.nil? || checkleft.nil?
+  waitrt?
+  fput "gird"
+  pause 0.5
+end
 
-# Still nothing in the right hand: the weapon is really gone (disarmed and never
-# recovered, or the READY weapon setting points at something that isn't there). Don't let
-# bigshot walk back out unarmed -- stop it here, in town, the same way Brayis-prep.lic does.
-pause 0.5
-if checkright.nil?
-  echo "Eepo-prep: nothing in the right hand -- stopping bigshot. " \
-       "Check the READY / STORE weapon settings (READY LIST, STORE LIST)."
+# Still an empty hand: a sword is really gone (disarmed and never recovered, or the READY
+# settings point at something that isn't there). Don't let bigshot walk back out with one
+# sword or none -- stop it here, in town, the same way Brayis-prep.lic does. bigshot runs
+# hunting_prep_commands before it travels, so this is safe.
+missing = []
+missing << "right" if checkright.nil?
+missing << "left" if checkleft.nil?
+unless missing.empty?
+  echo "Eepo-prep: nothing in the #{missing.join(' and ')} hand after GIRD -- stopping bigshot. " \
+       "Check READY LIST / STORE LIST, or RECOVER ITEM where the sword was lost."
   Script.kill("bigshot") if Script.running?("bigshot")
   exit
 end

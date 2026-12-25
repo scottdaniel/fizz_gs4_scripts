@@ -4,20 +4,40 @@
 #shared ones the other characters run, and the free-account silver banking from
 #Htrow-prerest.lic.
 #
-#Left out on purpose: bounty_chooser (ebounty runs his bounties; its
-#default_profile is gburrow_orcs).
+#bounty_chooser runs on the darkwood (12/23) and ghoul_master (12/25) profiles only. On the others ebounty runs his
+#bounties; its default_profile is gburrow_orcs.
 
 module LysandarPrerest
+
+# Bounties are only handled on the darkwood and ghoul_master profiles, where he may follow
+# Noebbly (see below).
+def self.hunt_profile
+  op = (UserVars.op rescue nil)
+  op.is_a?(Hash) ? op['profile_current'].to_s.strip.downcase : ''
+end
+
+def self.noebbly_hunt?
+  %w[darkwood ghoul_master].include?(hunt_profile)
+end
 
 # The profile's old resting command: both cestus back into the black silk cloak,
 # hands free for eherbs. Verified 12/07: "You put an imflass-studded cestus in your
 # black silk cloak." (x2).
 fput "store all"
 
+# Gloves and boots still off from a Dreavening go back on before anything is sold: his eloot
+# sells clothing (12/24, see bless_gear.lic; does nothing otherwise).
+sleep 0.5 while Script.running?("bless_gear")
+Script.run("bless_gear")
+
 # First, get off any unmapped room (go2 "current room not found"): see unlost.lic.
 # Stops here -- bigshot is stopped too -- if it can't walk out.
 Script.run("unlost")
 exit if $unlost_failed
+
+# A rescue child who followed him to the rest goes to the guard FIRST, before the shopping walk
+# below can lose the child (does nothing without one in the room).
+Script.run("bounty_chooser", "deliver") if noebbly_hunt?
 
 # Hurt, resting in the Landing, and Hylotic is at her Thrak Inn table (healtable.lic)? Get
 # healed there first, so eherbs below only pays for what she can't fix. go4heal does
@@ -25,10 +45,42 @@ exit if $unlost_failed
 Script.run("go4heal")
 Script.run("eherbs")
 Script.start("eloot_guard") unless Script.running?("eloot_guard")  # unpauses eloot when its containers are full
+# eloot only re-reads eloot.yaml on ;eloot load, and saves its old copy over an edit otherwise. So
+# when the file's sell lists differ from what it has loaded, reload it before the sell (as in
+# Eepo-prerest). 12/24: his gloves and boots went on sell_exclude.
+def self.eloot_settings_stale?
+  return false unless defined?(ELoot) && ELoot.respond_to?(:data) && ELoot.data
+  return false unless File.exist?(File.join(DATA_DIR, XMLData.game, Char.name, "eloot.yaml"))
+  disk = ELoot.load_profile
+  return false unless disk.is_a?(Hash)
+  [:sell_container, :sell_exclude, :sell_loot_types].any? { |k| disk[k] != ELoot.data.settings[k] }
+rescue StandardError
+  false
+end
+if eloot_settings_stale?
+  echo "eloot.yaml has changed since eloot loaded it: running ;eloot load before the sell."
+  Script.run("eloot", "load")
+end
 Script.run("sell_extras")  # rub items over the limits in data/GSIV/<char>/sell_extras.yaml go to the pawnshop first, so they can't fill the cloak and block eloot (Noebbly 12/15)
 Script.run("diskwait")  # eloot only finds the disk's boxes if the disk is here when the sell starts (10/28); he has a disk from spell-ups
 Script.run("stow_the_shiny", "sell")  # eloot sell under the appraisal recorder; too-valuable refusals go to the locker when encumbered (stow_the_shiny.lic)
 Script.run("unburden")  # a box eloot left in hand -> sell again
+
+# Bounties on those two profiles (12/23, Scott: "Yes, share them"): turns in a finished task, so
+# the next one of Noebbly's can be shared with him (Lysandar-prep / Htrow-prep, share_bounty.lic).
+# --no-new: he never takes a task of his own, since only a follower with none can be added (Scott, 12/16,
+# about Brayis: "he should have waited for fizzlestiks to get the zombie bounty and then get
+# added"). An unfinished task that isn't on the list in data/GSIV/Lysandar/bounty_chooser.yaml
+# is removed, and so is a gem order while he follows someone. Before the banking below, so the reward
+# silver is banked too.
+# ghoul_master (12/25, Scott: "let's switch Htrow, Lys, and Noebbly to ghoul masters now"): only
+# Graveyard ghoul master and tomb wight tasks stay, the same list as Noebbly-prerest's. So a
+# leftover darkwood task goes, instead of keeping him from being added to the next one.
+if hunt_profile == 'ghoul_master'
+  Script.run("bounty_chooser", "kill ghoul master, tomb wight --kill-areas=Graveyard --no-new")
+elsif noebbly_hunt?
+  Script.run("bounty_chooser", "--no-new")
+end
 
 # Restocks the rub items Lysandar-prep uses, buying only what he's short of
 # (buyitems counts what he carries). Scott set his list on 12/08 at 13:30:
@@ -53,6 +105,7 @@ end
 
 # Iron Skin (1202) and Foresight (1204): the cast list in data/GSIV/Lysandar/ewaggle.yaml.
 Script.run("ewaggle")
+Script.run("eherbs", "--deposit=on")  # again, in case the spell-up overextended and hurt the nerves (Hylotic 12/25); --deposit=on banks its change, a free account can't hunt with 5,000+
 
 # eloot sell can READY a weapon again when it's done; rest with both cestus put away.
 # Only when a hand really holds one, so this never sends a box or anything else off.

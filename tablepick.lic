@@ -1,0 +1,312 @@
+#tablepick.lic
+#Picks your own boxes at an EMPTY private table in the Raging Thrak Inn (Wehnimer's Landing),
+#never out in a public room: a trap that goes off there hurts everyone standing in it. Scott,
+#12/20: "make sure you go to a private table to do the picking! don't want to blow up TSC".
+#
+#   ;tablepick       once your mind is down to 50% (half empty), walk to the Thrak Inn dining
+#                    room (1194), take an empty table, run ;fizzpick solo there, then walk
+#                    back to the room you started in
+#   ;tablepick now   the same without waiting on your mind (as when go4dreavening has a
+#                    Dreavening coming, see below)
+#   ;tablepick 75    wait until your mind is down to 75% instead
+#
+#The mind wait (Scott, 12/20: "he should wait until his mind is 25% empty to actually pick boxes
+#(since he gets exp for it)"; 75% full until later that day, then 50%: "start lockpicking at
+#50%"): picking gives experience, which a full mind throws away. It waits
+#only when there is a closed box to pick, wherever you are. If you walk off while it waits, it
+#doesn't walk you back: it picks once you're back in the room it started waiting in. Eepo's
+#bigshot rests until his mind is empty (rest_till_exp 0), so the wait inside his prerest costs
+#no hunting time.
+#
+#A Dreavening comes first (Scott, 12/20: "Yes, skip the wait"): go4dreavening won't walk you to
+#Dreaven while your prerest runs, and gives the event up once the final group is called. So
+#while go4dreavening has an announced Dreavening it would go to ($go4dreavening_covers and
+#$go4dreavening_start, which it publishes for go4invoker), this doesn't wait on your mind, and a
+#wait already going stops and picks at once.
+#
+#Why: 12/20, Eepo (Rogue). His eloot has the locksmith pool off (he picks his own), but nothing
+#picked them, so the boxes stayed in his black stalking cloak sell after sell. Once three were in
+#it, the next chest didn't fit: eloot paused, eloot_guard dropped the chest, eloot's LOOT ROOM
+#picked it straight back up -- 18 times in two minutes until Scott killed eloot. Eepo-prerest
+#now runs this before the sell, so eloot sells what comes out of the boxes.
+#
+#It does nothing (one line saying why) when you carry no closed box, when you can't get to the
+#dining room, or when every table is taken -- then the boxes simply wait for the next rest.
+#
+#What it picks: only CLOSED boxes in the containers you wear (one quiet LOOK IN each; "That is
+#closed." = still to do). An open box is one you kept on purpose -- Eepo's registered red
+#lacquered case (12/20) -- and fizzpick solo skips those as well. Solo mode at a table drops
+#each finished box and sends CLEAN TABLE, which would sweep a kept box away.
+#
+#Tables (see healtable.lic for the verified text): a table is a semi-private room. An empty one
+#lets you straight in ("You head over to the Sleeping Thrak Table."); one with people only gets
+#a wave ("You wave to the people seated at ..."), and this moves on to the next. A table that
+#turns out to have anyone at it is left again, and the table a healtable healer (Hylotic) sits
+#at is never tried.
+
+require 'json'
+
+module TablePick
+  module_function
+
+  # Tunables are methods so an edit applies on the next start (constants survive in Lich).
+  def dining_room;        1194; end  # [Raging Thrak Inn, Dining Room]
+  def wave_wait_seconds;    90; end  # an open wave blocks GO <table> until "ignoring you"
+  def healer_file_minutes;  10; end  # a healer file older than this is stale
+  def default_mind_limit;   50; end  # pick once the mind is at or below this percent (75 until 12/20 evening)
+  def mind_poll_seconds;     5; end
+
+  # The Thrak Inn tables (the map's exits from room 1194), quiet ones first -- healtable.lic's list.
+  def tables
+    ["Sleeping Thrak", "Ancient Thrak", "Skinny Thrak", "Curious Thrak", "One-eyed Thrak",
+     "Sea Thrak", "Pink Thrak", "Giant Thrak", "Galloping Thrak", "Kittens and Thraks",
+     "Card Playing Thraks", "Two-headed Thrak", "Twin Thrak", "Thrakling", "Cavorting Thrak",
+     "Ferocious Thrak", "Fat Thrak", "Tipsy Thrak", "Dancing Thrak", "Rolling Thrak"]
+  end
+
+  def say(msg)
+    echo "[tablepick] #{msg}"
+  end
+
+  # ---- boxes ------------------------------------------------------------------------------
+
+  def worn_container_ids
+    Array(GameObj.inv).map(&:id)
+  end
+
+  def boxes_carried
+    worn = worn_container_ids
+    Array(GameObj.containers).select { |id, _| worn.include?(id) }
+                             .flat_map { |_, contents| Array(contents) }
+                             .select { |o| o.type.to_s =~ /\bbox\b/ }
+                             .uniq(&:id)
+  end
+
+  # :closed, :open or :unknown (one quiet LOOK IN).
+  def box_state(box)
+    lines = Lich::Util.quiet_command_xml("look in ##{box.id}", /In .*? you see|In the .*:|There is nothing in|That is closed|I could not find/)
+    text = Array(lines).join(" ")
+    return :closed if text =~ /That is closed/
+    return :open if text =~ /you see|There is nothing in|In the .*:/
+
+    :unknown
+  rescue StandardError
+    :unknown
+  end
+
+  def closed_boxes(quiet = false)
+    boxes_carried.select do |box|
+      state = box_state(box)
+      say "leaving the #{box.name} alone: it's already open, so you kept it on purpose." if state == :open && !quiet
+      state == :closed
+    end
+  end
+
+  # ---- the mind -----------------------------------------------------------------------------
+
+  # Percent of the mind that's full, or nil when the game hasn't sent it.
+  def mind_percent
+    max = XMLData.max_field_exp.to_f
+    return nil unless max.positive?
+
+    XMLData.field_exp.to_f / max * 100
+  rescue StandardError
+    nil
+  end
+
+  def room_id
+    Room.current && Room.current.id
+  end
+
+  # nil = no wait ("now"); otherwise the mind percent to wait for.
+  def mind_limit
+    arg = Script.current.vars[1].to_s.strip
+    return nil if arg =~ /\Anow\z/i
+    return arg.to_i.clamp(0, 100) if arg =~ /\A\d+\z/
+
+    default_mind_limit
+  end
+
+  # The announced start (a Time) of a Dreavening go4dreavening would take you to, or nil.
+  # go4dreavening publishes both globals after every poll, and they keep their values while it
+  # waits for your rest chores to finish.
+  def dreavening_start
+    return nil unless Script.running?("go4dreavening") && $go4dreavening_covers
+
+    $go4dreavening_start
+  rescue StandardError
+    nil
+  end
+
+  def dreavening_said(start)
+    at = start.respond_to?(:strftime) ? " at about #{start.strftime('%H:%M')}" : ""
+    "there's a Dreavening#{at}: picking now instead of waiting on your mind, so go4dreavening isn't held up."
+  end
+
+  # Waits until the mind is at or below limit and you're in the room the wait started in.
+  # A Dreavening that go4dreavening would go to ends the wait (see the header).
+  def wait_for_mind(limit)
+    pct = mind_percent
+    return if limit.nil? || pct.nil? || pct <= limit
+    if (start = dreavening_start)
+      say dreavening_said(start)
+      return
+    end
+
+    home = room_id
+    say "your mind is #{pct.round}% full: waiting until it's down to #{limit}% so the picking " \
+        "gives experience (;tablepick now picks right away)."
+    away_said = false
+    loop do
+      sleep mind_poll_seconds
+      pct = mind_percent
+      start = dreavening_start
+      next unless start || pct.nil? || pct <= limit
+
+      if home && room_id != home
+        unless away_said
+          why = start ? "there's a Dreavening coming" : "your mind is down to #{pct.round}%"
+          say "#{why}: I'll pick once you're back in room #{home}."
+        end
+        away_said = true
+        next
+      end
+      if start
+        say dreavening_said(start)
+      elsif pct
+        say "your mind is down to #{pct.round}%: time to pick."
+      end
+      return
+    end
+  end
+
+  # ---- the table ----------------------------------------------------------------------------
+
+  def at_table?
+    return false unless XMLData.room_title.to_s =~ /Table\]/
+
+    room = Room.current
+    room && room.id != dining_room && room.wayto.key?(dining_room.to_s) ? true : false
+  rescue StandardError
+    false
+  end
+
+  def others_here
+    Array(GameObj.pcs).map { |pc| pc.noun.to_s }.reject(&:empty?)
+  end
+
+  # Tables a healtable healer sits at ("Sleeping Thrak"), from her heartbeat file.
+  def healer_tables
+    dir = File.join(DATA_DIR, XMLData.game.to_s, "healtable")
+    Dir[File.join(dir, "healer-*.json")].map do |file|
+      next nil if File.mtime(file) < Time.now - healer_file_minutes * 60
+
+      data = (JSON.parse(File.read(file)) rescue nil)
+      next nil unless data.is_a?(Hash) && data["status"].to_s != "closed"
+
+      data["table"].to_s.sub(/\s*Table\z/i, "").strip.downcase
+    end.compact.reject(&:empty?)
+  rescue StandardError
+    []
+  end
+
+  def try_pattern
+    /\AYou (?:and your group )?head over to the|\AYou wave to the people seated at|\AYou just asked for an invitation|\ALooks like that table is ignoring you|\AI could not find|\AWhat were you referring|\AYou can't/
+  end
+
+  def go_dining_room
+    return true if Room.current && Room.current.id == dining_room
+
+    Script.run("go2", "#{dining_room} --disable-confirm")
+    Room.current && Room.current.id == dining_room
+  end
+
+  # :in, :taken or :fail
+  def try_table(table)
+    2.times do
+      waitrt?
+      line = dothistimeout("go #{table} table", 8, try_pattern)
+      case line
+      when /head over to/
+        10.times { break if at_table?; sleep 0.4 }
+        return :fail unless at_table?
+
+        sleep 1 # let the room's people arrive in GameObj
+        return :in if others_here.empty?
+
+        say "#{others_here.join(', ')} already at the #{table} table -- trying another."
+        go_dining_room
+        return :taken
+      when /You wave to the people/
+        return :taken
+      when /You just asked for an invitation/
+        # An earlier wave is still open; the table drops it within about a minute (healtable).
+        waitfor_ignored
+      else
+        return :fail
+      end
+    end
+    :fail
+  end
+
+  def waitfor_ignored
+    deadline = Time.now + wave_wait_seconds
+    clear
+    while Time.now < deadline
+      line = get?
+      return if line.to_s =~ /\ALooks like that table is ignoring you/
+      sleep 0.1 unless line
+    end
+  end
+
+  def claim_table
+    return true if at_table? && others_here.empty?
+    return false unless go_dining_room
+
+    skip = healer_tables
+    tables.each do |table|
+      next if skip.include?(table.downcase)
+      return true if try_table(table) == :in
+    end
+    false
+  end
+
+  # ---- run ----------------------------------------------------------------------------------
+
+  def run
+    boxes = closed_boxes
+    if boxes.empty?
+      say "no closed boxes to pick."
+      return
+    end
+    limit = mind_limit
+    pct = mind_percent
+    if limit && pct && pct > limit
+      wait_for_mind(limit)
+      boxes = closed_boxes(true) # you may have dealt with some while it waited
+      if boxes.empty?
+        say "no closed boxes left to pick."
+        return
+      end
+    end
+    start_room = room_id
+    say "#{boxes.length} closed box#{'es' if boxes.length != 1} to pick: heading to a private table at the Thrak Inn."
+
+    unless claim_table
+      say "no empty table I could get into, so no picking this time (the boxes wait for the next rest)."
+      Script.run("go2", "#{start_room} --disable-confirm") if start_room && Room.current && Room.current.id != start_room
+      return
+    end
+
+    say "picking at the #{XMLData.room_title.to_s[/\[([^\]]*Table)\]/, 1] || 'table'}."
+    waitrt?
+    held = checkright || checkleft
+    empty_hands if held
+    Script.run("fizzpick", "solo")
+    fill_hands if held
+
+    Script.run("go2", "#{start_room} --disable-confirm") if start_room && Room.current && Room.current.id != start_room
+  end
+end
+
+TablePick.run

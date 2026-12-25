@@ -6,6 +6,7 @@
 #  ;fizzfletch          fletch until something below stops it
 #  ;fizzfletch finish   stop after the shaft in hand and put everything away
 #  ;fizzfletch ranks    show your ranks
+#  ;fizzfletch help     show the settings, what each is now, and what this character still needs
 #
 #;fizzcycle starts it during its waits and tells it when to wrap up.
 #
@@ -25,9 +26,11 @@
 #It stops by itself for: your mind, a go4invoker or go4dreavening trip that is due, a demon that
 #wants rubbing, something hostile, or you leaving the room.
 #
-#Settings (;vars set name=value), all optional:
-#  fizzfletch_mind   stop at this % of your maximum field exp, as EXP shows it. 100, the default since
-#                    12/14, means your mind never stops it.
+#Settings (;vars set name=value), all optional; ;fizzfletch help says which ones a new character needs:
+#  fizzfletch_mind   your limit, as a % of your maximum field exp; 100 by default. A new rank gives field
+#                    exp equal to its number, and it stops before the next one would go past the limit, so
+#                    none is wasted (Scott 12/21): at rank 229 with 1,191 max, it starts no shaft above
+#                    961. A number over 100 lets ranks run past your maximum.
 #  (Salvi's defaults, 12/14: handaxe, dagger, backpack, cloak; Fizzlestiks's, 12/18: handaxe,
 #   dagger, backpack, backpack)
 #  fizzfletch_axe    iron axe
@@ -209,18 +212,51 @@ module FizzFletch
     max > 0 ? "#{mind_percent}% (#{XMLData.field_exp} of #{max} field exp)" : "#{percentmind}% on the mind bar"
   end
 
+  # --- room for a rank -----------------------------------------------------------------
+
+  # A new rank gives field exp equal to its number (gswiki "Fletching"; Scott 12/21). Unknown ranks: 1, which
+  # leaves the plain "is it full" test.
+  def self.next_rank_exp
+    @rank ? [@rank + 1, master_ranks].min : 1
+  end
+
+  def self.field_limit
+    XMLData.max_field_exp.to_i * mind_cutoff / 100
+  end
+
+  # False when the next rank would take your field exp past the limit. In exp points, not percent.
+  def self.rank_fits?
+    return percentmind < mind_cutoff unless XMLData.max_field_exp.to_i > 0
+    XMLData.field_exp.to_i + next_rank_exp <= field_limit
+  end
+
+  # $fizzfletch_ceiling tells the cycle scripts the most field exp a shaft may still be started at.
+  def self.learned(rank)
+    return unless rank
+    @rank = rank
+    $fizzfletch_ceiling = field_limit - next_rank_exp if XMLData.max_field_exp.to_i > 0
+  end
+
+  def self.full_words
+    words = "your mind is at #{mind_words}"
+    words += " and the next rank gives #{next_rank_exp}" if @rank
+    words += " (your limit is #{mind_cutoff}%)" if mind_cutoff != 100
+    words
+  end
+
   # nil = carry on
   def self.stop_reason
     return :wrap if (@why = wrap_why)
     return :left if Room.current.id != @room
     return :unsafe if Array(GameObj.targets).any? { |t| t && t.status.to_s !~ /dead|gone/ }
-    return :mind if mind_cutoff < 100 && mind_percent >= mind_cutoff
+    return :mind unless rank_fits?
     nil
   end
 
   def self.ranks
     waitrt?
-    line = dothistimeout("artisan skills", 4, /In the skill of fletching,/i).to_s
+    line = dothistimeout("artisan skills", 4, /In the skill of fletching,|yet to begin the journey as a skilled artisan/i).to_s
+    return 0 if line =~ /yet to begin the journey/i # no artisan skill at all yet (Noebbly 12/25)
     number = line[/(\d+) ranks?\b/i, 1]
     return number.to_i if number
     line =~ /master/i ? master_ranks : nil
@@ -287,7 +323,9 @@ module FizzFletch
   def self.note_rank
     return unless @ranked
     @ranked = false
-    record_rank(ranks)
+    now = ranks
+    record_rank(now)
+    learned(now || (@rank && @rank + 1))
   end
 
   # --- the shop ----------------------------------------------------------------------
@@ -507,7 +545,7 @@ module FizzFletch
   def self.tools_present?
     { axe => sack, knife => kit }.each do |tool, home|
       unless take_tool(tool, home)
-        say "!! couldn't get your #{tool}."
+        say "!! couldn't get your #{tool}. Type ;fizzfletch help to see the settings and what's missing."
         return false
       end
       put_tool_away(tool, home)
@@ -527,8 +565,8 @@ module FizzFletch
 
   def self.report(result)
     case result
-    when :mind then say "your mind is at #{mind_words} and the limit is #{mind_cutoff}%: #{@started ? 'stopping here' : 'not starting'}."
-    when :wrap then say "#{@why}: wrapping up."
+    when :mind then say "#{full_words}: #{@started ? 'stopping here' : 'not starting'}."
+    when :wrap then say "#{@why}: #{@started ? 'wrapping up' : 'not starting'}."
     when :left then say "you've left the room: stopping."
     when :unsafe then say "something hostile here: stopping."
     when :no_wood then say "!! out of wood and couldn't buy any."
@@ -555,10 +593,17 @@ module FizzFletch
       say ";#{busy} is running: not starting."
       return :busy
     end
-    stop_music
     before = ranks
     record_rank(before)
     return :mastered if before && before >= master_ranks
+    learned(before)
+    # Before anything is stopped or picked up. Reported as a wrap-up, which the cycle scripts take as "try
+    # later": they rest to 50% only when fletching itself filled your mind.
+    unless rank_fits?
+      @why = full_words
+      return :wrap
+    end
+    stop_music
     extra = hands.reject { |o| o.name.to_s =~ /runestaff|scepter/i }
     if from_cycle && !extra.empty?
       say "you're holding #{extra.map(&:name).join(' and ')}: leaving your hands alone."
@@ -574,8 +619,109 @@ module FizzFletch
       clean_up
       after = ranks
       record_rank(after)
+      learned(after)
       say "#{@done} #{@done == 1 ? 'shaft' : 'shafts'} thrown away; fletching ranks #{before || '?'} -> #{after || '?'} of #{master_ranks}."
     end
+  end
+
+  # --- help ----------------------------------------------------------------------------
+  # Sends nothing to the game: it goes by what Lich has seen in your hands and containers since login.
+
+  # [[item, the container it's in or nil for your hands], ...]: containers you wear, and ones inside those.
+  def self.carried
+    seen = GameObj.containers || {}
+    worn = Array(GameObj.inv)
+    boxes = worn + worn.flat_map { |o| Array(seen[o.id]) }
+    (hands.map { |o| [o, nil] } + boxes.flat_map { |box| Array(seen[box.id]).map { |o| [o, box] } }).uniq { |o, _| o.id }
+  end
+
+  # The same test take_tool uses on what comes to hand.
+  def self.named?(item, name)
+    item.name.to_s =~ tool_pattern(name) && name.split.all? { |word| item.name.to_s.downcase.include?(word.downcase) }
+  end
+
+  # Something you carry that Lich's weapon list calls a handaxe or a dagger (hatchet, ice axe, dirk ...).
+  def self.tool_like(kind)
+    names = (Lich::Gemstone::Armaments::WeaponStats.find(kind)[:all_names] rescue nil) || [kind]
+    any = /\b(?:#{names.map { |n| Regexp.escape(n) }.join('|')})\z/i
+    fits = carried.select { |o, _| o.type.to_s =~ /weapon/ && o.name.to_s =~ any }
+    fits.find { |o, _| o.noun == kind } || fits.first
+  end
+
+  def self.mine?(name)
+    !UserVars.send("fizzfletch_#{name}").to_s.strip.empty?
+  end
+
+  # Will eloot pawn the axe? It sells weapons, and only leaves its own skinning knife alone.
+  def self.eloot_sells?(item)
+    file = File.join(DATA_DIR, XMLData.game, Char.name, "eloot.yaml")
+    cfg = YAML.safe_load(File.read(file), permitted_classes: [Symbol, Regexp], aliases: true)
+    return false unless Array(cfg[:sell_loot_types]).include?("weapon")
+    Array(cfg[:sell_exclude]).none? { |entry| item.name.to_s =~ /\b#{entry.is_a?(Regexp) ? entry.source : Regexp.escape(entry.to_s)}\b/i }
+  rescue StandardError
+    false
+  end
+
+  def self.show_help(unknown = nil)
+    todo = []    # lines to type
+    notes = []
+    rows = []
+    row = lambda { |name, value, remark|
+      rows << format("  %-20s %-18s %-9s %s", "fizzfletch_#{name}", value, mine?(name) ? "(yours)" : "(default)", remark).rstrip
+    }
+
+    homes = {}
+    [["axe", axe, "handaxe"], ["knife", knife, "dagger"]].each do |name, value, kind|
+      found = carried.find { |o, _| named?(o, value) }
+      item, box = found || tool_like(kind)
+      homes[name] = box
+      if found
+        row.call(name, value, "found: #{item.name}#{box ? ", in your #{box.name}" : ', in your hand'}")
+        notes << "eloot sells weapons and would pawn your #{item.name}: add \"#{item.name}\" to its sell_exclude (;eloot setup)." if name == "axe" && eloot_sells?(item)
+      else
+        row.call(name, value, "NOT FOUND#{item ? " (but you have: #{item.name})" : ''}")
+        if item
+          todo << ";vars set fizzfletch_#{name}=#{item.noun}"
+        else
+          notes << "You need a #{kind}. If you have one, LOOK IN the container it's in and run this again; if not, a weapon shop sells them."
+        end
+      end
+    end
+    [["sack", sack, homes["axe"] || homes["knife"], "wood and shafts go here"],
+     ["kit", kit, homes["knife"] || homes["axe"], "the dagger, if it can't tell where it came from"]].each do |name, value, box, use|
+      worn = Array(GameObj.inv).find { |o| named?(o, value) }
+      if worn
+        row.call(name, value, "found: #{worn.name} (#{use})")
+      else
+        row.call(name, value, "NOT WORN (#{use})")
+        if box
+          todo << ";vars set fizzfletch_#{name}=#{box.noun}"
+        else
+          notes << "Set fizzfletch_#{name} to a container you wear, such as ;vars set fizzfletch_#{name}=backpack"
+        end
+      end
+    end
+    row.call("limbs", limbs, "limbs of wood bought per trip")
+    row.call("mind", mind_cutoff, "% of your maximum field exp it won't go past")
+    row.call("discord", setting("discord", "on"), "off = don't send every #{discord_every}th rank to Discord")
+
+    lines = [""]
+    lines.push("fizzfletch doesn't know \"#{unknown}\".", "") if unknown
+    lines.push("fizzfletch trains the Fletching artisan skill (#{master_ranks} ranks) by cutting arrow shafts.", "",
+               "  ;fizzfletch          fletch until something stops it",
+               "  ;fizzfletch finish   stop after the shaft in hand and put everything away",
+               "  ;fizzfletch ranks    show your ranks",
+               "  ;fizzfletch help     this", "",
+               "You need a handaxe, a dagger, and a room with something to trash into (or one within",
+               "#{max_trash_moves} moves). It buys its own wood: it walks to the nearest fletcher and takes up to",
+               "#{silver_needed} silver from the bank when you carry less than that.", "",
+               "Settings for #{Char.name}:", *rows, "",
+               "Change one with ;vars set NAME=VALUE, or go back to the default with ;vars delete NAME.",
+               "The next ;fizzfletch uses it; there's nothing to reload.", "")
+    lines.push("Still to do. Type these:", *todo.map { |line| "  #{line}" }, "") unless todo.empty?
+    lines.push(*notes.map { |note| "  * #{note}" }, "") unless notes.empty?
+    lines.push("#{Char.name} is ready: type ;fizzfletch to start.", "") if todo.empty? && notes.empty?
+    respond lines
   end
 
   # "fizzfletch finish", with or without the semicolon. The hook swallows the line.
@@ -605,6 +751,9 @@ module FizzFletch
       return
     end
     return say("nothing to finish: fizzfletch wasn't running.") if arg == "finish"
+    # Any other word used to start fletching: ";fizzfletch help" did on 12/25.
+    return show_help if arg =~ /\A(?:-*h(?:elp)?|\?|settings?|setup)\z/
+    return show_help(arg) unless arg.empty? || arg == "cycle"
 
     # module state survives between runs (Lich re-opens the module)
     @finish = false
@@ -617,6 +766,7 @@ module FizzFletch
     @why = nil
     @ranked = false
     @got = nil
+    @rank = nil
     @homes = {}
     @moved = false
     @room = @home = Room.current.id

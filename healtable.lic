@@ -18,9 +18,13 @@
   (what's left goes to eherbs), keeps her own copy of the list in
   data/<game>/healtable/heals-<Name>.json, and lists who is full in her file; go4heal sends them
   straight to eherbs. fcure.lic (heals by hand) adds its links to the same file, so she reads it
-  again before each new entry and on every heartbeat. Not known yet (not on the wiki):
-  characters or accounts, whether logout clears it, and the game's refusal text -- an
-  unexpected answer to TOUCH LINK or TRANSFER is echoed with "!!" so the log shows it.
+  again before each new entry and on every heartbeat. Seen live 12/23 (Brayis, two entries,
+  refused ten times out of ten): it counts characters, a two-week-old heal still counted after
+  several logins, and the refusal comes at once: "As you touch Brayis, you concentrate on
+  establishing an empathic link, but the link fails." then "[Because your account is free, you
+  cannot heal the same character repeatedly without first healing a few other characters. ...]".
+  A character the game refuses is listed as full, whatever her own list says, until she heals
+  someone else. Any other unexpected answer to TOUCH LINK or TRANSFER is echoed with "!!".
 
   How the others know she's there: every 10 seconds she rewrites
   data/<game>/healtable/healer-<Name>.json (her table room, the room outside it, her mana, the worst
@@ -87,6 +91,14 @@
       seen live yet), so a scar there doesn't stop her; a scar on its own needs Transference.
       Her own scars she cures between patients, while a quarter of her mana stays for them (scar
       cures have 29-39 s of roundtime, 12/17).
+    * Poison and disease (12/25): Unpoison (114, 14 mana) and Undisease (113, 13 mana) are two of
+      the few spells a free account can cast on others (gswiki F2P_subscription); no link, nothing
+      on her heal list, so they work for someone she's full for. APPRAISE doesn't show either, so
+      the patient's file says 'ill' from its own status icons, and go4heal rewrites it when an
+      icon goes out: she casts until it does, cast_tries at most (gswiki: some diseases take
+      several casts; one Unpoison per poison). INCANT can't name a target, hence PREP + CAST
+      <name>. Undisease shows "<name>'s skin takes on a healthy glow." (gswiki); no cast of
+      either is in the logs yet, so a cast that doesn't work is echoed with "!!".
     * Blood: one TRANSFER moves at most 75 HP (gswiki Empathic transfer; less at low levels), so
       she takes it a transfer at a time and CUREs her own blood in between (1 mana per 10 HP),
       never going under a quarter of her health. Until 12/17 it was all or nothing, and only if
@@ -125,6 +137,13 @@ module HealTable
   def transfer_max_hp;   75; end  # most one TRANSFER <name> moves (gswiki Empathic transfer: grows with level, max 75)
   def scar_reserve_pct;  25; end  # she cures her own scars only while this much of her mana stays for patients
   def open_mana;          7; end  # under this she shows "low mana" and patients go to eherbs
+  def cast_tries;         3; end  # casts of Unpoison / Undisease in one visit
+  def cast_rest;       3600; end  # seconds she stops offering one of them after a visit where no cast worked
+
+  # what => [spell, mana]
+  def ailment_spells
+    { 'poison' => [114, 14], 'disease' => [113, 13] }
+  end
 
   # The Thrak Inn tables (the map's exits from room 1194: "go <name> table"), quiet ones first.
   # Rolling, Dancing, Tipsy, Fat and Ferocious show up most in other people's LNet listings.
@@ -352,10 +371,13 @@ module HealTable
   # gswiki F2P_subscription, Healing/Raising: a free-account empath's game keeps her last 10
   # heals and takes one player at most twice (4 with a healing pass); everything transferred
   # during one empathic link is one heal. The wiki gives no time-out: an entry only leaves when
-  # she heals someone else. Not on the wiki: whether it counts characters or accounts, whether
-  # it survives a logout, and what the game says when it refuses. This keeps its own copy in
-  # heals-<Name>.json, one entry per link formed, per character, and publishes who is full so
-  # go4heal sends them to eherbs instead of walking over.
+  # she heals someone else; it counts characters and survives logouts (12/23). This keeps its
+  # own copy in heals-<Name>.json, one entry per link formed, per character, and publishes who is
+  # full so go4heal sends them to eherbs instead of walking over.
+  #
+  # The game has the last word: her copy misses a heal done by hand, so a refusal is kept in the
+  # same file ('refused') and makes that character full until the next heal is recorded (by her or
+  # by fcure: both write the file without 'refused').
   def heal_list_size; 10; end
 
   # ;vars set healtable_heals_per_player=4 while she has a healing pass.
@@ -371,13 +393,24 @@ module HealTable
   def load_heals
     data = read_json(heals_file)
     @heals = Array(data && data['heals']).select { |h| h.is_a?(Hash) && h['name'] }.last(heal_list_size)
+    @refused = Array(data && data['refused']).select { |r| r.is_a?(Hash) && r['name'] }
   end
 
   # fcure.lic writes this file too (heals done by hand), so read it again before adding.
   def record_heal(name)
     load_heals
     @heals = (Array(@heals) + [{ 'name' => name, 'at' => now.to_f }]).last(heal_list_size)
+    @refused = []
     write_json(heals_file, 'heals' => @heals)
+  rescue StandardError => e
+    say "couldn't write #{heals_file}: #{e.message}"
+  end
+
+  def record_refusal(name)
+    load_heals
+    @refused = Array(@refused).reject { |r| r['name'] == name } +
+               [{ 'name' => name, 'at' => now.to_f, 'limit' => heals_per_player }]
+    write_json(heals_file, 'heals' => Array(@heals), 'refused' => @refused)
   rescue StandardError => e
     say "couldn't write #{heals_file}: #{e.message}"
   end
@@ -386,8 +419,13 @@ module HealTable
     Array(@heals).count { |h| h['name'] == name }
   end
 
+  # A refusal under a lower limit than she has now (a healing pass bought since) doesn't count.
+  def refused?(name)
+    Array(@refused).any? { |r| r['name'] == name && r['limit'].to_i >= heals_per_player }
+  end
+
   def full?(name)
-    free_account? && heals_of(name) >= heals_per_player
+    free_account? && (heals_of(name) >= heals_per_player || refused?(name))
   end
 
   def full_list
@@ -396,6 +434,7 @@ module HealTable
 
   def forget_heals
     @heals = []
+    @refused = []
     write_json(heals_file, 'heals' => [])
     say "heal list cleared (#{heals_file})."
   end
@@ -418,9 +457,10 @@ module HealTable
       'mana' => checkmana.to_i, 'max_mana' => maxmana.to_i,
       'wounds' => groups.keys.to_h { |g| [g, wound_cap(g)] },
       'scars' => groups.keys.to_h { |g| [g, scar_cap(g)] },
-      'blood' => blood_room,
+      'blood' => blood_room, 'cures' => can_clear,
       'serving' => @serving, 'served' => @served,
-      'heals' => Array(@heals).map { |h| h['name'] }, 'full' => full_list
+      'heals' => Array(@heals).map { |h| h['name'] }, 'full' => full_list,
+      'refused' => clients.select { |c| refused?(c) }
     }
   end
 
@@ -695,6 +735,102 @@ module HealTable
     say "scars she'll cure when her mana is above #{scar_reserve} again: #{later.join(', ')}." unless later.empty?
   end
 
+  # ---- poison and disease --------------------------------------------------------------------
+
+  # What she'd clear for someone right now (her heartbeat file's 'cures').
+  def can_clear
+    ailment_spells.select do |kind, (num, cost)|
+      spell_known?(num) && checkmana.to_i >= cost && now.to_f >= @no_cast[kind].to_f
+    end.keys
+  end
+
+  def patient_file(name)
+    read_json(File.join(share_dir, "patient-#{name}.json"))
+  end
+
+  def cleared?(name, kind)
+    file = patient_file(name)
+    file && !Array(file['ill']).include?(kind)
+  end
+
+  def prep_pattern
+    /\AYour spell is ready|\AYou already have a spell readied|\AYou can't think clearly|\AYou are concentrating too intently|\AYou are too injured|makes that impossible|\ABut you don't have any mana|\AYou can't make that|\AYou do not know that spell|\AAll you manage/
+  end
+
+  def release_spell
+    send_and_wait("release", /rush away from you|don't have a prepared spell/, 5)
+  end
+
+  # PREP and CAST at someone; true once the cast has been sent.
+  def cast_at(num, name)
+    2.times do
+      line = send_and_wait("prep #{num}", prep_pattern, 6)
+      if line =~ /\AYour spell is ready/
+        waitcastrt?
+        put "cast #{name}"
+        return true
+      end
+      return false unless line =~ /already have a spell readied/
+
+      release_spell
+    end
+    false
+  end
+
+  def free_account_line(since)
+    hit = @lines.dup.find { |s, l| s > since && l =~ /\A\[.*\baccount is free\b/i }
+    hit && hit[1]
+  end
+
+  # [[what she cleared], [what she couldn't, and why]]
+  def clear_ailments(patient)
+    name = patient['name'].to_s
+    ill = Array(patient['ill'])
+    done = []
+    stuck = []
+    ailment_spells.each do |kind, (num, cost)|
+      next unless ill.include?(kind)
+      next if cleared?(name, kind) # wore off on the way
+
+      unless spell_known?(num)
+        stuck << "#{kind} (she doesn't know #{num})"
+        next
+      end
+      say "casting #{num} on #{name} for the #{kind}."
+      why = nil
+      casts = 0
+      until cleared?(name, kind)
+        why = if !present?(name) then "left"
+              elsif checkmana.to_i < cost then "not enough mana"
+              elsif casts >= cast_tries then "still there after #{casts} casts"
+              end
+        break if why
+
+        m = mark
+        casts += 1
+        sent = cast_at(num, name)
+        wait_secs(sent ? 5 : 1) { cleared?(name, kind) || free_account_line(m) }
+        waitcastrt?
+        break if cleared?(name, kind)
+
+        say "!! CAST #{num} AT #{name.upcase} didn't clear the #{kind}: #{lines_since(m).join(' | ')}"
+        if free_account_line(m)
+          release_spell
+          why = "the game refused the spell"
+          break
+        end
+      end
+      if why
+        stuck << "#{kind} (#{why})"
+        # Nobody should walk over again and again for a spell that isn't working.
+        @no_cast[kind] = now.to_f + cast_rest if casts.positive? && why !~ /left|mana/
+      else
+        done << kind
+      end
+    end
+    [done, stuck]
+  end
+
   # ---- patients ------------------------------------------------------------------------------
 
   def patients
@@ -765,20 +901,30 @@ module HealTable
   end
 
   # The first answer to TOUCH <name> LINK ("As you touch Brayis, you concentrate on establishing
-  # an empathic link.", 12/09), or a known refusal.
+  # an empathic link.", 12/09; the same words ", but the link fails." when it's refused, 12/23),
+  # or another known refusal.
   def link_start_pattern(name)
     /\AAs you touch #{name}, you concentrate on establishing an empathic link|#{link_pattern(name).source}/
   end
 
-  # What the game said since `since`, for an answer nothing here expected (a refusal over the
-  # heal limit isn't on the wiki): bracketed lines and prompts left out.
+  # The bracketed line after "...but the link fails.", or nil if none comes. Until 12/23 the
+  # failure read as a link that had started, and she waited out all of link_seconds.
+  def heal_limit_line(since)
+    hit = nil
+    wait_secs(2) { hit = @lines.dup.find { |s, l| s > since && l =~ /\A\s*\[Because your account is free, you cannot heal/ } }
+    hit && hit[1].strip
+  end
+
+  # What the game said since `since`, for an answer nothing here expected: channels ("[Thoughts]
+  # ...") and prompts left out. A line that is all one bracket stays: the game puts its
+  # free-account notes in those.
   def lines_since(since)
-    @lines.dup.select { |s, l| s > since && l !~ /\A\[/ && l.strip !~ /\A\w{0,3}>?\z/ }.map(&:last).first(6)
+    @lines.dup.select { |s, l| s > since && (l !~ /\A\[/ || l =~ /\A\[[^\]]*\]\z/) && l.strip !~ /\A\w{0,3}>?\z/ }.map(&:last).first(6)
   end
 
   # Free accounts need TOUCH <name> LINK before any TRANSFER (gswiki); the link lasts 180 s and
-  # puts one entry on her heal list, so a visit gets exactly one link (see linked?). Returns true
-  # or the reason there's no link.
+  # puts one entry on her heal list, so a visit gets exactly one link (see linked?). Returns true,
+  # :full when the game says she's at the heal limit for them, or the reason there's no link.
   def link_up(name)
     return true unless free_account?
 
@@ -793,6 +939,16 @@ module HealTable
       m = mark
       put "touch #{name} link"
       line = wait_line(m, link_start_pattern(name), 6)
+      if line =~ /but the link fails/
+        reason = heal_limit_line(m)
+        unless reason
+          say "!! TOUCH #{name.upcase} LINK: #{line}"
+          return "the game said: #{line}"
+        end
+        record_refusal(name)
+        say "the game refused #{name}: #{reason}"
+        return :full
+      end
       started = line =~ /\AAs you touch/
       line = wait_line(m, link_pattern(name), link_seconds) if started
       case line
@@ -918,24 +1074,46 @@ module HealTable
     say "#{name}: #{result} -- #{note}"
   end
 
+  def full_reason(name)
+    why = if refused?(name)
+            "the game won't let her heal #{name} again until she has healed others (the free-account limit)"
+          else
+            "she has healed #{name} #{heals_of(name)} times in her last #{heal_list_size} heals " \
+              "(the free-account limit; it frees up as she heals others)"
+          end
+    "#{why} -- eherbs this time"
+  end
+
   def serve(patient)
     name = patient['name'].to_s
     @serving = name
     $healtable_serving = name # go4dreavening waits for this before leaving for a Dreavening
     beat
-    if full?(name)
-      return finish(name, 'full', "she has healed #{name} #{heals_of(name)} times in her last #{heal_list_size} heals " \
-                                  "(the free-account limit; it frees up as she heals others) -- eherbs this time")
+    # First: poison and disease keep costing health, and a link takes 30 seconds to form.
+    cleared, stuck = clear_ailments(patient)
+    cured = "#{"cleared #{cleared.join(' and ')}; " unless cleared.empty?}#{"couldn't clear #{stuck.join(', ')}; " unless stuck.empty?}"
+    if patient['cure_only']
+      result = if stuck.empty? then 'healed'
+               elsif cleared.empty? then 'failed'
+               else 'partial'
+               end
+      return finish(name, result, cured.empty? ? "the poison or disease was already gone" : cured.chomp('; '))
     end
+    return finish(name, 'full', cured + full_reason(name)) if full?(name)
+
+    # Health went down meanwhile; go4heal rewrote the file when the icon went out.
+    fresh = cleared.empty? ? nil : patient_file(name)
+    patient = fresh if fresh && fresh['at'] == patient['at']
     plan = plan_for(patient)
     blood = blood_for(patient, plan)
     if plan.empty? && blood.zero?
-      return finish(name, 'nothing', "nothing she can heal right now (mana #{checkmana}, health #{checkhealth}/#{maxhealth})")
+      return finish(name, cleared.empty? ? 'nothing' : 'partial', "#{cured}nothing else she can heal right now (mana #{checkmana}, health #{checkhealth}/#{maxhealth})")
     end
 
     say "healing #{name}: #{(plan.map { |part, *| part_words[part] } + (blood.positive? ? ["#{blood} blood"] : [])).join(', ')}."
     link = link_up(name)
-    return finish(name, 'failed', "no empathic link: #{link}") unless link == true
+    return finish(name, 'full', cured + full_reason(name)) if link == :full
+    return finish(name, cleared.empty? ? 'failed' : 'partial', "#{cured}no empathic link: #{link}") unless link == true
 
     done = []
     missed = []
@@ -983,11 +1161,11 @@ module HealTable
     planned = plan.map(&:first)
     left = (patient['injuries'] || {}).keys.reject { |part| planned.include?(part) }.map { |part| part_words[part] || part }
     left << "blood" if blood.zero? && patient['max_health'].to_i > patient['health'].to_i
-    result = if done.empty? then 'failed'
-             elsif missed.empty? && left.empty? then 'healed'
+    result = if done.empty? && cleared.empty? then 'failed'
+             elsif missed.empty? && left.empty? && stuck.empty? then 'healed'
              else 'partial'
              end
-    finish(name, result, "took #{done.empty? ? 'nothing' : done.join(', ')}" \
+    finish(name, result, "#{cured}took #{done.empty? ? 'nothing' : done.join(', ')}" \
                          "#{"; missed #{missed.join(', ')}" unless missed.empty?}" \
                          "#{"; not tried #{left.join(', ')}" unless left.empty?}")
   ensure
@@ -1040,18 +1218,19 @@ module HealTable
       say "  #{g}: wounds up to #{wound_cap(g)}, scars up to #{scar_cap(g)} (her own: #{own_scar_cap(g)})"
     end
     say "  blood: takes up to #{blood_room} HP now (#{checkhealth.to_i - health_floor > 0 ? checkhealth.to_i - health_floor : 0} before she cures her own)"
+    say "  poison / disease: #{can_clear.empty? ? 'neither right now' : "clears #{can_clear.join(' and ')}"}"
     say "clients: #{clients.join(', ')}"
     if free_account?
       say "heal list (free-account limit: #{heals_per_player} per character in the last #{heal_list_size}), oldest first: " \
           "#{Array(@heals).empty? ? 'empty' : @heals.map { |h| h['name'] }.join(', ')}"
       full = full_list
-      say "  full for now: #{full.empty? ? 'nobody' : full.join(', ')}"
+      say "  full for now: #{full.empty? ? 'nobody' : full.map { |c| refused?(c) ? "#{c} (the game refused)" : c }.join(', ')}"
     end
     file = read_json(my_file)
     say "#{my_file}: #{file ? "#{file['status']}, written #{(now.to_f - file['at'].to_f).round}s ago" : 'none'}"
     patients.each do |p|
       say "  patient #{p['name']}: #{p['status']} #{(now.to_f - p['at'].to_f).round}s ago, " \
-          "#{(p['injuries'] || {}).map { |k, v| "#{part_words[k] || k} #{Array(v).join('/')}" }.join(', ')}"
+          "#{(Array(p['ill']) + (p['injuries'] || {}).map { |k, v| "#{part_words[k] || k} #{Array(v).join('/')}" }).join(', ')}"
     end
   end
 
@@ -1059,6 +1238,8 @@ module HealTable
     instance_variables.each { |v| remove_instance_variable(v) }
     @served = {}
     @blocked = {}
+    @no_cast = {}
+    @refused = []
     load_heals
     case arg.to_s.strip.downcase
     when ""

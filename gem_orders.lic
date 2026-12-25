@@ -143,7 +143,9 @@ def self.hold
   return if orders.empty?
 
   ELoot.data.sell_exclude_regex = Regexp.union(ELoot.data.sell_exclude_regex, gem_regex(orders))
-  echo "gem_orders: not selling #{orders.map { |o| describe(o) }.join(', ')}."
+  # Says "any", because it's printed whether or not he has one: "not selling green tourmaline
+  # (Hylotic needs 7)" read as if he had some, on 12/25 when he had none.
+  echo "gem_orders: keeping any #{orders.map { |o| describe(o) }.join(' and any ')} out of the sale. Other gems sell as usual."
 rescue StandardError => e
   echo "gem_orders: couldn't hold gems for the followers (#{e.class}: #{e.message})"
 end

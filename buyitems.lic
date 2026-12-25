@@ -21,8 +21,9 @@
 #
 #   ;vars set items_to_buy=quartz orb, moonstone cube, white crystal, small statue
 #
-# It keeps one of each rub item, except quartz orbs and moonstone cubes (two:
-# they crumble almost every rub and the table is sometimes out of them).
+# It keeps one of each rub item. Quartz orbs and moonstone cubes were kept two at a
+# time until 12/20 (they crumble almost every rub); Scott cut them to one: "those
+# things are heavy".
 #
 #   ;buyitems check           -- what you have, what it would buy; no walking
 #   ;buyitems quartz orb, ... -- buys exactly that list once, no counting
@@ -47,9 +48,9 @@ def self.town_configs
 	}
 end
 
-# How many of a rub item to keep on hand.
-def self.keep(item)
-	{ "quartz orb" => 2, "moonstone cube" => 2 }.fetch(item.downcase, 1)
+# How many of a rub item to keep on hand: one of each (12/20; orbs and cubes were two).
+def self.keep(_item)
+	1
 end
 
 # Wands and rods are bought every run, not counted.

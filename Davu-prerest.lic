@@ -21,15 +21,45 @@ exit if $unlost_failed
 Script.run("go4heal")
 Script.run("eherbs")
 Script.start("eloot_guard") unless Script.running?("eloot_guard")  # unpauses eloot when its containers are full
+Script.run("bless_gear")  # restarts bless_dreaven when its file has changed since login (12/25); he has no gear for it to put back on
 Script.run("sell_extras")  # rub items over the limits in data/GSIV/<char>/sell_extras.yaml go to the pawnshop first, so they can't fill the cloak and block eloot (Noebbly 12/15)
 Script.run("diskwait")  # eloot only finds the disk's boxes if the disk is here when the sell starts (10/28)
+# Gems his followers have bounties for stay out of the sale, as in Brayis-prerest (12/25: he leads
+# Brayis and Hylotic on zombies and does the looting). Nothing to hold when he hunts alone. See
+# gem_orders.lic.
+Script.run("gem_orders", "hold")
 Script.run("stow_the_shiny", "sell")  # eloot sell under the appraisal recorder; too-valuable refusals go to the locker when encumbered (stow_the_shiny.lic)
 Script.run("unburden")  # a box eloot left in hand -> sell again
-# Dark orcs and wraiths, the targets of his darkorc_n_wraith profile (11/12). The guild's
+# The bounty search follows the loaded bigshot profile, as in Brayis-prerest. Gem orders are kept
+# too (any town).
+# zombies_landing (12/25): "suppress zombie activity in the Upper Trollfang near Wehnimer's
+# Landing", the search Fizzlestiks and Brayis run. bounty_chooser redeems a Bounty Boost by
+# itself when none is active. 50 tries instead of its usual 30 (Scott 12/25: "make him try 50 times
+# for a zombie task").
+# Any other profile: dark orcs and wraiths, the targets of darkorc_n_wraith (11/12). The guild's
 # wraith culls come both "in the smuggling tunnels" and "in the Graveyard near Wehnimer's
-# Landing", so only the tunnels count. Gem orders are kept too (any town).
-Script.run("bounty_chooser", "kill dark orc, wraith --kill-areas=smuggling tunnels")
+# Landing", so only the tunnels count.
+# share_bounty writes his task down for the followers: "post" before (a finished one comes off
+# his file), "chosen" after (Brayis and Hylotic keep their slots open for it).
+def self.run_bounty_chooser
+  op = (UserVars.op rescue nil)
+  zombies = op.is_a?(Hash) && op['profile_current'].to_s.strip.downcase == 'zombies_landing'
+  Script.run("share_bounty", "post")
+  if zombies
+    Script.run("bounty_chooser", "kill zombie --kill-areas=Upper Trollfang --tries=50")
+  else
+    Script.run("bounty_chooser", "kill dark orc, wraith --kill-areas=smuggling tunnels")
+  end
+  Script.run("share_bounty", "chosen")
+end
+run_bounty_chooser
 Script.run("ewaggle")
+Script.run("eherbs")  # again, in case the spell-up overextended and hurt the nerves (Hylotic 12/25)
+# Hand each follower the gems held for its bounty; gem_catch on their side takes them. Their own
+# rests, sales included, start when this script ends, so a gem given now fills the order right
+# away. The bow goes away first: GIVE needs his hands free.
+fput "store weapon" if checkright || checkleft
+Script.run("gem_orders", "give")
 # Quits only if a time was set with ;timequit in 3h (or at 8am); otherwise sits, rests and meditates.
 Script.run("timequit")
 

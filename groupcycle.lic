@@ -4,7 +4,7 @@
         game: gemstone
         tags: bigshot, group, hunting, afk, fletching
     requires: Lich > 5.14.2, bigshot, go2 (fizzfletch for the leader's waits)
-     version: 0.1
+     version: 0.2
         note: Written with assistance from Claude (Anthropic).
 
   ;fizzcycle for a bigshot GROUP (Scott, 12/18: "can we setup a fizzcycle for Fizzlestiks, my bard?
@@ -18,7 +18,8 @@
   THE LEADER (Fizzlestiks):
     1. Waits in the resting room until he AND every follower are rested by their own loaded bigshot
        profiles (mind, mana, spirit, stamina, wounds and encumbrance, as bigshot's own rest checks
-       them). The waits are spent on ;fizzfletch (`nofletch` turns it off).
+       them). The waits are spent on ;fizzfletch (`nofletch` turns it off). When the next rank won't fit in his
+       mind, fletching stops and he also waits for it to drain to 50% before the next hunt (0.2, 12/21).
     2. Then: GROUP OPEN, the followers JOIN, and ;bigshot head <n> single: one group hunt and the rest
        chores after it, for everyone. bigshot decides when the group comes home, as always: anyone
        fried, wounded, encumbered and so on rests the whole group.
@@ -89,6 +90,7 @@ module GroupCycle
   def self.max_empty_hunts;           3; end
   def self.fletch_pause_seconds;      5 * 60; end  # after a fizzfletch that left almost at once
   def self.fletch_lead_seconds;       3 * 60; end  # none this close to an invoker visit
+  def self.fletch_drain_to;     50; end     # a mind fletching filled rests down to this first
   def self.stop_lead_seconds;         6 * 60; end  # `until`: nothing new starts this close to the time
   def self.stale_seconds;             90; end      # a file not rewritten for this long: its script isn't running
   def self.write_every;               10; end      # rewrite our file at least this often
@@ -235,6 +237,7 @@ module GroupCycle
     return [:encumbered, "encumbrance under #{encumbered}% (now #{Char.percent_encumbrance}%)"] if Char.percent_encumbrance >= encumbered
     rest_scripts = profile_scripts("resting_scripts").select { |s| Script.running?(s) }
     return [:chores, "#{rest_scripts.join(', ')} to finish"] unless rest_scripts.empty?
+    return [:drain, "mind to drop to #{fletch_drain_to}% (now #{field_percent.ceil}%): fletching filled it"] if draining?
     mind = number("rest_till_exp", 100)
     return [:mind, "mind to drop to #{mind}% (now #{field_percent.ceil}%)"] if field_percent > mind
     mana = number("rest_till_mana", 0)
@@ -363,12 +366,21 @@ module GroupCycle
     value =~ /\A\d+\z/ ? value.to_i : 100
   end
 
+  # True from when fletching fills your mind until it has drained to fletch_drain_to (Scott 12/21). A global,
+  # so restarting this script doesn't forget it.
+  def self.draining?
+    $fizzfletch_drain = false if $fizzfletch_drain && field_percent <= fletch_drain_to
+    !!$fizzfletch_drain
+  end
+
   def self.fletch_due?
     return false unless @fletch && @fletch_failures < max_fletch_failures && Time.now >= @next_fletch
     return false if @fletch_full || winding_down? || invoker_due_within?(fletch_lead_seconds)
     return false if dreavening_due_within?(dreavening_fletch_seconds)
     return false unless Script.exists?("fizzfletch") && !Script.running?("fizzfletch")
-    fletch_mind >= 100 || field_percent < fletch_mind - 5
+    # No room for the next rank (the ceiling is fizzfletch's, from its last run), or still draining.
+    return false if draining? || ($fizzfletch_ceiling && XMLData.field_exp.to_i > $fizzfletch_ceiling)
+    field_percent < fletch_mind - 5
   end
 
   # Why a running fizzfletch should put its things away now, or nil. It watches your mind, the
@@ -402,6 +414,9 @@ module GroupCycle
     @rest_ready = false # it may have put a runestaff away: rest_ready readies it again
     @homed = false if $fizzfletch_stranded # killed on its shop trip: we walk you back
     @next_fletch = Time.now + 60
+    # fizzfletch stops once your mind is full (12/21). Whether that's why it ended or it was wrapping up just
+    # then, nothing new starts until the mind has drained (see draining?) and there's no more fletching.
+    $fizzfletch_drain = @fletch_full = true if $fizzfletch_result == :mind || field_percent >= fletch_mind
     case $fizzfletch_result
     when :mind then @fletch_full = true
     when :wrap, :left, :unsafe, :busy, :hands_full

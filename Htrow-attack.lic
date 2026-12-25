@@ -1,6 +1,6 @@
 # Htrow-attack.lic
 # Bigshot custom attack routine for Htrowelzzif (Sorcerer who fights with a
-# two-handed weapon). Drop it into a bigshot hunting-commands list as a single
+# sword and shield). Drop it into a bigshot hunting-commands list as a single
 # command:
 #
 #   script Htrow-attack
@@ -18,7 +18,7 @@
 #   stance guarded, then each spell in opener_spells -- Blood Burst (701), then
 #     Mana Disruption (702) -- each only if live mana covers it, and 701 only
 #     at a creature with blood (not undead, not elemental; since 12/21);
-#   stance offensive, then a plain attack with her two-hander.
+#   stance offensive, then a plain attack with her sword.
 #
 # and bigshot's next call repeats it until the target is dead.
 #
@@ -48,14 +48,15 @@
 # (reason "Carrying 5,000+ silver"), and Htrow-prerest.lic banks the coins.
 #
 # DISARM (from Brayis-attack.lic, where a death dirge disarmed Brayis twice and
-# he died fighting bare-fisted): GS4 holds a two-hander in the RIGHT hand
-# (Brayis: "...claidhmore in your right hand and nothing in your left hand."),
-# so the check is that hand being empty -- not both hands, so a box in the left
-# can't hide a disarm. On an empty right hand it tries READY 2WEAP once (the
-# weapon may just be in the cloak); if that still leaves it empty it prints a
+# he died fighting bare-fisted): her sword is in the RIGHT hand and the shield
+# in the left, so the check is the right hand being empty -- not both hands, or
+# the shield would hide a disarm. On an empty right hand it tries GIRD once (the
+# sword may just be in the cloak; with the shield still out GIRD only says "You
+# are already holding" it); if that still leaves the hand empty it prints a
 # DISARMED banner, sets $bigshot_should_rest (reason "Disarmed") and exits
-# without attacking. Htrow-prep.lic stops bigshot in town if READY 2WEAP comes
-# up empty there too.
+# without attacking. Htrow-prep.lic stops bigshot in town if GIRD comes up empty
+# there too. (READY 2WEAP until 12/21, from her two-hander days: the flail is
+# still in her cloak, so that would have drawn the wrong weapon.)
 # A persistent DownstreamHook records the room any "Use the RECOVER ITEM
 # command" line arrives in, since a disarm can land while bigshot is walking.
 
@@ -224,13 +225,13 @@ DownstreamHook.add('htrowelzzif_disarm_room', proc { |server_string|
   server_string
 }, persist: true)
 
-# READY 2WEAP puts the two-hander in the right hand -- the one that matters.
+# GIRD puts the sword in the right hand -- the one that matters.
 def weapon_hand_empty?
   checkright.nil?
 end
 
 # Report the disarm loudly and send bigshot to rest rather than fight on
-# bare-handed. Htrow-prep.lic then stops bigshot if READY 2WEAP finds nothing.
+# bare-handed. Htrow-prep.lic then stops bigshot if GIRD finds nothing.
 def handle_disarmed
   info  = $htrowelzzif_disarm
   fresh = info && (Time.now - info[:at]) < HTROWELZZIF_DISARM_FRESH_SECS
@@ -295,10 +296,10 @@ if silver_capped?
   exit
 end
 
-# Empty weapon hand: try READY 2WEAP once (the weapon may only be in the
-# cloak), and only call it a disarm if that doesn't bring it back.
+# Empty weapon hand: try GIRD once (the sword may only be in the cloak), and
+# only call it a disarm if that doesn't bring it back.
 if weapon_hand_empty?
-  fput "ready 2weap"
+  fput "gird"
   pause 0.5
   if weapon_hand_empty?
     handle_disarmed

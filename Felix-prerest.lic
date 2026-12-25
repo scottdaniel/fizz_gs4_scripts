@@ -22,6 +22,7 @@ Script.run("undead_bounty", "kill zombie")
 #   ;vars set items_to_buy=gold coin, small statue, moonstone cube, white crystal, black crystal
 Script.run("buyitems")
 Script.run("ewaggle")
+Script.run("ecure")  # again, in case the spell-up overextended and hurt the nerves (Hylotic 12/25)
 
 # Rest with the lance put away. eloot sell does STORE WEAPON when it starts but
 # READY WEAPON again when it's done (11/13 log), so the lance sat in his hand

@@ -37,6 +37,15 @@
 #    (`stuck: false` in exp_check.yaml mutes it).
 #While it does this out hunting, bigshot is paused (its attacks fail anyway).
 #
+#After a drop out hunting, eloot is STOPPED, not unpaused, and bigshot is told to
+#rest ("Too many items") so the rest can empty the containers. 12/20, Eepo: his
+#unpicked boxes had filled the cloak; each time the chest was dropped and eloot
+#unpaused, eloot's LOOT ROOM picked the same chest straight back up -- 18 drops in
+#two minutes until Scott killed eloot. Stopping eloot also clears its stale
+#full-container list and readies the READY-list weapon/shield it had put away.
+#If eloot picks the dropped item up again before bigshot leaves the room, it's
+#dropped and eloot stopped again (no second webhook line).
+#
 #Second job: a box nothing could take is also what stops go2 on the way to town.
 #11/2, Picko, Icemule trench: `loot room` picked up a mithril box and eloot paused
 #at 09:14:07, but bigshot's looting_watch killed eloot and ordered a rest in that
@@ -325,9 +334,73 @@ ensure
   Script.unpause("bigshot") if paused_it
 end
 
+# Nothing had room for it, so the containers need emptying: rest (bigshot's own reason for
+# "You note some treasure of interest but are unable to pick any up."). An earlier reason stays.
+def self.rest_for_full_containers
+  return unless Script.running?("bigshot")
+
+  $rest_reason = "Too many items" unless $bigshot_should_rest
+  $bigshot_should_rest = true
+end
+
+# eloot keeps sacks_full between runs; a killed eloot never clears it, so the next run would
+# skip those containers for everything, even a gem that fits. Same entry eloot writes on unpause.
+def self.reset_eloot_full
+  return unless defined?(ELoot) && ELoot.respond_to?(:data)
+
+  ELoot.data.sacks_full = { "last cleared" => [Time.now.strftime('%Y-%m-%d %H:%M:%S'), (Room.current.id rescue nil), "eloot_guard", "stopped"] }
+rescue StandardError
+  nil
+end
+
+# eloot put the weapon away to loot; a killed eloot never gets it out again. Ready whatever
+# READY-list weapon/shield was in hand before eloot started.
+def self.rearm
+  return if town? || dead?
+
+  ReadyList.check(silent: true, quiet: true) unless ReadyList.valid?
+  list = ReadyList.ready_list || {}
+  { weapon: "ready weapon", secondary_weapon: "ready 2weapon", shield: "ready shield" }.each do |slot, cmd|
+    obj = list[slot]
+    next unless obj.respond_to?(:id) && @before_ids.include?(obj.id)
+    next if holding?(obj) || hand_items.length >= 2
+
+    settle
+    fput cmd
+    10.times do
+      break if holding?(obj)
+
+      sleep 0.2
+    end
+  end
+rescue StandardError => e
+  echo "eloot_guard: couldn't re-arm (#{e.class}: #{e.message})"
+end
+
+# An unpaused eloot goes straight back to LOOT ROOM and picks the dropped item up again
+# (Eepo 12/20: 18 drops in two minutes). So after a drop, eloot is stopped instead.
+def self.stop_eloot
+  Script.kill("eloot")
+  20.times do
+    break unless Script.running?("eloot")
+
+    sleep 0.1
+  end
+  reset_eloot_full
+  rearm
+end
+
 def self.handle_pause
   item = stuck_item
   if item.nil?
+    # Paused over the item this dropped, still lying here (eloot's stale full list skipped
+    # every container): stop it again rather than leave it paused.
+    if !town? && (recorded_ids & @dropped.keys).any?
+      with_bigshot_paused { stop_eloot }
+      rest_for_full_containers
+      say "eloot paused again over the item I dropped here; stopped it so it can't loop. bigshot rests to empty your containers."
+      return
+    end
     unless @told_unknown
       say "eloot is paused, but I can't tell what it couldn't store, so I'm leaving it paused (;unpause eloot when you're done)."
       @told_unknown = true
@@ -343,6 +416,7 @@ def self.handle_pause
     return
   end
 
+  stopped = false
   with_bigshot_paused do
     if (where = park(item))
       say "eloot couldn't store the #{item.name} (its containers are full), so it's in your #{where} now. Unpausing eloot."
@@ -350,9 +424,18 @@ def self.handle_pause
       @waiting_id = item.id
       say "eloot couldn't store the #{item.name} and nothing else has room. Unpausing eloot so the sell can empty its containers; I'll try again when it's done."
     elsif drop_item(item)
-      msg = "Dropped the #{item.name} mid-hunt: eloot couldn't store it and no container had room."
-      say msg
-      alert(msg)
+      again = @dropped.key?(item.id)
+      @dropped[item.id] = (Room.current.id rescue nil)
+      rest_for_full_containers
+      stop_eloot
+      stopped = true
+      if again
+        say "eloot picked the #{item.name} up again; dropped it again and stopped eloot. bigshot rests to empty your containers."
+      else
+        msg = "Dropped the #{item.name} mid-hunt: eloot couldn't store it and no container had room. Stopped eloot so it can't loot it again; bigshot rests to empty your containers."
+        say msg
+        alert(msg)
+      end
     else
       @given_up << item.id
       msg = "eloot is paused holding the #{item.name}: no container has room and it wouldn't drop. Leaving eloot paused for you."
@@ -361,7 +444,7 @@ def self.handle_pause
       return
     end
   end
-  Script.unpause("eloot")
+  Script.unpause("eloot") unless stopped
 end
 
 # eloot has finished a sell that we let carry on with the item still in hand.
@@ -389,6 +472,7 @@ end
 @before_ids = hand_items.map(&:id)
 @waiting_id = nil
 @given_up = []
+@dropped = {}
 @paused_polls = 0
 @told_unknown = false
 @hands_full = false

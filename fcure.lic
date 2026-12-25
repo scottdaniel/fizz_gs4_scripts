@@ -17,8 +17,12 @@
     * One link is one heal on her free-account heal list: one character at most twice in her
       last 10 heals (4 with a healing pass). Each link is added to the same list healtable.lic
       keeps (data/<game>/healtable/heals-<Name>.json), and fcure warns before healing someone
-      who is already there twice. It still tries: the game's refusal text isn't known yet, and
-      an unexpected answer is printed so the log shows it.
+      who is already there twice. It still tries, since her list can be out of step with the
+      game's. The refusal comes at once (12/23): "As you touch Brayis, you concentrate on
+      establishing an empathic link, but the link fails." then "[Because your account is free,
+      you cannot heal the same character repeatedly without first healing a few other
+      characters. ...]". fcure prints it, stops there, and notes it in the same file, so
+      healtable lists that character as full until she heals someone else.
     * She only takes what she can cure: the wound's rank is read from APPRAISE (gswiki Wound
       tables, "your" read as "his"/"her") against her Empath Base ranks (Limb Repair 1102: minor
       from the spell, worse 5 ranks later; System 1103, Head 1104, Organ 1105 the same). The
@@ -29,10 +33,16 @@
     * Blood: on a free account checking a patient's blood costs a link (a heal). So with no
       wound she can take, fcure doesn't link unless you add "blood": ;fcure <name> blood.
 
+    * Poison and disease (1.2): ;fcure <name> poison casts Unpoison (114) on them first, ;fcure
+      <name> disease Undisease (113). Both are on the list of spells a free account can cast on
+      others (gswiki F2P_subscription) and take no link. You have to say it: APPRAISE doesn't
+      show either (gswiki). healtable does it by itself for characters who come with go4heal.
+
   Usage (as ecure; settings are fcure's own, ;fcure setup):
     ;fcure                 heal yourself
     ;fcure <names>         heal them (link first on a free account), then yourself
     ;fcure <name> blood    link even if there's no wound to take, for the blood
+    ;fcure <name> disease  cast Undisease on them first (or "poison": Unpoison; one cast each)
     ;fcure group / room    everyone in your group / the room, one link each
     ;fcure --list / setup / help / --debug
 
@@ -47,10 +57,12 @@
        author: elanthia-online (ecure); F2P fork by Claude (Anthropic) for Scott
          game: Gemstone
          tags: heal, cure, empath, healing, f2p
-      version: 1.0
+      version: 1.2
      required: Lich >= 5.12.0
 
   changelog:
+    1.2 (2026-12-25) - "poison" / "disease": Unpoison / Undisease on whoever she's healing
+    1.1 (2026-12-23) - knows the free-account refusal (it used to wait 40 s for the link)
     1.0 (2026-12-13) - fork of ecure 2.0.4 for free accounts (see above)
 
   ---- ecure's own notes ----
@@ -648,11 +660,14 @@ module FCure
       n.positive? ? n : 2
     end
 
-    def self.load
-      data = JSON.parse(File.read(file))
-      Array(data['heals']).select { |h| h.is_a?(Hash) && h['name'] }.last(SIZE)
+    def self.entries(key)
+      Array(JSON.parse(File.read(file))[key]).select { |h| h.is_a?(Hash) && h['name'] }
     rescue StandardError
       []
+    end
+
+    def self.load
+      entries('heals').last(SIZE)
     end
 
     def self.count(name)
@@ -660,13 +675,30 @@ module FCure
     end
 
     def self.record(name)
-      heals = (load + [{ 'name' => name, 'at' => Time.now.to_f }]).last(SIZE)
-      FileUtils.mkdir_p(File.dirname(file))
-      tmp = "#{file}.#{Process.pid}.fcure.tmp"
-      File.write(tmp, JSON.generate('heals' => heals))
-      File.rename(tmp, file)
+      # No 'refused' here: a new heal is what lets the refused ones try again (as in healtable).
+      write('heals' => (load + [{ 'name' => name, 'at' => Time.now.to_f }]).last(SIZE))
     rescue StandardError => e
       respond "fcure: couldn't add #{name} to #{file}: #{e.message}"
+    end
+
+    # The game turned +name+ down: healtable reads this and lists them as full.
+    def self.record_refusal(name)
+      others = entries('refused').reject { |r| r['name'] == name }
+      write('heals' => load, 'refused' => others + [{ 'name' => name, 'at' => Time.now.to_f, 'limit' => per_player }])
+    rescue StandardError => e
+      respond "fcure: couldn't note #{name}'s refusal in #{file}: #{e.message}"
+    end
+
+    # Refused under a lower limit than she has now (a healing pass bought since) doesn't count.
+    def self.refused?(name)
+      entries('refused').any? { |r| r['name'] == name && r['limit'].to_i >= per_player }
+    end
+
+    def self.write(data)
+      FileUtils.mkdir_p(File.dirname(file))
+      tmp = "#{file}.#{Process.pid}.fcure.tmp"
+      File.write(tmp, JSON.generate(data))
+      File.rename(tmp, file)
     end
   end
 
@@ -747,6 +779,33 @@ module FCure
     # Set by ";fcure <name> blood": link for the blood even with no wound to take.
     attr_accessor :force_blood
 
+    # Set by ";fcure <name> poison" / "disease": the spells to cast on them first.
+    attr_writer :ailments
+
+    def ailments
+      @ailments ||= []
+    end
+
+    # One cast per word; +who+ nil is herself. Says what the game answered, since it doesn't
+    # show whether someone else is still poisoned.
+    def clear_ailments(who = nil)
+      ailments.each do |num|
+        name = num == 114 ? 'Unpoison (114)' : 'Undisease (113)'
+        unless Spell[num].known?
+          respond "fcure: she doesn't know #{name}."
+          next
+        end
+        unless Spell[num].affordable?
+          respond "fcure: not enough mana for #{name}."
+          next
+        end
+        waitrt?
+        waitcastrt?
+        line = Spell[num].cast(who, /skin takes on a healthy glow|Your skin feels healthier|account is free/)
+        respond "fcure: cast #{name} on #{who || 'herself'}: #{line || 'no answer'}"
+      end
+    end
+
     # Appraises +target_name+, takes what she can cure (linking first on a free account), then
     # her own cure runs afterwards (Application).
     # @param target_name [String]
@@ -759,6 +818,7 @@ module FCure
       end
 
       who = @appraiser.heal_target
+      clear_ailments(who)
       wound_line = wounds.join(", ")
       injuries = @appraiser.parse_injuries(wound_line)
       unknown = @appraiser.unrecognised(wound_line)
@@ -1005,6 +1065,10 @@ module FCure
     end
 
     def warn_heal_list(who)
+      if HealList.refused?(who)
+        respond "fcure: the game refused #{who} last time (free-account limit), and she hasn't healed anyone since. Trying anyway."
+        return
+      end
       n = HealList.count(who)
       return if n < HealList.per_player
 
@@ -1022,7 +1086,9 @@ module FCure
       yield
     end
 
-    # TOUCH <who> LINK and wait for it to form (30 s). Each link is one heal on her list.
+    # TOUCH <who> LINK and wait for it to form (30 s). Each link is one heal on her list. At the
+    # free-account limit the first answer ends in ", but the link fails." (12/23); until then that
+    # read as a link that had started.
     def link_up(who)
       2.times do
         waitrt?
@@ -1030,6 +1096,14 @@ module FCure
         line = dothistimeout("touch #{who} link", 5,
                              /As you touch #{who}, you concentrate on establishing an empathic link|You are already empathically linked with #{who}|You are unable to establish another empathic link|I could not find|What were you referring|You can't/)
         case line
+        when /but the link fails/
+          reason = matchtimeout(2, "Because your account is free, you cannot heal")
+          if reason
+            HealList.record_refusal(who)
+            @link_failed = "the game won't let her heal #{who} again until she has healed others (free-account limit)"
+          end
+          respond "fcure: no empathic link with #{who}: #{(reason || line).strip}"
+          return false
         when /As you touch/
           if matchtimeout(40, "successful empathic link has been forged between you and #{who}")
             @linked = who
@@ -1072,7 +1146,7 @@ module FCure
             return :no_link
           end
           unless link_up(who)
-            @link_failed = 'no empathic link'
+            @link_failed ||= 'no empathic link'
             return :no_link
           end
         when /standards of conduct/
@@ -1599,6 +1673,7 @@ module FCure
 
       case action
       when :heal_self
+        @healing_engine.clear_ailments
         @healing_engine.heal_self
       when :heal_targets
         heal_specified_targets(args)
@@ -1690,6 +1765,7 @@ module FCure
       respond "  fcure setup        - Open configuration GUI"
       respond "  fcure <names>      - Heal specific targets (TOUCH LINK first on a free account)"
       respond "  fcure <name> blood - Link for blood even with no wound she can take"
+      respond "  fcure <name> poison (or disease) - Cast Unpoison / Undisease on them first"
       respond "  fcure group        - Heal group members"
       respond "  fcure room         - Heal everyone in room"
       respond "  fcure all          - Heal completely (overrides settings)"
@@ -1708,6 +1784,7 @@ module FCure
       end
 
       @healing_engine.force_blood = !args.delete('blood').nil?
+      @healing_engine.ailments = { 'poison' => 114, 'disease' => 113 }.select { |word, _| args.delete(word) }.values
       @config.mode = 'hunt' if args.first =~ /^hunt$/i
       @config.mode = 'heal' if args.first =~ /^heal$/i
     end

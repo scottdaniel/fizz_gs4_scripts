@@ -63,6 +63,7 @@ run_bounty_chooser
 # resting at the same time (bigshot does that when he's wounded) waits for this.
 Script.run("share_bounty", "chosen")
 Script.run("ewaggle")
+Script.run("eherbs")  # again, in case the spell-up overextended and hurt the nerves (Hylotic 12/25)
 
 # Rest with the weapon and shield put away. eloot sell does STORE WEAPON when it starts
 # but READY WEAPON again when it's done, so the weapon can be back in hand here;

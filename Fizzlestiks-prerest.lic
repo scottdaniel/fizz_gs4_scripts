@@ -73,6 +73,7 @@ ewaggle_listed = ((YAML.load_file(ewaggle_file, permitted_classes: [Symbol]) res
   Script.run("ewaggle", "add #{n}")  # one at a time: its add only splits a list on "(" forms
 }
 Script.run("ewaggle")
+Script.run("eherbs")  # again, in case the spell-up overextended and hurt the nerves (Hylotic 12/25)
 
 # Music whether or not you're AFK: he's a bard, so unlike the other characters'
 # prerest scripts this ignores the afk_now UserVar (11/12).
