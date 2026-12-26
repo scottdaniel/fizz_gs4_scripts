@@ -1,6 +1,6 @@
 # Lysandar-attack.lic
-# Bigshot custom attack routine for Lysandar (Monk, unarmed combat with two imflass-studded
-# cestus). Drop it into a bigshot hunting-commands list as a single command, replacing
+# Bigshot custom attack routine for Lysandar (Monk, unarmed combat, bare-handed since
+# 12/26). Drop it into a bigshot hunting-commands list as a single command, replacing
 # "unarmed punch (xx)":
 #
 #   script Lysandar-attack
@@ -32,10 +32,6 @@
 # punches in one second, each answered "...wait 1 seconds." This sends one attack, reads
 # its reply through the Roundtime line, and on a "...wait N seconds." sleeps N and
 # resends once.
-#
-# Disarm: a monk punches fine bare-handed, so unlike Eepo/Brayis an empty right hand does
-# NOT send him to rest. It tries GIRD once (a cestus may just be in the cloak) and keeps
-# fighting either way; Lysandar-prep stops bigshot in town if GIRD still comes up empty.
 #
 # Free account: he can't hunt carrying 5,000+ silver (every attack refused, no roundtime).
 # A persistent hook notes that refusal and the next pass asks bigshot to rest;
@@ -224,13 +220,6 @@ module LysandarAttack
     if silver_capped?
       rest_for_silver_cap
       return
-    end
-
-    # A cestus knocked away: GIRD once, then fight on bare-handed if need be.
-    if checkright.nil?
-      fput "gird"
-      pause 0.5
-      echo "Lysandar-attack: no cestus in the right hand -- punching bare-handed" if checkright.nil?
     end
 
     fput "stance offensive" if Char.stance.to_s !~ /offensive/i

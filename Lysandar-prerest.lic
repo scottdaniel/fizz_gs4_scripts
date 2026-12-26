@@ -1,6 +1,6 @@
 #Lysandar-prerest.lic
 #Monk version of Brayis-prerest.lic (Lysandar, free account) -- the gburrow_orcs
-#profile's resting chores ("store all", then eherbs, eloot sell, ewaggle) plus the
+#profile's resting chores (eherbs, eloot sell, ewaggle) plus the
 #shared ones the other characters run, and the free-account silver banking from
 #Htrow-prerest.lic.
 #
@@ -19,11 +19,6 @@ end
 def self.noebbly_hunt?
   %w[darkwood ghoul_master].include?(hunt_profile)
 end
-
-# The profile's old resting command: both cestus back into the black silk cloak,
-# hands free for eherbs. Verified 12/07: "You put an imflass-studded cestus in your
-# black silk cloak." (x2).
-fput "store all"
 
 # Gloves and boots still off from a Dreavening go back on before anything is sold: his eloot
 # sells clothing (12/24, see bless_gear.lic; does nothing otherwise).
@@ -106,9 +101,5 @@ end
 # Iron Skin (1202) and Foresight (1204): the cast list in data/GSIV/Lysandar/ewaggle.yaml.
 Script.run("ewaggle")
 Script.run("eherbs", "--deposit=on")  # again, in case the spell-up overextended and hurt the nerves (Hylotic 12/25); --deposit=on banks its change, a free account can't hunt with 5,000+
-
-# eloot sell can READY a weapon again when it's done; rest with both cestus put away.
-# Only when a hand really holds one, so this never sends a box or anything else off.
-fput "store all" if [checkright, checkleft].compact.any? { |noun| noun =~ /cestus/i }
 
 end #End of module

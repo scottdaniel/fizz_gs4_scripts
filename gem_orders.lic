@@ -24,6 +24,9 @@
 # (ELoot.data.sell_exclude_regex; eloot.lic keeps it between runs). eloot.yaml and your own
 # sell_exclude list aren't changed, and every hold starts over from that list -- so once an
 # order is finished or dropped, the gems that were held for it sell at the next rest.
+# eloot doesn't look at that list when it hoards gems in locker jars, which it does before it
+# sells, so hold also keeps those names off its jar list (JarHold below). Overnight 12/25 Davu,
+# who hoards, put a golden beryl of Brayis's and two green tourmalines of Hylotic's in his jars.
 # Every gem of that name is held while the order is open, even more than it needs. The
 # looter's own gem order still comes first: eloot sells for that bounty whatever is excluded.
 #
@@ -126,6 +129,32 @@ def self.describe(order)
   "#{order['gem']} (#{order['character']} needs #{order['number']})"
 end
 
+# The gems eloot's locker jars must leave alone, nil when nothing is held.
+def self.jar_hold
+  @jar_hold
+end
+
+# Goes in front of eloot's own hoarding_list, which picks the loose gems it is about to jar.
+# Asked for one gem by name (single), it's counting the looter's own bounty: left alone.
+module JarHold
+  def hoarding_list(single = nil, **options)
+    gems = super
+    hold = GemOrders.jar_hold
+    return gems if single || hold.nil? || ELoot.data.hoard_type != 'gem'
+
+    ELoot.data.items_to_hoard = gems.reject { |gem| gem.name.to_s =~ hold }
+  end
+end
+
+# By name, like the sale's list, so gems out of boxes opened during the sale count too.
+def self.hold_from_jars(orders)
+  @jar_hold = orders.empty? ? nil : gem_regex(orders)
+  return unless @jar_hold && ELoot.const_defined?(:Hoard) && ELoot::Hoard.respond_to?(:hoarding_list)
+
+  jars = ELoot::Hoard.singleton_class
+  jars.prepend(JarHold) unless jars.include?(JarHold)
+end
+
 def self.eloot_ready?
   defined?(ELoot) && ELoot.respond_to?(:data) && ELoot.data.respond_to?(:sell_exclude_regex=)
 end
@@ -140,6 +169,7 @@ def self.hold
   end
 
   ELoot.data.build_compiled_filters   # back to this character's own sell_exclude list
+  hold_from_jars(orders)
   return if orders.empty?
 
   ELoot.data.sell_exclude_regex = Regexp.union(ELoot.data.sell_exclude_regex, gem_regex(orders))
@@ -269,12 +299,27 @@ def self.ours?(name)
   File.directory?(File.join(data_root, name))
 end
 
-# Only while standing in bigshot's resting room.
+# Only while standing in bigshot's resting room: the one in this character's own profile, or
+# the group leader's, which is where a follower really rests. (12/26: Davu rests at 228, while
+# Brayis and Hylotic still had 1259 loaded.)
 def self.resting?
   room = (UserVars.op.is_a?(Hash) ? UserVars.op['resting_room_id'] : nil).to_s[/\d+/].to_i
+  return true if room.positive? && Room.current.id == room
+
+  room = leader_resting_room
   room.positive? && Room.current.id == room
 rescue StandardError
   false
+end
+
+# A follower's bigshot asks its leader's for this the same way when it walks home. 0 when
+# bigshot isn't running or the leader can't be reached.
+def self.leader_resting_room
+  return 0 unless Script.running?("bigshot") && $bigshot
+
+  $bigshot.instance_variable_get(:@group).resting_id.to_s[/\d+/].to_i
+rescue StandardError
+  0
 end
 
 def self.busy?
