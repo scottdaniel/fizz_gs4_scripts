@@ -23,6 +23,10 @@
 	    box in your containers is one you kept, like Eepo's registered red lacquered case:
 	    solo would loot it and, at a table, drop it for CLEAN TABLE to sweep away (12/20).
 	    ;tablepick runs solo at an empty Thrak Inn table; Eepo-prerest calls it.
+	  * Rub For 403 / Rub For 404 (setup, Spells tab, 12/29): a worn item that casts Lock Pick
+	    or Disarm Enhancement when rubbed, for a picker who doesn't know the spell. The 403
+	    and 404 settings above them say when. Charges run out, so the 403 item is never
+	    rubbed before a lock has beaten you once.
 
 	It reads and writes the same "Tpick Settings.json" and "Tpick Stats.json" as tpick, so a
 	character set up in tpick needs no new setup; tpick ignores the Text Size setting.
@@ -673,6 +677,8 @@ Version 1:
     "Use Lmaster Focus" => "IMPORTANT: Use the settings below to determine when you want to use Lmaster Focus for when you're picking and disarming.\n\nCheck this box to use LMASTER FOCUS instead of 403/404.",
     "Lock Pick Enhancement (403)" => "Enter 'yes' to keep this spell active.\n\nEnter 'no' to only use this spell when needed (after a failed pick attempt or for a very high lock.)\n\nEnter 'cancel' to have this spell STOPPED when starting a new box.\n\nEnter 'never' to NEVER use this spell.\n\nEnter a number to use this spell if the lock difficulty is above this number. Example: Entering 100 would use this spell whenever the lock difficulty is higher than 100.\n\nEnter 'auto' to have the script cast this spell when needed and to STOP the spell before picking if it isn't needed.\n\nYou can combine these options by separating each command with a space or comma, for example you can enter: auto 100 cancel",
     "Disarm Enhancement (404)" => "Enter 'yes' to keep this spell active.\n\nEnter 'no' to only use this spell when needed (after a failed disarm attempt or for a very difficult trap.)\n\nEnter 'cancel' to have this spell STOPPED when starting a new box.\n\nEnter 'never' to NEVER use this spell.\n\nEnter a number to use this spell if the trap difficulty is above this number. Example: Entering 100 would use this spell whenever the trap difficulty is higher than 100.\n\nEnter 'auto' to have the script cast this spell when needed and to STOP the spell before disarming if it isn't needed.\n\nEnter 'detect' to use this spell when detecting traps but will STOP this spell if it's not needed to disarm the trap.\n\nYou can combine these options by separating each command with a space or comma, for example you can enter: auto 100 detect",
+    "Rub For 403" => "Only for a picker who doesn't know Lock Pick Enhancement (403): the ADJECTIVE and NOUN of a worn item that casts it when you RUB it. Two alike are fine.\nEXAMPLE: wiregrass bracelet\n\nIt is only rubbed after a failed try, when the lock is harder than the number in your 'Lock Pick Enhancement (403)' setting, or when you failed with a roll above your 'Vaalin Lock Roll'.\n\n'Lock Pick Enhancement (403)' set to 'never' means it's never rubbed.",
+    "Rub For 404" => "Only for a picker who doesn't know Disarm Enhancement (404): the ADJECTIVE and NOUN of a worn item that casts it when you RUB it.\nEXAMPLE: silver stickpin\n\nYour 'Disarm Enhancement (404)' setting says when: 'no' rubs it for a trap close to your skill or above it, and after a failed disarm. 'never' means it's never rubbed.",
     "Unlock (407)" => "Select 'Plate' to have the script open plated boxes (except mithril or enruned) with 407 if you have no acid vials or wedges.\n\nSelect 'Vial' to have the script use 407 to open non-mithril and non-enruned plated boxes, and will use vials on mithril and enruned plated boxes.\n\nSelect 'All' to have the script use 407 to open all boxes (except mithril and enruned.)\n\nSelect 'Never' to have the script NEVER use 407 to open any box.",
     "Unlock (407) Mana" => "Example: If you enter 50 here then the script will keep using 407 to attempt to open a box until you reach 50% of your maximum mana, at that point the script will give up and move on.\n\nEnter -1 to have the script keep using 407 until it successfully opens a box. This means the script might have to stop and wait for mana if you run out.#{default_info} 50",
     "Disarm (408)" => "Check this box to use 408 to disarm scarabs WHEN THEY ARE ON THE GROUND.\n\nUncheck this box to manually 'disarm' scarabs.",
@@ -824,6 +830,8 @@ Version 1:
       "Scarab Safe",
       "Rest When Fried",
       "Picks On Level",
+      "Rub For 403",
+      "Rub For 404",
       ";rogues Lockpick",
       "Picking Options",
       "Picking Mode",
@@ -1851,11 +1859,13 @@ Version 1:
     
     rogue_names = [ "Trick", ";rogues Lockpick", "Lock Buffer", "Calibrate Count", "Calibrate Auto", "Calibrate On Startup", "Auto Bundle Vials", "Auto Repair Bent Lockpicks" ]
     
-    spell_names = [ "Use Lmaster Focus", "Light (205)", "Presence (402)", "Lock Pick Enhancement (403)", "Disarm Enhancement (404)", "Unlock (407)", "Unlock (407) Mana", "Disarm (408)", "Celerity (506)", "Rapid Fire (515)", "Self Control (613)", "Song of Luck (1006)", "Song of Tonis (1035)", "Percent Mana To Keep" ]
+    spell_names = [ "Use Lmaster Focus", "Light (205)", "Presence (402)", "Lock Pick Enhancement (403)", "Rub For 403", "Disarm Enhancement (404)", "Rub For 404", "Unlock (407)", "Unlock (407) Mana", "Disarm (408)", "Celerity (506)", "Rapid Fire (515)", "Self Control (613)", "Song of Luck (1006)", "Song of Tonis (1035)", "Percent Mana To Keep" ]
     
     spell_names.delete("Use Lmaster Focus") if Stats.prof != "Rogue"
     spell_names.delete("Lock Pick Enhancement (403)") if !Spell[403].known? && Stats.prof != "Rogue"
     spell_names.delete("Disarm Enhancement (404)") if !Spell[404].known? && Stats.prof != "Rogue"
+    spell_names.delete("Rub For 403") if !spell_names.include?("Lock Pick Enhancement (403)")
+    spell_names.delete("Rub For 404") if !spell_names.include?("Disarm Enhancement (404)")
     spell_names.reject!{ |name|
       if name =~ /\((\d+)\)/
         number = $1
@@ -2444,12 +2454,40 @@ $tpick_stop_immediately = nil
   "an impossibly complex lock" => 1515,
   "You cannot even estimate its difficulty beyond being out of your league" => "IMPOSSIBLE",
 }
+
+# Fork: the worn item to rub for 403 or 404, or nil: none set, the spell is known, its setting
+# is 'never', or the item stopped working earlier in this run.
+def fizz_rub_item(number)
+  item = @load_data["Rub For #{number}"].to_s.strip
+  return nil if item.empty? || @load_data[number.to_s] =~ /never/i || Spell[number].known? || @tpick_vars["Rub Failed #{number}"]
+  item
+end
+
+# Fork: rubs it until the spell is up, three times at most. A spell that's still up costs nothing.
+def fizz_rub_for(number)
+  item = fizz_rub_item(number)
+  3.times {
+    return if Spell[number].active?
+    waitrt?
+    waitcastrt?
+    fput "rub my #{item}"
+    30.times {
+      break if Spell[number].active?
+      sleep 0.1
+    }
+  }
+  return if Spell[number].active?
+  @tpick_vars["Rub Failed #{number}"] = true
+  tpick_silent(true, "Rubbing your #{item} didn't bring up #{Spell[number].name} (#{number}). Is it out of charges, or not worn? Carrying on without it.")
+end
+
 @tpick_vars["Dex Bonus"] = Stats.enhanced_dex[1]
 @tpick_vars["Pick Skill"] = (Skills.to_bonus(Skills.pickinglocks) + @tpick_vars["Dex Bonus"])
 @tpick_vars["Pick Lore"] = [(Stats.level / 2) + (Skills.to_bonus(Skills.pickinglocks) / 10) + (@tpick_vars["Dex Bonus"]) + (Spells.minorelemental / 4), Skills.to_bonus(Skills.pickinglocks)].min
 @tpick_vars["Disarm Skill"] = (@tpick_vars["Dex Bonus"] + Skills.to_bonus(Skills.disarmingtraps))
-if Spell[404].known?
+if Spell[404].known? || fizz_rub_item(404)
   @tpick_vars["Disarm Lore"] = [(Stats.level / 2) + (Skills.to_bonus(Skills.disarmingtraps) / 10) + @tpick_vars["Dex Bonus"] + (Spells.minorelemental / 4), Skills.to_bonus(Skills.disarmingtraps)].min
+  @tpick_vars["Disarm Lore"] /= 2 unless Spell[404].known?   # an item gives 50-90% of it: count on the least
 else
   @tpick_vars["Disarm Lore"] = 0
 end
@@ -3179,14 +3217,14 @@ def measure_lock
     tpick_silent(nil, "Always use Vaalin setting enabled, using a Vaalin lockpick.")
     @tpick_vars["Recommended Pick"] = "Vaalin"
     lock_pick_information
-    @tpick_vars["403 Needed"] = "yes" unless @load_data["403"] =~ /never/i
+    @tpick_vars["403 Needed"] = "yes" unless @load_data["403"] =~ /never/i || fizz_rub_item(403)
     pick_2
   elsif (@load_data["Use Vaalin When Fried"] == "Yes") && ((percentmind >= 100))
     tpick_silent(nil, "Always use Vaalin when fried enabled, using a Vaalin lockpick.")
     (@tpick_vars["Box Math"] = nil)
     @tpick_vars["Recommended Pick"] = "Vaalin"
     lock_pick_information
-    @tpick_vars["403 Needed"] = "yes" unless @load_data["403"] =~ /never/i
+    @tpick_vars["403 Needed"] = "yes" unless @load_data["403"] =~ /never/i || fizz_rub_item(403)
     pick_2
   elsif @tpick_vars["Start With Copper"] && @tpick_vars["True Lock Difficulty"].nil?
     tpick_silent(nil, "Start with copper option enabled, starting with lockpick in your copper lockpick setting.")
@@ -3571,6 +3609,9 @@ def pick_3
                 @tpick_vars["Next Task"] = "nextpick"
               else
                 tpick_silent(nil, "You rolled: #{@tpick_vars["Roll Amount"]}, your Vaalin Lock Roll setting: #{@load_data["Vaalin Lock Roll"]}. Trying same pick again")
+                if fizz_rub_item(403) && @tpick_vars["Use 403 For Lock Difficulty"] && @tpick_vars["Lock Difficulty"] > @tpick_vars["Use 403 For Lock Difficulty"]
+                  @tpick_vars["403 Needed"] = "yes"
+                end
                 @tpick_vars["Next Task"] = "pick3"
               end
             else
@@ -3872,6 +3913,8 @@ def manually_disarm_trap
         end
         if @tpick_vars["Trap Difficulty"] > @tpick_vars["Total Trap Skill"]
           trap_cant_be_disarmed = true
+        elsif fizz_rub_item(404) && @tpick_vars["Trap Difficulty"] > disarm_skill_plus_lore
+          trap_cant_be_disarmed = true
         elsif @tpick_vars["404 For Trap-Difficulty"]
           if @tpick_vars["Trap Difficulty"] > @tpick_vars["404 For Trap-Difficulty"]
             if @tpick_vars["Time To Disarm Trap"].nil?
@@ -3880,7 +3923,7 @@ def manually_disarm_trap
             @tpick_vars["Use 404/Trap Higher Than Setting"] = true
             @tpick_vars["Need 404"] = "yes"
           end
-        elsif ((@tpick_vars["Trap Difficulty"] + 40) > @tpick_vars["Disarm Skill"]) && (Spell[404].known? || @load_data["Use Lmaster Focus"] == "Yes")
+        elsif ((@tpick_vars["Trap Difficulty"] + 40) > @tpick_vars["Disarm Skill"]) && (Spell[404].known? || @load_data["Use Lmaster Focus"] == "Yes" || fizz_rub_item(404))
           if @tpick_vars["Time To Disarm Trap"].nil?
             tpick_silent(nil, "This trap looks tough, going to use Disarm Enhancement (404) or Lock Mastery Focus.")
           end
@@ -4440,6 +4483,9 @@ def check_disk
   end
   disk.contents.each{ |item|
     break if $tpick_stop_immediately
+    # fizzpick: solo already did the disk boxes Lich knew about. One still on this list is gone, and
+    # picking it again would wait forever for it to reach your hand.
+    next if @tpick_vars["Picking Mode"] == "solo" && @tpick_vars["All Box IDs"].include?(item.id)
     if item.type =~ /box/i
       waitrt?
       if @tpick_vars["Pop Boxes"]
@@ -6063,6 +6109,18 @@ def calculate_needed_lockpick
   lock_pick_information
 end
 
+# fizzpick: the worn containers in eloot's Overflow Containers setting ("backpack, knapsack"), matched
+# like the game matches "adjective.noun" (boxrun does the same).
+def fizz_overflow_containers
+  settings = YAML.safe_load(File.read(File.join(DATA_DIR, XMLData.game.to_s, Char.name, "eloot.yaml")), permitted_classes: [Symbol], aliases: true)
+  settings[:overflow_containers].to_s.downcase.split(",").map { |word|
+    *adjs, noun = word.strip.split(".")
+    GameObj.inv.find { |o| o.noun.to_s.downcase == noun && adjs.all? { |a| o.name.to_s.downcase.include?(a) } }
+  }.compact
+rescue StandardError
+  []
+end
+
 def tpick_put_stuff_away
   @rogue_trap_components_needed_nouns ||= []
   both_hands = [ GameObj.right_hand, GameObj.left_hand]
@@ -6153,7 +6211,22 @@ def tpick_put_stuff_away
 		}
 		break if (GameObj.right_hand.id != item.id) && (GameObj.left_hand.id != item.id)
 	  }
-	  
+
+      # fizzpick: STOW only knows one container. When it's full, try eloot's overflow containers, which
+      # eloot sells from too (12/29: six boxes' loot filled Eepo's cloak, and the last gold ingot
+      # paused this with his backpack nearly empty).
+      if (GameObj.right_hand.id == item.id) || (GameObj.left_hand.id == item.id)
+        fizz_overflow_containers.each{ |bag|
+          waitrt?
+          fput "put ##{item.id} in ##{bag.id}"
+          10.times{
+            break if (GameObj.right_hand.id != item.id) && (GameObj.left_hand.id != item.id)
+            sleep 0.1
+          }
+          break if (GameObj.right_hand.id != item.id) && (GameObj.left_hand.id != item.id)
+        }
+      end
+
       if (GameObj.right_hand.id == item.id) || (GameObj.left_hand.id == item.id)
         echo "Your STOW container is out of space."
         echo "Pausing the script while you put it somewhere else."
@@ -6204,6 +6277,8 @@ def tpick_cast_spells(number)
         end
       end
     end
+  elsif (number == 403 || number == 404) && fizz_rub_item(number)
+    fizz_rub_for(number)
   elsif @load_data["Percent Mana To Keep"] > percentmana
     tpick_silent(true, "According to your settings your current mana is too low to cast spells.")
   else

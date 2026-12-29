@@ -1,12 +1,40 @@
 #Eepo-prep.lic
-#Rogue version of Brayis-prep.lic (Eepo): two longswords, no spells, no rubs. Readies both
-#swords, stops bigshot if either is missing, then starts the shared helpers.
+#Rogue version of Brayis-prep.lic (Eepo): two longswords, no spells. Rubs what buyitems
+#stocks for him, readies both swords, stops bigshot if either is missing, then starts the
+#shared helpers.
 #
 #His READY list (seen 12/20): GIRD takes a bright sapphire-hilted longsword (right hand) and a
 #lion-crested beveled vultite longsword (left hand) out of the black stalking cloak; STORE ALL
 #puts both back. Eepo-prerest ends with STORE ALL, so this GIRDs at the start of every hunt.
 
 module EepoPrep
+
+# Free hands for the rubs; GIRD below takes the swords back out.
+waitrt?
+if checkright || checkleft
+  fput "store all"
+  fput "stow all"
+end
+
+# Rubs (12/29, Scott: "check the rubs, especially for Eepo"; until then he bought these every
+# rest and never used them). Each only while its effect is down, pausing only after ones that
+# ran -- the same as Noebbly-prep. One he doesn't have just gets qverb's "Could not find".
+unless Spell[1712].active?   # small statue: Spirit Guard
+  Script.run("qverb", "rub small statue")
+  pause 3
+end
+unless Spell[1705].active?   # moonstone cube: Martial Prowess
+  Script.run("qverb", "rub moonstone cube")
+  pause 3
+end
+unless Spell[509].active?    # white crystal: Strength
+  Script.run("qverb", "rub white crystal")
+  pause 3
+end
+unless Array(GameObj.loot).find { |i| i.name =~ /#{Char.name} disk/ }   # black crystal: a disk
+  Script.run("qverb", "rub black crystal")
+  pause 3
+end
 
 # Both hands must hold something. GIRD readies the weapon AND the secondary weapon; with one
 # sword already in hand it just readies the other.

@@ -35,9 +35,11 @@ Script.run("sell_extras")  # rub items over the limits in data/GSIV/<char>/sell_
 # public room where a trap would hurt everyone (Scott 12/20). Unpicked boxes filled his cloak
 # on 12/20 until a chest wouldn't fit and eloot looped on it. Hands empty first for the boxes.
 # tablepick first waits until his mind is down to 50% (Scott 12/20: "since he gets exp for it",
-# then "start lockpicking at 50% and hunting at 0%"; it was 75% until that evening).
+# then "start lockpicking at 50% and hunting at 0%"; it was 75% until that evening). Hunting is at
+# 50% too since 12/29: at 0% he kept Lysandar and Htrowelzzif waiting.
 waitrt?
 fput "store all" if checkright || checkleft
+Script.run("diskwait")  # tablepick only sees the disk's boxes if the disk is here (12/29)
 Script.run("tablepick")
 
 # eloot keeps its settings in memory between runs and only re-reads eloot.yaml on ;eloot load,

@@ -15,7 +15,7 @@
 #50%"): picking gives experience, which a full mind throws away. It waits
 #only when there is a closed box to pick, wherever you are. If you walk off while it waits, it
 #doesn't walk you back: it picks once you're back in the room it started waiting in. Eepo's
-#bigshot rests until his mind is empty (rest_till_exp 0), so the wait inside his prerest costs
+#bigshot rests until his mind is at 50% too (rest_till_exp, 0 until 12/29), so the wait inside his prerest costs
 #no hunting time.
 #
 #A Dreavening comes first (Scott, 12/20: "Yes, skip the wait"): go4dreavening won't walk you to
@@ -33,7 +33,7 @@
 #It does nothing (one line saying why) when you carry no closed box, when you can't get to the
 #dining room, or when every table is taken -- then the boxes simply wait for the next rest.
 #
-#What it picks: only CLOSED boxes in the containers you wear (one quiet LOOK IN each; "That is
+#What it picks: only CLOSED boxes in the containers you wear or on your disk (one quiet LOOK IN each; "That is
 #closed." = still to do). An open box is one you kept on purpose -- Eepo's registered red
 #lacquered case (12/20) -- and fizzpick solo skips those as well. Solo mode at a table drops
 #each finished box and sends CLEAN TABLE, which would sweep a kept box away.
@@ -43,6 +43,11 @@
 #a wave ("You wave to the people seated at ..."), and this moves on to the next. A table that
 #turns out to have anyone at it is left again, and the table a healtable healer (Hylotic) sits
 #at is never tried.
+#
+#If you lead a group, it's disbanded before the walk: a group follows you to every table, so each
+#one looked taken (12/29: Lysandar and Htrowelzzif with Eepo; nothing got picked and he sat
+#encumbered for four hours), and a trap would hit them too. bigshot has its followers JOIN again
+#before the next hunt, as after a Dreavening.
 
 require 'json'
 
@@ -74,9 +79,20 @@ module TablePick
     Array(GameObj.inv).map(&:id)
   end
 
+  # Your floating disk, when it's in the room.
+  def my_disk
+    Array(GameObj.loot).find { |o| o.noun.to_s == "disk" && o.name.to_s =~ /\b#{Regexp.escape(Char.name)}\b/ }
+  end
+
+  # The disk counts since 12/29: a coffer and a trunk stayed on Eepo's ("no closed boxes to pick"),
+  # so it was full and the next boxes went into his cloak and backpack.
   def boxes_carried
-    worn = worn_container_ids
-    Array(GameObj.containers).select { |id, _| worn.include?(id) }
+    ids = worn_container_ids
+    if (disk = my_disk)
+      Lich::Util.quiet_command_xml("look in ##{disk.id}", /In the .*:|There is nothing in/) # so Lich knows what's on it
+      ids << disk.id
+    end
+    Array(GameObj.containers).select { |id, _| ids.include?(id) }
                              .flat_map { |_, contents| Array(contents) }
                              .select { |o| o.type.to_s =~ /\bbox\b/ }
                              .uniq(&:id)
@@ -261,6 +277,9 @@ module TablePick
 
   def claim_table
     return true if at_table? && others_here.empty?
+
+    # Your group would follow you to every table (see the header).
+    Lich::Util.quiet_command_xml("disband group", /You have no group to disband|You disband your group/)
     return false unless go_dining_room
 
     skip = healer_tables

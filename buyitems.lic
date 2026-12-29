@@ -5,7 +5,7 @@
 # arcana/magic table. Wands and rods on the list are still bought every run
 # (Scott, 12/08: "it's ok to accumulate wands, they get used up so fast
 # anyway"). When nothing is short it does nothing at all -- no bank, no
-# walking. Otherwise it withdraws 10,000 silver, buys, stows each item right
+# walking. Otherwise it withdraws 10,000 silver (5,000 if that's too much), buys, stows each item right
 # after it's bought, deposits whatever silver is left back at the bank, then
 # returns to the room it started in (so it doesn't strand you in town when a
 # rest script chains it).
@@ -214,9 +214,12 @@ end
 start_room = (Room.current.id rescue nil)
 
 Script.run("go2", "bank --disable-confirm")
-have_money = dothistimeout "withdraw 10000 silver", 5, /10,000 silvers/
+# 5,000 when there isn't 10,000 in the account (12/29: Lysandar had 9,688, so he couldn't buy anything)
+have_money = %w[10,000 5,000].any? do |amount|
+	dothistimeout("withdraw #{amount.delete(',')} silver", 5, /#{amount} silvers|don't seem to have that much/) =~ /#{amount} silvers/
+end
 if !have_money
-	echo "Couldn't withdraw 10,000 silver from the bank -- stopping."
+	echo "Couldn't withdraw even 5,000 silver from the bank -- stopping."
 	go_home(start_room)
 	exit
 end
