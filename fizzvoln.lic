@@ -4,6 +4,9 @@ Completes the Voln stepping tasks for you. If you've never completed the Voln st
 Some steps flow easily with no user input needed; others need a little input from the user.
 
 Command is ;volnstep task
+With no task pending it reads your step from SOCIETY, checks the step favor voln-favor.lic has counted, and walks you to your monk.
+;volnstep monk walks to your monk regardless of favor.
+At the monk it bows, nods now and then, and starts the task as soon as he has assigned it.
 
 Also, will check favor to next step if you type ;volnstep check.
 
@@ -54,8 +57,8 @@ voln_monk[19] = [18193, 25952] #Charl
 voln_monk[20] = [18192, 25951] #Kai
 voln_monk[21] = [18191, 25950] #Phoen
 voln_monk[22] = [18190, 25949] #Lorminstra
-voln_monk[23] = [18188, 29548] #Ronan
-voln_monk[24] = [18189, 29547] #Lumnis
+voln_monk[23] = [18188, 25948] #Ronan
+voln_monk[24] = [18189, 25947] #Lumnis
 voln_monk[25] = [22004, 25946] #Koar
 
 #Define special procedures
@@ -70,6 +73,49 @@ def self.uids_to_ids(arr)
     uid = uid.sub('u','').to_i if uid.class == String;
     ids << Map.uids[uid].first
   }
+end
+
+#Monk visits. attend_monk bows to start him and nods to keep him company until
+#his closing line, or 90 quiet seconds (he speaks about every 30). When he has
+#assigned a task it is run at once (do_step, below); tried stops a repeat.
+do_step = nil
+tried = []
+attend_monk = Proc.new do
+	clear
+	put "bow monk"
+	heard = nodded = Time.now
+	assigned = finished = false
+	while !finished && Time.now - heard < 90
+		line = get?
+		if line.nil?
+			sleep 0.25
+		elsif line =~ /Return here when you have completed this task/
+			assigned = finished = true
+		elsif line =~ /monk concludes ceremoniously/
+			finished = true
+		elsif line =~ /^\s*The monk /
+			heard = Time.now
+		end
+		if !finished && Time.now - nodded >= 20
+			put "nod"
+			nodded = Time.now
+		end
+	end
+	if assigned
+		echo "Task assigned - on to it."
+		pause 2
+		do_step.call
+	elsif finished
+		echo "The monk is finished."
+	else
+		echo "The monk has gone quiet - check SOCIETY TASK before you leave."
+	end
+end
+
+#Back to a particular monk's room after his task.
+to_monk = Proc.new do |room|
+	Script.run('go2', room)
+	attend_monk.call
 end
 
 #Water tunnel ride
@@ -95,15 +141,14 @@ imaerashrine = Proc.new do
 	echo "Another job well done..."
 	echo 
 	pause 3
-	Script.run('go2', 'u312006')
+	to_monk.call('u312006')
 	exit
 end
 
 charlshrine = Proc.new do
 	Script.run('go2', 'u386022')
 	fput "drop coral"
-	start_script 'go2', ['u312007']
-	wait_while {running? 'go2'}
+	to_monk.call('u312007')
 	exit
 end
 
@@ -138,6 +183,49 @@ wrestle_kai = Proc.new do
 	fput "stand" until standing?
 end
 
+#Walk to the monk for your next step: voln_monk[N] is the room for a character
+#holding step N. The step comes from SOCIETY (Lich's Society.rank can be one high
+#right after joining). With check_favor, stay put unless the step favor
+#voln-favor.lic has counted - what its FAVOR command shows - is enough. That is
+#an estimate: Brayis was advanced at 219/381 and at 990/1,250.
+walk_to_monk = Proc.new do |check_favor|
+	line = dothistimeout "society", 5, /You are a (?:Master|member) (?:in|of) the |not a member of any society/
+	if line =~ /Master (?:in|of) the Order of Voln/
+		echo "You're a Master of Voln - no more steps to take."
+		exit
+	end
+	unless line =~ /member (?:in|of) the Order of Voln at step (\d+)/
+		echo "Couldn't read a Voln step from SOCIETY, so I'm not going anywhere."
+		exit
+	end
+	step = $1.to_i
+
+	if check_favor
+		have = Lich::Common::Settings.get_scoped_setting("#{XMLData.game}:#{XMLData.name}", :step, script_name: 'voln-favor')
+		need = (step * 100) + ((XMLData.level**2 * (((step + 2) / 3) * 5)) / 3)
+		if have.nil?
+			echo "voln-favor has no favor count for you, so I can't check it. The monk will tell you if you're short."
+		else
+			echo "voln-favor isn't running, so its count may be out of date." unless running?('voln-favor')
+			if have < need
+				echo "Not enough favor for step #{step + 1} yet: #{have}/#{need} (#{have * 100 / need}%)."
+				echo "That is only an estimate and can be too high - ;#{script.name} monk walks you there anyway."
+				exit
+			end
+			echo "Favor #{have}/#{need} - ready for step #{step + 1}."
+		end
+	end
+
+	room = Map.current.find_nearest(voln_monk[step])
+	Script.run('go2', room.to_s)
+	unless Room.current.id == room
+		echo "go2 didn't get you to the monk (room #{room})."
+		exit
+	end
+	attend_monk.call
+	exit
+end
+
 step17 = Proc.new do
 	echo "All right, we'll see if we can get this done. When all are here, type ;u to unpause the script! Make sure your friends laugh a LOT. That, to me, seems to be the key."
 	pause_script
@@ -168,51 +256,19 @@ step17 = Proc.new do
 	fput "act continues with the pratfalls and mania, and begins to roll about, oinking and rutting like a boar before quickly shifting to mewing like a bumbling baby rolton as it slips and slides after birth."
 	result = dothis "society task ", /completed your task|the museum in/
 		if result =~ /completed your task/
-			Script.run('go2', 'u312017')
+			to_monk.call('u312017')
 			exit
 		else
 			echo "If this wasn't enough then you'll need to do more comical actions on your own! Type ;u when you're done and ready to go!"
 			pause_script
-			Script.run('go2', 'u312017')
+			to_monk.call('u312017')
 			exit
 		end
 end
 #Begin task
 command = script.vars[1].to_s.downcase.strip
 
-if command == "check" || command == "favor"
-	Script.run('go2', 'voln meditation chamber')
-	result = dothis "pray", /eagle|flower|butterfly|river|tapestry|wine|hiker|lute|jump in|storm|swim/	
-	if result =~/baby eagle barely hatched from its egg/
-		echo "You just started. 0-9%. Remember, this is only an estimate."
-	elsif result =~/a flower that has not yet begun to open/
-		echo "10-19%. Remember, this is only an estimate and could be off by 5%."
-	elsif result =~/butterfly drying its wings on a leaf/
-		echo "20-29%. Remember, this is only an estimate and could be off by 5%."
-	elsif result =~/headwaters of a mighty river/
-		echo "30-39%. Remember, this is only an estimate and could be off by 5%."
-	elsif result =~/intricate tapestry/
-		echo "40-49%. Remember, this is only an estimate and could be off by 5%."
-	elsif result =~/bowls of wine/
-		echo "50-59%. Remember, this is only an estimate and could be off by 5%."
-	elsif result =~/a vision of a hiker as he clears the peak of a hill/
-		echo "60-69%. Remember, this is only an estimate and could be off by 5%."
-	elsif result =~/a lute, finely crafted, but missing a third of its strings/
-		echo "70-79%. Remember, this is only an estimate and could be off by 5%."
-	elsif result =~/desire to jump in but cannot/
-		echo "80-89%. Remember, this is only an estimate and could be off by 5%."
-	elsif result =~/a thunder storm begins to abate/
-		echo "Almost there, just a little further. 90-99%. Remember, this is only an estimate and could be off by 5%."
-	elsif result =~/dive in and swim to the bottom/
-		echo "Hopefully that should do it, but remember, messaging can overlap, so you may need just a bit more!"
-		echo "Off to see the monk in 3 seconds..."
-		pause 3
-		target_rooms = voln_monk[Society.rank]
-		voln_monk_room = Map.current.find_nearest(target_rooms)
-		Script.run('go2',"#{voln_monk_room}")
-		exit
-	end
-else
+do_step = Proc.new do
 	# Any other invocation ( bare ";volnstep", ";volnstep task", ";volnstep 24",
 	# a pasted task line, ... ) means "do the current step". Pull a fresh copy of
 	# the society task straight from the game first - the script used to read
@@ -221,6 +277,13 @@ else
 	dothistimeout "society task", 6, /Great Spirit Voln|You are to |You have completed your task|return to the .*monastery|Enter the arch in the Hall|not currently in a society/
 	pause 0.3
 	echo XMLData.society_task
+	if XMLData.society_task =~ /You are to |Enter the arch in the Hall/
+		if tried.include?(XMLData.society_task)
+			echo "Already tried this task once this run - see what went wrong, then start ;#{script.name} again."
+			exit
+		end
+		tried << XMLData.society_task.dup
+	end
 	if XMLData.society_task.to_s.strip.empty?
 		echo
 		echo "Couldn't read your society task from the game. Type SOCIETY TASK manually, then run ;volnstep again."
@@ -231,33 +294,15 @@ else
 		echo "You've joined the Order of Voln. Congratulations!  Type ;u to begin your journey.  The monk will tell you what to do.  Bear with him, he can be a little slow in speaking at times."
 		echo
 		pause_script
-		Script.run('go2', 'u312001')
+		to_monk.call('u312001')
 	elsif XMLData.society_task =~ /eternal duty to release undead creatures from their suffering/ and XMLData.society_task !~ /You are to |You have completed your task|return to the .*monastery|Enter the arch in the Hall/
 		echo
-		echo "No task to do at this time.  Continue to release undead creatures from their suffering."
+		echo "No task assigned - checking whether you can take the next step."
 		echo
-		exit
+		walk_to_monk.call(true)
 #Return to Monastery
-	elsif XMLData.society_task =~/You have completed your task and should return/
-		if Society.status == "Order of Voln" and Society.rank < 27
-			target_rooms = voln_monk[Society.rank]
-			voln_monk_room = Map.current.find_nearest(target_rooms)
-			Script.run('go2',"#{voln_monk_room}")
-			exit
-		else
-			echo "Are you even IN Voln??"
-			exit
-		end
-	elsif XMLData.society_task =~/return to the Ta'Vaalor monastery to take your next step/
-		if Society.status == "Order of Voln" and Society.rank < 27
-			target_rooms = voln_monk[Society.rank]
-			voln_monk = Map.current.find_nearest(target_rooms)
-			Script.run('go2',"#{voln_monk_room}")
-			exit
-		else
-			echo "Are you even IN Voln??"
-			exit
-		end
+	elsif XMLData.society_task =~/You have completed your task and should return|return to the Ta'Vaalor monastery to take your next step/
+		walk_to_monk.call(false)
 #Step 2 Landing - tested and verified
 	elsif XMLData.society_task =~/take an iron slab to the lake that lies at the base of/
 		echo "You need some iron. If you have some iron, take out it now, then type ;u to unpause the script. Otherwise, ;kill volnstep and make yourself some. You can restart the script from anywhere after you have it."
@@ -268,7 +313,7 @@ else
 		pause 3
 		Script.run('go2', 'u52020')
 		fput "put my iron in lake"
-		Script.run('go2','u312002')
+		to_monk.call('u312002')
 		exit
 #Step 2 Vaalor tested and verified
 	elsif XMLData.society_task =~ /by bringing him some scrap metal found/
@@ -284,7 +329,7 @@ else
 			}
 		Script.run('go2', '10367')
 		fput "give my metal to aerhseth"
-		Script.run('go2', '21586')
+		to_monk.call('21586')
 		exit
 #Step 3 Landing - tested and verified
 	elsif XMLData.society_task =~ /the altar of weddings/
@@ -299,7 +344,7 @@ else
 		multifput "order 5", "buy"
 		Script.run('go2', 'u6103')
 		fput "put rose on altar"
-		Script.run('go2', 'u312003')
+		to_monk.call('u312003')
 		exit
 #Step 3 Vaalor - tested and verified
 	elsif XMLData.society_task =~ /take a bleeding heart rose to the grave marker of the lovers/
@@ -317,7 +362,7 @@ else
 		fput "stand" until standing?
 		Script.run('go2', '5868')
 		fput "place my rose"
-		Script.run('go2', '25938')
+		to_monk.call('25938')
 		exit
 #Step 4 Landing - tested and verified
 	elsif XMLData.society_task =~ /Shanty town/i
@@ -331,7 +376,7 @@ else
 		Script.run('go2', 'u7023')
 		fput "drop #{coins} silver"
 		fput "sing Praise be to Lord Cholen;Doer of many good deeds;Freer of the souls of many dead men"
-		Script.run('go2', 'u312004')
+		to_monk.call('u312004')
 #Step 4 Vaalor - tested and verified
 	elsif XMLData.society_task =~/visit the tavern of Hagatha and sing a song honoring Lord Cholen/
 		puts
@@ -346,7 +391,7 @@ else
 		fput "drop #{coins} silver"
 		fput "sing I dance to honor Lord Cholen; Who brings us joy and fun; I sing such greatly praises; Today and forever more; Be joyous for all time, my friends!"
 		waitfor "feel intense satisfaction at a task well done"
-		Script.run('go2', '25939')	
+		to_monk.call('25939')
 #Step 5 Landing - tested and verified
 	elsif XMLData.society_task =~/the Graveyard Gate and recite a poem/
 		puts
@@ -360,7 +405,7 @@ else
 		echo "Another job well done..."
 		echo 
 		pause 3
-		Script.run('go2', 'u312005')
+		to_monk.call('u312005')
 #Step 5 Vaalor - tested and verified
 	elsif XMLData.society_task =~/Jastev/
 		puts
@@ -370,7 +415,7 @@ else
 		Script.run('go2', '5834')
 		fput "recite I wish honor upon Lord Voln;Jastev is sullen and self-possessed;Jastev has a keen interest in morbid poetry;Although Jastev is sullen, he is an artistic genius;As well as the God of visual arts;The twin of Lord Cholen who frees the undead"
 		waitfor "feel intense satisfaction at a task well done"
-		Script.run('go2', '25940')
+		to_monk.call('25940')
 #Step 6 Landing
 	elsif XMLData.society_task =~/and bury an acorn/
 		fput "get my acorn"
@@ -434,7 +479,7 @@ else
 		Script.run('go2', '6011')
 		fput "offer my lace to imaera"
 		sleep 1
-		Script.run('go2', '25944')
+		to_monk.call('25944')
 #Step 7 Landing
 	elsif XMLData.society_task =~/place some coral in the sea/
 		echo "Step 7"
@@ -470,7 +515,7 @@ else
 		multifput "open my #{Vars.lootsack}", "stow all"
 		wrestle_kai.call
 		fput "out"
-		Script.run('go2', '18205')
+		to_monk.call('18205')
 #Step 8 Vaalor
 	elsif XMLData.society_task =~/challenge Lord Kai to a wrestling match/
 		Script.run('go2', '13495')
@@ -478,7 +523,7 @@ else
 		multifput "open my #{Vars.lootsack}", "stow all"
 		wrestle_kai.call
 		fput "out"
-		Script.run('go2', '25966')
+		to_monk.call('25966')
 		exit
 #Step 9 Landing
 	elsif XMLData.society_task=~/beneath the Graveyard and bring light and warmth/i
@@ -522,7 +567,7 @@ else
 		end
 		Script.run('go2', '7229')
 		fput "wave votive"
-		Script.run('go2', '18204')
+		to_monk.call('18204')
 		exit
 #Step 9 Vaalor
 	elsif XMLData.society_task=~/bring light to stave off the darkness/i
@@ -536,7 +581,7 @@ else
 		Script.run('go2', '10685')
 		fput "wave votive"
 		waitfor "a sudden tingling sensation"
-		Script.run('go2', '26965')
+		to_monk.call('25965')
 		exit
 #Step 10 Landing
 	elsif XMLData.society_task =~/Lady Lorminstra's temple and offer up on her altar/
@@ -549,7 +594,7 @@ else
 		Script.run('go2', '7523')
 		fput "put my leaf on altar"
 		fput "pray"
-		Script.run('go2', '18203')
+		to_monk.call('18203')
 		exit
 #Step 10 Vaalor
 	elsif XMLData.society_task =~/up on the altar there some healing herbs and prayer/
@@ -564,7 +609,7 @@ else
 		fput "put my leaf on altar"
 		fput "pray"
 		waitfor "tingling sensation"
-		Script.run('go2', '25964')
+		to_monk.call('25964')
 		exit
 #Step 11 Landing
 	elsif XMLData.society_task =~/Shore of Dreams|go to Lord Ronan's shrine/
@@ -580,7 +625,7 @@ else
 		echo "Do you know?? You have 15 seconds to ANSWER or I will answer for you!"
 		waitfor "you are nearly too late"
 		fput "say life"
-		Script.run('go2', '18202')
+		to_monk.call('18202')
 		exit
 #Step 11 Vaalor
 	elsif XMLData.society_task =~/are to go to the Hall of the Arkati/
@@ -592,7 +637,7 @@ else
 		waitfor "At least until tomorrow morning comes"
 		fput "say shadow"
 		sleep 1
-		Script.run('go2', '25963')
+		to_monk.call('25963')
 #Step 12 Landing Tested and verified
 	elsif XMLData.society_task =~/Wehnimer's tombstone in the Graveyard/
 		echo "You're off to honor Lumnis, leaving in 3..."
@@ -600,7 +645,7 @@ else
 		multifput "search", "search"
 		waitfor "must be only one word"
 		fput "say Koar"
-		Script.run('go2', '18201')
+		to_monk.call('18201')
 		exit
 #Step 12 Vaalor
 	elsif XMLData.society_task =~/proper homage to the banner of knowledge/
@@ -614,7 +659,7 @@ else
 		waitfor "a sudden tingling sensation"
 		echo "When you're ready to go back to Ta'Vaalor, ;unpause"
 		pause_script 
-		Script.run('go2', '25692')
+		to_monk.call('25962')
 		exit
 #Step 13 Landing Tested and verified
 	elsif XMLData.society_task =~/I have come to honor Koar, master of mana/
@@ -625,14 +670,14 @@ else
 		Script.run('go2', '7544')
 		fput "kneel"
 		fput "say I have come to honor Koar, master of mana."
-		Script.run('go2', '18200')
+		to_monk.call('18200')
 		exit
 #Step 13 Vaalor
 	elsif XMLData.society_task =~/to go to the statue in Shimaerslin Wey, prostrate yourself/
 		Script.run('go2', '3539')
 		fput "kneel"
 		fput "say I have come to honor Koar, master of mana."
-		Script.run('go2', '25961')
+		to_monk.call('25961')
 		exit
 #Step 14 Landing
 	elsif XMLData.society_task =~/Coastal Cliffs inscribed with three messages/
@@ -642,7 +687,7 @@ else
 		pause 3	
 		Script.run('go2', '500')
 		fput "say you have not been forgotten"
-		Script.run('go2', '18199')
+		to_monk.call('18199')
 		exit
 #Step 14 Vaalor
 	elsif XMLData.society_task =~/seek out the boulder along the Sylvarraend Road/
@@ -652,13 +697,13 @@ else
 		Script.run('go2', '1836')
 		sleep 3
 		fput "say you have not been forgotten"
-		Script.run('go2', '25960')
+		to_monk.call('25960')
 		exit	
     #Step 15 Landing
 	elsif XMLData.society_task =~/magical workshop in the catacombs/
 		Script.run('go2', '7542')
 		fput "touch broadsword"
-		Script.run('go2', '18198')
+		to_monk.call('18198')
 		exit
     #Step 15 Vaalor
 	elsif XMLData.society_task =~/the Temple of Lord Eonak in the caverns of Zul Logoth and pray at his altar/
@@ -666,7 +711,7 @@ else
 			echo "Already there"
 			multifput "pray hammer", "pray anvil" 
 			echo "Going to Ta'Vaalor, hope you still have those coins! Type ;u when ready to go"
-			Script.run('go2', '25957')
+			to_monk.call('25957')
 			exit
 		else
 			echo "This trip will take you to Zul Logoth. You will need 2000 coins for the carts. If you want to travel now, type ;u. Otherwise, travel on your own and restart the script when you arrive at Temple of Eonak, East Sanctuary. Remember to arm yourself."
@@ -677,7 +722,7 @@ else
 			multifput "pray hammer", "pray anvil" 
 			pause_script
 			echo "Going to Ta'Vaalor, hope you still have those coins!"
-			Script.run('go2', '25957')
+			to_monk.call('25957')
 			exit
 		end
     #Step 16 Landing - long stemmed roses Tested and verified
@@ -699,8 +744,7 @@ else
 		start_script 'go2', ['bank']
 		wait_while {running? 'go2'}
 		fput "deposit all"
-		start_script 'go2', ['18197']
-		wait_while {running? 'go2'}
+		to_monk.call('18197')
 		exit
     #Step 16 Vaalor
 	elsif XMLData.society_task =~/honor Oleani/
@@ -738,8 +782,7 @@ else
 		start_script 'go2', ['bank']
 		wait_while {running? 'go2'}
 		fput "deposit all"
-		start_script 'go2', ['18197']
-		wait_while {running? 'go2'}
+		to_monk.call('18197')
 		exit
     #Step 17 Vaalor
 	elsif XMLData.society_task =~ /teach you humility/
@@ -770,14 +813,13 @@ else
 		start_script 'go2', ['524']
 		wait_while {running? 'go2'}
 		fput "touch shrine"
-		start_script 'go2', ['18195']
-		wait_while {running? 'go2'}
+		to_monk.call('18195')
 		exit
     #Step 18 Vaalor
 	elsif XMLData.society_task =~/the small grey stone shrine/
 		Script.run('go2', '10176')
 		fput "touch shrine"
-		Script.run('go2', '25954')
+		to_monk.call('25954')
 		exit
     #Step 19 Landing
 	elsif XMLData.society_task =~/she graces you with her presence, show her the proper courtesy and respect/
@@ -792,8 +834,7 @@ else
 		pause 2
 		fput "pray"
 		fput "bow deer"
-		start_script 'go2', ['18194']
-		wait_while {running? 'go2'}
+		to_monk.call('18194')
 		exit
 	#Step 19 Vaalor
 	elsif XMLData.society_task =~/to seek out the shrine in the Rambling Meadows and there pray/
@@ -803,7 +844,7 @@ else
 		fput "kneel"
 		fput "pray shrine"
 		fput "bow deer"
-		Script.run('go2', '25953')
+		to_monk.call('25953')
     #Step 20 Landing Tested and Verified
 	elsif XMLData.society_task =~/drop an appropriate offering of coins into the sea/
 		echo
@@ -814,7 +855,7 @@ else
 		fput "withdraw #{coins}"
 		Script.run('go2', 'u84208')
 		fput "drop #{coins} silver"
-		Script.run('go2', 'u312020')
+		to_monk.call('u312020')
 		exit
 	#Step 20 Vaalor
 	elsif XMLData.society_task =~/ go to the docks that lead out onto the Lake of Fear and there drop an appropriate offering of coins/
@@ -823,7 +864,7 @@ else
 		fput "withdraw #{coins}"
 		Script.run('go2', '10119')
 		fput "drop #{coins} silver"
-		Script.run('go2', '25952')
+		to_monk.call('25952')
 		exit
     #Step 21 Landing
 	elsif XMLData.society_task =~/place a weapon into the pool there as an offering/
@@ -842,7 +883,7 @@ else
 		pause 0.5
 		fput "drop broadsword in pool"
 		waitfor "You are overwhelmed by a sudden tingling sensation"
-		Script.run('go2', 'u312021')
+		to_monk.call('u312021')
 		exit
 	#Step 21 Vaalor
 	elsif XMLData.society_task =~/go to deep under the mountains to the Czeroth Caverns and place a weapon into the pool of water/
@@ -874,7 +915,7 @@ else
 		fput "gird"
 		echo "Ready for the trip back? Type ;u when you are."
 		pause_script
-		Script.run('go2', '25951')
+		to_monk.call('25951')
 		exit
     #Step 22 Landing Tested and verified
 	elsif XMLData.society_task =~/the fire guardians live and throw in a blue crystal as an offering/
@@ -889,8 +930,7 @@ else
 		start_script 'go2', ['4131']
 		wait_while {running? 'go2'}
 		fput "drop blue crystal in lava"
-		start_script 'go2', ['18191']
-		wait_while {running? 'go2'}
+		to_monk.call('18191')
 		exit
 	#Step 22 Vaalor Tested and verified
 	elsif XMLData.society_task =~/You are to head into the depths of Wraithenmist and seek out a dock there/
@@ -914,7 +954,7 @@ else
 		fput "gird"
 		echo "Time to head back! Type ;u if you're ready."
 		pause_script
-		Script.run('go2', '25950')
+		to_monk.call('25950')
 		exit
     #Step 23 Landing Tested and verified
 	elsif XMLData.society_task =~/temple/
@@ -1005,7 +1045,7 @@ else
 		# at the bottom of Melgorehn's Reach - use it instead of the shaft/water
 		# tunnel slide (gowater, above), which is no longer necessary.
 		fput "go portal"
-		Script.run('go2', 'u312024')
+		to_monk.call('u312024')
 		exit
     #Step 24 Ta'Vaalor Tested but unverified
 	elsif XMLData.society_task =~/jump into the pit that lies along the Path to Enlightenment in Ta'Vaalor and face the challenges there that Lord Ronan has in store for you/
@@ -1244,7 +1284,7 @@ else
 		fput "stand" until standing?
 		fput "go stair"
 		fput "out"
-		Script.run('go2', 'u312025')
+		to_monk.call('u312025')
 		exit
 #Step 25 Ta'Vaalor Tested and verified
 	elsif XMLData.society_task =~/You are to read the medallion that the monk gave you and seek out the place that it describes/
@@ -1316,4 +1356,39 @@ else
 		echo "Do this one by hand - see https://gswiki.play.net/Voln_For_Dummies"
 		exit
 	end
+end
+
+if command == "monk"
+	walk_to_monk.call(false)
+elsif command == "check" || command == "favor"
+	Script.run('go2', 'voln meditation chamber')
+	result = dothis "pray", /eagle|flower|butterfly|river|tapestry|wine|hiker|lute|jump in|storm|swim/	
+	if result =~/baby eagle barely hatched from its egg/
+		echo "You just started. 0-9%. Remember, this is only an estimate."
+	elsif result =~/a flower that has not yet begun to open/
+		echo "10-19%. Remember, this is only an estimate and could be off by 5%."
+	elsif result =~/butterfly drying its wings on a leaf/
+		echo "20-29%. Remember, this is only an estimate and could be off by 5%."
+	elsif result =~/headwaters of a mighty river/
+		echo "30-39%. Remember, this is only an estimate and could be off by 5%."
+	elsif result =~/intricate tapestry/
+		echo "40-49%. Remember, this is only an estimate and could be off by 5%."
+	elsif result =~/bowls of wine/
+		echo "50-59%. Remember, this is only an estimate and could be off by 5%."
+	elsif result =~/a vision of a hiker as he clears the peak of a hill/
+		echo "60-69%. Remember, this is only an estimate and could be off by 5%."
+	elsif result =~/a lute, finely crafted, but missing a third of its strings/
+		echo "70-79%. Remember, this is only an estimate and could be off by 5%."
+	elsif result =~/desire to jump in but cannot/
+		echo "80-89%. Remember, this is only an estimate and could be off by 5%."
+	elsif result =~/a thunder storm begins to abate/
+		echo "Almost there, just a little further. 90-99%. Remember, this is only an estimate and could be off by 5%."
+	elsif result =~/dive in and swim to the bottom/
+		echo "Hopefully that should do it, but remember, messaging can overlap, so you may need just a bit more!"
+		echo "Off to see the monk in 3 seconds..."
+		pause 3
+		walk_to_monk.call(false)
+	end
+else
+	do_step.call
 end
