@@ -1034,12 +1034,21 @@ do_step = Proc.new do
 		fput "search wall"
 		fput "climb vine"
 		fput "go opening"
-		echo
-		echo "Now we have to wait for a moon beam..."
-		echo
-		waitfor "a beam of moon light peeks through several tiny holes in the intricate ceiling"
-		fput "lie on altar"
-		waitfor "overwhelmed by a sudden tingling sensation"
+		# The beam may already be on the altar when you walk in, and its arrival
+		# message won't repeat, so look before waiting.
+		room = dothistimeout "look", 5, /moon beam shining in|Obvious (?:exits|paths)/
+		beam_up = room =~ /moon beam shining in/
+		loop {
+			unless beam_up
+				echo
+				echo "Now we have to wait for a moon beam..."
+				echo
+				waitfor "a beam of moon light peeks through several tiny holes in the intricate ceiling"
+			end
+			break if dothistimeout "lie on altar", 10, /overwhelmed by a sudden tingling sensation/
+			fput "stand" until standing?
+			beam_up = false
+		}
 		fput "stand" until standing?
 		# A portal was added at the altar room (2026) that drops you straight back
 		# at the bottom of Melgorehn's Reach - use it instead of the shaft/water
